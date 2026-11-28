@@ -1,7 +1,10 @@
 import type { ImportedBook, ImportStage } from "./import";
 
+export type ImportJobStage = ImportStage | "read";
+
 export type ImportMessage =
   | { type: "progress"; stage: ImportStage }
+  | { type: "progress"; stage: "read"; percent?: number }
   | { type: "result"; book: ImportedBook }
   | { type: "error" | "unsupported-file" };
 
@@ -14,7 +17,7 @@ function createWorker() {
 export async function runImport(
   file: File,
   signal: AbortSignal,
-  onProgress: (stage: ImportStage) => void,
+  onProgress: (stage: ImportJobStage, percent?: number) => void,
   makeWorker = createWorker,
 ): Promise<ImportedBook> {
   signal.throwIfAborted();
@@ -35,7 +38,8 @@ export async function runImport(
       worker.onmessage = ({ data }: MessageEvent<ImportMessage>) => {
         switch (data.type) {
           case "progress":
-            onProgress(data.stage);
+            if (data.stage === "read") onProgress(data.stage, data.percent);
+            else onProgress(data.stage);
             break;
           case "result":
             resolve(data.book);

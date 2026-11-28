@@ -1,6 +1,10 @@
 import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
-import { FULL_COVERAGE, READING_TIME_MS } from "../src/domain/progress";
+import {
+  BOOK_SCOPE,
+  FULL_COVERAGE,
+  READING_TIME_MS,
+} from "../src/domain/progress";
 import { mergeProgressEvents } from "../src/domain/progress-sync";
 import { createProgressSession } from "../src/reader/progress-session";
 import * as observer from "../src/reader/reading-observer";
@@ -8,19 +12,9 @@ import * as storage from "../src/storage";
 import type { ImportedBook } from "../src/import";
 
 function controls() {
-  const select = () => {
-    const field = document.createElement("select");
-    for (const value of ["auto", "read", "unread"])
-      field.add(new Option(value, value));
-    return field;
-  };
   return {
     contents: document.createElement("article"),
     toolbar: document.createElement("header"),
-    bookState: document.createElement("output"),
-    sectionState: document.createElement("output"),
-    bookMode: select(),
-    sectionMode: select(),
     error: document.createElement("output"),
   };
 }
@@ -72,26 +66,177 @@ async function edition(title: string) {
   return { entry, manifest };
 }
 
-function changeMode(select: HTMLSelectElement, mode: string) {
-  select.value = mode;
-  select.dispatchEvent(new Event("change"));
-}
-
 async function progressEvents(key: string) {
   const journal = await storage.readProgressJournal(key);
   return journal?.events;
 }
 
+it("writes the book modes from the library with the stored summary and Drive journal", async () => {
+  const { entry, manifest } = await edition("Suivi depuis le catalogue");
+  const view = controls();
+  const notify = vi.fn(() => progressEvents(entry.key));
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish, notify);
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    watch.mock.calls[0]![3]({ id: "a1", elapsedMs: 500, coverage: 15 });
+    session.close();
+    await session.settled();
+    const observations = (await storage.readProgress(entry.key)).observations;
+    const consultationBefore = (await storage.listBooks()).find(
+      ({ key }) => key === entry.key,
+    )?.localConsultationOrder;
+    await session.setBookMode(entry, "read");
+    expect(
+      (await storage.listBooks()).find(({ key }) => key === entry.key),
+    ).toMatchObject({
+      localConsultationOrder: consultationBefore,
+      progress: { status: "complete", percent: 100, hasLast: true },
+    });
+    await session.setBookMode(entry, "unread");
+    await session.setBookMode(entry, "auto");
+    expect(await storage.readProgress(entry.key)).toMatchObject({
+      observations,
+      modes: { [BOOK_SCOPE]: "auto" },
+      last: { fragmentId: "a", blockId: "a1" },
+    });
+    expect((await notify.mock.results.at(-1)?.value)?.slice(-3)).toMatchObject(
+      ["read", "unread", "auto"].map((mode) => ({
+        kind: "mode",
+        scopeId: BOOK_SCOPE,
+        mode,
+      })),
+    );
+  } finally {
+    session.dispose();
+    watch.mockRestore();
+  }
+});
+
+it("notifie les changements à synchroniser après l’enregistrement effectif du journal", async () => {
+  const { entry, manifest } = await edition("Notifications de progression");
+  const view = controls();
+  const notify = vi.fn(() => progressEvents(entry.key));
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish, notify);
+  try {
+    session.show({
+      key: entry.key,
+      manifest,
+      position: { fragmentId: "a" },
+    });
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
+    await session.settled();
+    expect(notify).toHaveBeenCalledOnce();
+    session.setMode("first", "read");
+    await session.settled();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect((await notify.mock.results[1]!.value)?.at(-1)).toMatchObject({
+      kind: "mode",
+      scopeId: "first",
+      mode: "read",
+    });
+    session.setMode("first", "read");
+    await session.settled();
+    expect(notify).toHaveBeenCalledTimes(2);
+  } finally {
+    session.dispose();
+  }
+});
+
+it("puts a reopened book first locally even when reopening the same passage", async () => {
+  const first = await edition("Les dunes du matin");
+  const second = await edition("Mer calme");
+  const session = createProgressSession(controls(), vi.fn());
+  async function consult({ entry, manifest }: typeof first) {
+    session.show({
+      key: entry.key,
+      manifest,
+      position: { fragmentId: "a" },
+    });
+    session.close();
+    await session.settled();
+  }
+
+  try {
+    await consult(first);
+    await consult(second);
+    await consult(first);
+    const byKey = new Map(
+      (await storage.listBooks()).map((book) => [book.key, book]),
+    );
+    expect(byKey.get(first.entry.key)?.localConsultationOrder).toBeGreaterThan(
+      byKey.get(second.entry.key)?.localConsultationOrder ?? 0,
+    );
+    expect(await progressEvents(first.entry.key)).toMatchObject([
+      { kind: "visit", position: { fragmentId: "a" } },
+    ]);
+  } finally {
+    session.dispose();
+  }
+});
+
+it("records the last consultation in the visible neighboring fragment", async () => {
+  const { entry, manifest } = await edition("Lecture publiée par fenêtre");
+  const view = controls();
+  view.contents.innerHTML =
+    '<div data-reader-fragment="a"></div><div data-reader-fragment="b"></div>';
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
+  try {
+    session.show({
+      key: entry.key,
+      manifest,
+      position: { fragmentId: "a" },
+    });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    const sample = watch.mock.calls[0]![3];
+    const visibleNeighbor = {
+      id: "b1",
+      fragmentId: "b",
+      elapsedMs: 900,
+      coverage: 15,
+    };
+    sample(visibleNeighbor);
+    await session.settled();
+    session.show({
+      key: entry.key,
+      manifest,
+      position: { fragmentId: "b" },
+      fromScroll: true,
+    });
+    await session.settled();
+    expect(await storage.readProgress(entry.key)).toMatchObject({
+      last: { fragmentId: "b", blockId: "b1" },
+      observations: { b1: { elapsedMs: 900, coverage: 15 } },
+    });
+    expect(await progressEvents(entry.key)).toMatchObject([
+      { kind: "visit", position: { fragmentId: "a" } },
+      { kind: "visit", position: { fragmentId: "b", blockId: "b1" } },
+      {
+        kind: "observe",
+        samples: [{ unitId: "b1", elapsedMs: 900, coverage: 15 }],
+      },
+    ]);
+  } finally {
+    session.dispose();
+    watch.mockRestore();
+  }
+});
+
 it("emits visits and observation deltas only when their stored values change", async () => {
   const { entry, manifest } = await edition("Journal des observations");
   const view = controls();
   const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
-  const session = createProgressSession(view, vi.fn());
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
   try {
     const passage = {
       key: entry.key,
       manifest,
-      section: "first",
       position: { fragmentId: "a" },
     };
     session.show(passage);
@@ -107,7 +252,6 @@ it("emits visits and observation deltas only when their stored values change", a
     try {
       otherSession.show({
         ...passage,
-        section: "second",
         position: { fragmentId: "b" },
       });
       await otherSession.settled();
@@ -167,23 +311,23 @@ it("emits visits and observation deltas only when their stored values change", a
 it("keeps branch corrections as commands and skips redundant choices", async () => {
   const { entry, manifest } = await edition("Journal des corrections");
   const view = controls();
-  const session = createProgressSession(view, vi.fn());
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
   try {
     session.show({
       key: entry.key,
       manifest,
-      section: "first",
       position: { fragmentId: "a" },
     });
-    await vi.waitFor(() => expect(view.bookMode.disabled).toBe(false));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
     await session.settled();
-    changeMode(view.bookMode, "read");
+    session.setMode(BOOK_SCOPE, "read");
     await session.settled();
-    changeMode(view.sectionMode, "unread");
+    session.setMode("first", "unread");
     await session.settled();
-    changeMode(view.bookMode, "read");
+    session.setMode(BOOK_SCOPE, "read");
     await session.settled();
-    changeMode(view.bookMode, "read");
+    session.setMode(BOOK_SCOPE, "read");
     await session.settled();
     expect(await progressEvents(entry.key)).toMatchObject([
       { kind: "visit", position: { fragmentId: "a" } },
@@ -202,15 +346,15 @@ it("keeps branch corrections as commands and skips redundant choices", async () 
 it("keeps the latest block when resuming after a cancelled application update", async () => {
   const { entry, manifest } = await edition("Reprise après mise à jour");
   const view = controls();
-  const session = createProgressSession(view, vi.fn());
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
   try {
     session.show({
       key: entry.key,
       manifest,
-      section: "first",
       position: { fragmentId: "a" },
     });
-    await vi.waitFor(() => expect(view.bookMode.disabled).toBe(false));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
     await session.settled();
     const last = { fragmentId: "a", blockId: "a1" };
     await storage.updateProgress(entry.key, (state) => ({
@@ -228,7 +372,8 @@ it("keeps the latest block when resuming after a cancelled application update", 
 it("keeps forced choices and exact resume positions distinct in persisted state", async () => {
   const { entry, manifest } = await edition("Test reprise");
   const view = controls();
-  const session = createProgressSession(view, vi.fn());
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
   try {
     await expect(session.resume(entry, "last")).rejects.toThrow(
       "Aucune consultation",
@@ -236,26 +381,39 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
     session.show({
       key: entry.key,
       manifest,
-      section: "first",
       position: { fragmentId: "a" },
     });
     await vi.waitFor(() =>
-      expect(view.bookState.textContent).toBe("Non commencé"),
+      expect(publish).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          book: expect.objectContaining({ status: "unstarted" }),
+        }),
+        {},
+      ),
     );
     await session.settled();
-    changeMode(view.bookMode, "read");
+    session.setMode(BOOK_SCOPE, "read");
     await session.settled();
-    expect(view.bookState.textContent).toBe("Terminé");
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        book: expect.objectContaining({ status: "complete" }),
+      }),
+      { [BOOK_SCOPE]: "read" },
+    );
     await expect(session.resume(entry, "progress")).rejects.toThrow(
       "Aucun passage",
     );
-    changeMode(view.sectionMode, "unread");
+    session.setMode("first", "unread");
     await session.settled();
-    expect(view.bookState.textContent).toMatch(/^En cours/u);
+    expect(publish).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        book: expect.objectContaining({ status: "partial" }),
+      }),
+      { [BOOK_SCOPE]: "read", first: "unread" },
+    );
     session.show({
       key: entry.key,
       manifest,
-      section: "second",
       position: { fragmentId: "b", blockId: "b1" },
     });
     await session.settled();
@@ -292,17 +450,17 @@ it("preserves the last consultation if the reader is closed before preparation c
           });
         }),
     );
-  const session = createProgressSession(view, vi.fn());
+  const publish = vi.fn();
+  const session = createProgressSession(view, publish);
   try {
     session.show({
       key: entry.key,
       manifest,
-      section: "first",
       position: { fragmentId: "a", blockId: "a1" },
     });
     session.close();
     await session.settled();
-    expect(view.bookMode.disabled).toBe(true);
+    expect(publish).not.toHaveBeenCalled();
     expect(indexRead.mock.calls[0]?.[2]?.aborted).toBe(true);
     await expect(session.resume(entry, "last")).resolves.toEqual({
       fragmentId: "a",

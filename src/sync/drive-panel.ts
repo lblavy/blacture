@@ -1,22 +1,23 @@
-export interface DrivePanelBook {
-  key: string;
-  title: string;
-}
-
 export interface DrivePanelResult {
   state: "connected" | "disconnected" | "reconnect";
   message?: string;
-  books?: readonly DrivePanelBook[];
+  notice?: string;
+  canReview?: boolean;
 }
 
 export interface DrivePanelActions {
   prepare(): Promise<boolean>;
   authorize(signal: AbortSignal): Promise<DrivePanelResult>;
-  disconnect(): void;
-  localBooks(): Promise<readonly DrivePanelBook[]>;
-  refresh(signal: AbortSignal): Promise<DrivePanelResult>;
-  synchronize(key: string, signal: AbortSignal): Promise<DrivePanelResult>;
-  download(key: string, signal: AbortSignal): Promise<DrivePanelResult>;
+  disconnect(): Promise<void>;
+  review(): void;
+}
+
+export interface DrivePanelNotice {
+  message: string;
+  resume?: () => void;
+  busy?: boolean;
+  progressPending?: boolean;
+  waiting?: boolean;
 }
 
 const messages: Record<DrivePanelResult["state"], string> = {
@@ -24,12 +25,15 @@ const messages: Record<DrivePanelResult["state"], string> = {
   disconnected: "Google Drive déconnecté.",
   reconnect: "Reprenez la connexion à Google Drive.",
 };
-
-type Operation = (signal: AbortSignal) => Promise<DrivePanelResult>;
+const unavailable = "Connexion Google indisponible. Vous pouvez réessayer.";
+const pendingProgressMessage =
+  "Progression enregistrée sur cet appareil. Synchronisation en attente.";
+export const resumeProgressLabel = "Reprendre Google Drive et synchroniser";
 
 export function mountDrivePanel(
   panel: HTMLDetailsElement,
   actions: DrivePanelActions,
+  notify?: (notice?: DrivePanelNotice) => void,
 ) {
   const listeners = new AbortController();
   const { signal } = listeners;
@@ -40,51 +44,82 @@ export function mountDrivePanel(
     return element;
   }
 
-  const button = (id: string) => element<HTMLButtonElement>(id);
-  const load = button("load");
-  const connect = button("connect");
-  const disconnect = button("disconnect");
-  const cancelButton = button("cancel");
-  const synchronize = button("sync");
-  const refresh = button("refresh");
+  const load = element<HTMLButtonElement>("load");
+  const connect = element<HTMLButtonElement>("connect");
+  const disconnect = element<HTMLButtonElement>("disconnect");
+  const cancelButton = element<HTMLButtonElement>("cancel");
+  const review = panel.querySelector<HTMLButtonElement>("#drive-adopt");
   const status = element("status");
-  const library = element("library");
-  const localError = element("local-error");
-  const localBook = element<HTMLSelectElement>("local-book");
-  const remoteBooks = element<HTMLUListElement>("remote-books");
-  const noRemoteBooks = element("remote-empty");
-  let state: DrivePanelResult["state"] = "disconnected";
+  let result: DrivePanelResult = { state: "disconnected" };
   let ready = false;
   let preparing = false;
-  let opened = false;
-  let localRevision = 0;
+  let prepareFailed = false;
+  let progressPending = false;
   let operation: AbortController | undefined;
   let pending = Promise.resolve();
 
   function renderControls() {
+    const { state } = result;
     const connected = state === "connected";
-    const busy = operation !== undefined;
-    load.hidden = ready || preparing || connected;
-    connect.hidden = connected;
-    connect.disabled = !ready || busy;
+    const busy = Boolean(operation);
+    load.hidden = ready || preparing || connected || !prepareFailed;
+    connect.hidden = connected || !load.hidden;
+    connect.disabled = !ready || busy || !navigator.onLine;
     connect.textContent =
-      state === "reconnect"
-        ? "Reprendre la connexion Google Drive"
-        : "Connecter Google Drive";
+      state === "reconnect" ? resumeLabel() : "Connecter Google Drive";
     disconnect.hidden = state === "disconnected";
     disconnect.disabled = busy;
     cancelButton.hidden = !busy;
     cancelButton.disabled = operation?.signal.aborted === true;
-    library.hidden = !connected;
-    localBook.disabled = busy;
-    synchronize.disabled = busy || !localBook.value;
-    refresh.disabled = busy;
-    for (const download of remoteBooks.querySelectorAll("button"))
-      download.disabled = busy;
+    renderNotices(busy);
+  }
+
+  function renderNotices(busy: boolean) {
+    if (review) review.hidden = !result.canReview || busy;
+    const notice = currentNotice(busy);
+    if (notice) notify?.(notice);
+    else notify?.();
+  }
+
+  function resumeLabel() {
+    return progressPending
+      ? resumeProgressLabel
+      : "Reprendre la connexion Google Drive";
+  }
+
+  function currentNotice(busy: boolean): DrivePanelNotice | undefined {
+    const notice = describeNotice();
+    if (notice && result.state === "reconnect" && ready && navigator.onLine)
+      return { ...notice, resume: authorize, busy };
+    return notice;
+  }
+
+  function describeNotice(): DrivePanelNotice | undefined {
+    const detail = notificationMessage();
+    if (!progressPending) return detail ? { message: detail } : undefined;
+    const message = [pendingProgressMessage, detail].filter(Boolean).join(" ");
+    const waiting =
+      !navigator.onLine || (result.state === "connected" && !detail);
+    return { message, progressPending, ...(waiting ? { waiting: true } : {}) };
+  }
+
+  function notificationMessage() {
+    if (prepareFailed) return unavailable;
+    if (result.notice) return result.notice;
+    return result.state === "reconnect"
+      ? (result.message ?? messages.reconnect)
+      : undefined;
+  }
+
+  function report(next: DrivePanelResult) {
+    if (operation || signal.aborted) return;
+    result = next;
+    status.textContent = next.message ?? messages[next.state];
+    renderControls();
   }
 
   async function prepare() {
-    if (ready || preparing || state === "connected") return;
+    if (ready || preparing || result.state === "connected") return;
     preparing = true;
     status.textContent = "Chargement de la connexion Google…";
     renderControls();
@@ -96,99 +131,59 @@ export function mountDrivePanel(
       preparing = false;
     }
     if (signal.aborted) return;
+    prepareFailed = !ready;
     status.textContent = ready
-      ? messages[state]
-      : "Connexion Google indisponible. Vous pouvez réessayer.";
+      ? (result.message ?? messages[result.state])
+      : unavailable;
     renderControls();
   }
 
-  async function refreshLocal() {
-    if (signal.aborted) return;
-    const revision = ++localRevision;
+  async function run(
+    controller: AbortController,
+    task: (signal: AbortSignal) => Promise<DrivePanelResult>,
+  ) {
+    let next: DrivePanelResult | undefined;
     try {
-      const books = await actions.localBooks();
-      if (signal.aborted || revision !== localRevision) return;
-      const previous = localBook.value;
-      const options = books.map(({ key, title }) => new Option(title, key));
-      localBook.replaceChildren(
-        new Option("Choisir un ouvrage", ""),
-        ...options,
-      );
-      if (options.some(({ value }) => value === previous))
-        localBook.value = previous;
-      localError.textContent = "";
-      renderControls();
+      next = await task(controller.signal);
     } catch {
-      if (!signal.aborted && revision === localRevision)
-        localError.textContent = "Impossible de lire la bibliothèque locale.";
-    }
-  }
-
-  function showRemoteBooks(books: readonly DrivePanelBook[]) {
-    const entries = books.map(({ key, title }) => {
-      const item = document.createElement("li");
-      const download = document.createElement("button");
-      download.type = "button";
-      download.textContent = "Télécharger";
-      download.setAttribute("aria-label", `Télécharger ${title}`);
-      download.addEventListener(
-        "click",
-        () => {
-          if (state !== "connected" || !remoteBooks.contains(item)) return;
-          start("Téléchargement de l’ouvrage…", async (signal) => {
-            const result = await actions.download(key, signal);
-            if (!signal.aborted && result.state === "connected")
-              void refreshLocal();
-            return result;
-          });
-        },
-        { signal },
-      );
-      item.append(`${title} `, download);
-      return item;
-    });
-    remoteBooks.replaceChildren(...entries);
-    noRemoteBooks.hidden = entries.length !== 0;
-  }
-
-  function showResult(result: DrivePanelResult) {
-    state = result.state;
-    status.textContent = result.message ?? messages[state];
-    if (state !== "connected") {
-      localBook.value = "";
-      remoteBooks.replaceChildren();
-      noRemoteBooks.hidden = true;
-    } else if (result.books) {
-      showRemoteBooks(result.books);
-    }
-  }
-
-  async function run(controller: AbortController, action: Operation) {
-    try {
-      const result = await action(controller.signal);
-      if (!controller.signal.aborted) showResult(result);
-    } catch {
-      if (!controller.signal.aborted)
-        status.textContent =
-          "Opération Google Drive impossible. Vous pouvez réessayer.";
+      const message =
+        "Opération Google Drive impossible. Vous pouvez réessayer.";
+      next = {
+        ...result,
+        message,
+        notice: message,
+      };
     } finally {
       operation = undefined;
-      if (!signal.aborted) {
-        if (controller.signal.aborted)
-          status.textContent = "Opération annulée.";
-        renderControls();
-      }
+      report(
+        controller.signal.aborted
+          ? { ...result, message: "Opération annulée." }
+          : (next ?? result),
+      );
     }
   }
 
-  function start(message: string, action: Operation) {
+  function start(
+    message: string,
+    task: (signal: AbortSignal) => Promise<DrivePanelResult>,
+  ) {
     if (operation || signal.aborted) return;
     const controller = new AbortController();
     operation = controller;
     status.textContent = message;
     renderControls();
-    // run calls the injected action before awaiting the resulting promise.
-    pending = run(controller, action);
+    // run invokes the actual GIS call in the original click gesture.
+    pending = run(controller, task);
+  }
+
+  function authorize() {
+    if (
+      !panel.inert &&
+      navigator.onLine &&
+      ready &&
+      result.state !== "connected"
+    )
+      start("Autorisation Google en cours…", actions.authorize);
   }
 
   function cancel() {
@@ -201,79 +196,51 @@ export function mountDrivePanel(
   panel.addEventListener(
     "toggle",
     () => {
-      if (panel.open === opened) return;
-      opened = panel.open;
-      if (opened) {
-        void prepare();
-        void refreshLocal();
-      }
+      if (panel.open) void prepare();
     },
     { signal },
   );
   load.addEventListener("click", () => void prepare(), { signal });
-  connect.addEventListener(
-    "click",
-    () => {
-      if (ready && state !== "connected")
-        start("Autorisation Google en cours…", (signal) =>
-          actions.authorize(signal),
-        );
-    },
-    { signal },
-  );
+  connect.addEventListener("click", authorize, { signal });
+  review?.addEventListener("click", actions.review, { signal });
   disconnect.addEventListener(
     "click",
     () => {
-      if (operation || state === "disconnected") return;
-      actions.disconnect();
-      showResult({ state: "disconnected" });
-      renderControls();
+      if (result.state === "disconnected") return;
+      start("Déconnexion…", async () => {
+        await actions.disconnect();
+        prepareFailed = false;
+        return { state: "disconnected" };
+      });
     },
     { signal },
   );
   cancelButton.addEventListener("click", cancel, { signal });
-  refresh.addEventListener(
-    "click",
-    () => {
-      if (state === "connected")
-        start("Consultation des ouvrages sur Drive…", (signal) =>
-          actions.refresh(signal),
-        );
-    },
-    { signal },
-  );
-  synchronize.addEventListener(
-    "click",
-    () => {
-      const key = localBook.value;
-      if (state === "connected" && key)
-        start("Synchronisation de l’ouvrage…", (signal) =>
-          actions.synchronize(key, signal),
-        );
-    },
-    { signal },
-  );
-  localBook.addEventListener("change", renderControls, { signal });
 
   panel.hidden = false;
-  if (panel.open) {
-    opened = true;
-    void prepare();
-    void refreshLocal();
-  }
+  report(result);
+  if (panel.open) void prepare();
   return {
-    refreshLocal,
+    prepare,
     cancel,
     settled: () => pending,
-    report(result: DrivePanelResult) {
-      if (operation || signal.aborted) return;
-      showResult(result);
+    report,
+    get progressPending() {
+      return progressPending;
+    },
+    setProgressPending(pending: boolean) {
+      if (progressPending === pending) return;
+      progressPending = pending;
       renderControls();
+    },
+    reportActivity(message: string) {
+      if (!operation && !signal.aborted) status.textContent = message;
     },
     dispose() {
       listeners.abort();
       operation?.abort();
       panel.hidden = true;
+      notify?.();
     },
   };
 }

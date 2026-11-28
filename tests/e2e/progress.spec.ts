@@ -1,7 +1,26 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type Locator,
+  type Page,
+} from "playwright-core";
 import { preview, type PreviewServer } from "vite";
+import {
+  bookActions,
+  bookOpener,
+  catalogueBook,
+  chooseBookAction,
+  chooseImport,
+  recentBook,
+} from "./library-actions.ts";
+import {
+  expectSectionProgress,
+  markSectionRead,
+  openOutline,
+  sectionCheck,
+} from "./reader-actions.ts";
 
 let server: PreviewServer;
 let browser: Browser;
@@ -9,6 +28,7 @@ let origin: string;
 
 before(async () => {
   server = await preview({
+    build: { outDir: process.env.BLACTURE_TEST_BUILD_DIR ?? "dist" },
     preview: { host: "127.0.0.1", port: 0, strictPort: true },
   });
   const address = server.httpServer.address();
@@ -22,12 +42,6 @@ after(async () => {
   await server?.close();
 });
 
-function book(page: Page, title: string) {
-  return page
-    .locator("#catalog")
-    .getByRole("button", { name: title, exact: true });
-}
-
 function reading(page: Page) {
   return page.getByRole("article", { name: "Contenu de l’ouvrage" });
 }
@@ -37,21 +51,12 @@ async function importBook(page: Page, title: string, source: string) {
   await page.clock.install({ time: new Date("2026-01-01T08:00:00Z") });
   await page.goto(origin);
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-  await page.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(page, {
     name: `${title}.md`,
     mimeType: "text/markdown",
     buffer: Buffer.from(source),
   });
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
-  await book(page, title).waitFor();
-}
-
-async function expandDetail(page: Page, id: string) {
-  const details = page.locator(id);
-  if ((await details.getAttribute("open")) === null) {
-    await details.locator("summary").first().click();
-  }
-  return details;
+  await catalogueBook(page, title).waitFor();
 }
 
 async function centerPassage(page: Page, text: string, fraction = 0.5) {
@@ -78,22 +83,8 @@ async function centerPassage(page: Page, text: string, fraction = 0.5) {
   }, fraction);
 }
 
-async function expectSectionState(page: Page, expected: RegExp) {
-  await page.waitForFunction(
-    ({ pattern, flags }) => {
-      const summary = document.querySelector("#reader-section-progress");
-      return new RegExp(pattern, flags).test(summary?.textContent ?? "");
-    },
-    { pattern: expected.source, flags: expected.flags },
-  );
-}
-
-async function showProgress(page: Page) {
-  await expandDetail(page, "#reader-progress");
-}
-
 async function openChapterSeven(page: Page) {
-  const outline = await expandDetail(page, "#reader-toc-panel");
+  const outline = await openOutline(page);
   const group = outline.getByLabel(
     "Sous-sections de Ensemble des chapitres 1 à 29",
     { exact: true },
@@ -103,9 +94,32 @@ async function openChapterSeven(page: Page) {
   await outline.getByRole("button", { name: /^Chapitre 7\b/u }).click();
 }
 
-async function setSectionMode(page: Page, mode: "auto" | "read" | "unread") {
-  await showProgress(page);
-  await page.getByLabel("État de la section").selectOption(mode);
+async function outlineProgress(outline: Locator, title: string, state: string) {
+  const navigation = outline.getByRole("button", { name: title, exact: true });
+  const entry = navigation.locator("..");
+  await entry
+    .locator(`.outline-progress-mark[data-status="${state}"]`)
+    .waitFor();
+  return navigation.evaluate((button) => {
+    const marker = button.parentElement!.querySelector<HTMLElement>(
+      ".outline-progress-mark",
+    )!;
+    const markerStyle = getComputedStyle(marker);
+    const suffix = button.querySelector<HTMLElement>(
+      ".outline-progress-percent",
+    )!;
+    const description = document.getElementById(
+      button.getAttribute("aria-describedby")!,
+    );
+    return {
+      border: markerStyle.borderRadius,
+      fill: markerStyle.backgroundColor,
+      gradient: markerStyle.backgroundImage,
+      suffix: suffix.hidden ? "" : suffix.textContent!.trim(),
+      description: description?.textContent,
+      descriptionVisible: Boolean(description?.getClientRects().length),
+    };
+  });
 }
 
 async function setPresence(page: Page, present: boolean) {
@@ -125,6 +139,85 @@ async function setPresence(page: Page, present: boolean) {
     window.dispatchEvent(new Event(active ? "focus" : "blur"));
   }, present);
 }
+
+async function expectCurrentEntryVisible(page: Page, title: string) {
+  await page.waitForFunction((expected) => {
+    const outline = document.querySelector("#reader-toc")!;
+    const current = outline.querySelector(".outline-navigation[aria-current]");
+    const title =
+      current?.querySelector(".outline-title")?.firstChild?.textContent;
+    if (!current || title !== expected || !outline.scrollTop) return false;
+    const viewport = outline.getBoundingClientRect();
+    const entry = current.getBoundingClientRect();
+    return entry.top >= viewport.top && entry.bottom <= viewport.bottom + 1;
+  }, title);
+}
+
+test("Chrome reveals the current outline entry and persists checkbox changes without navigating", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 680 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Récit de vingt-cinq chapitres";
+  const chapters = Array.from(
+    { length: 25 },
+    (_, index) =>
+      `# Chapitre ${index + 1}\n\nTexte du chapitre numéro ${index + 1}.`,
+  );
+  await importBook(page, title, chapters.join("\n\n"));
+  const entry = catalogueBook(page, title);
+  await entry.click();
+  await reading(page).getByText("Texte du chapitre numéro 1.").waitFor();
+  const outline = await openOutline(page);
+  const summary = outline.locator(":scope > summary");
+  await outline
+    .getByRole("button", { name: "Chapitre 25", exact: true })
+    .click();
+  await reading(page).getByText("Texte du chapitre numéro 25.").waitFor();
+  await summary.click();
+  await expectCurrentEntryVisible(page, "Chapitre 25");
+
+  await outline.locator("#reader-toc").evaluate((nav) => {
+    nav.scrollTop = 0;
+  });
+  await summary.click();
+  const position = await page.evaluate(() => ({
+    url: location.href,
+    y: scrollY,
+  }));
+  await summary.click();
+  await expectCurrentEntryVisible(page, "Chapitre 25");
+  assert.equal(await page.evaluate(() => scrollY), position.y);
+
+  const checkbox = outline.getByRole("checkbox", {
+    name: "Lecture de Chapitre 24",
+  });
+  const bounds = await checkbox.boundingBox();
+  assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44);
+  await checkbox.tap();
+  await outline
+    .getByRole("checkbox", { name: "Lecture de Chapitre 24", checked: true })
+    .waitFor();
+  assert.equal(page.url(), position.url);
+  assert.notEqual(await outline.getAttribute("open"), null);
+
+  await context.setOffline(true);
+  await page.reload();
+  await reading(page).getByText("Texte du chapitre numéro 25.").waitFor();
+  await openOutline(page);
+  await outline
+    .getByRole("checkbox", { name: "Lecture de Chapitre 24", checked: true })
+    .waitFor();
+  await checkbox.focus();
+  await page.keyboard.press("Space");
+  await outline
+    .getByRole("checkbox", { name: "Lecture de Chapitre 24", checked: false })
+    .waitFor();
+  assert.equal(page.url(), position.url);
+});
 
 test("Chrome separates the last consultation in chapter 7 from the first unread block in 30", async (t) => {
   const context = await browser.newContext({
@@ -150,28 +243,27 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
   ].join("\n\n");
 
   await importBook(page, title, source);
-  await book(page, title).click();
+  await bookOpener(page, title).click();
   await reading(page)
     .getByRole("heading", { name: "Ensemble des chapitres 1 à 29" })
     .waitFor();
-  await setSectionMode(page, "read");
-  await expectSectionState(page, /terminé/iu);
+  await markSectionRead(page, "Ensemble des chapitres 1 à 29");
 
-  const outline = await expandDetail(page, "#reader-toc-panel");
+  const outline = await openOutline(page);
   await outline.getByRole("button", { name: /^Chapitre 30\b/u }).click();
   await centerPassage(page, first);
   await page.clock.runFor(9_600);
-  await expectSectionState(page, /en cours/iu);
+  await expectSectionProgress(page, "Chapitre 30", /en cours/iu);
 
   await openChapterSeven(page);
   await centerPassage(page, chapterSeven);
   await page.clock.runFor(1_200);
-  await expectSectionState(page, /terminé/iu);
+  await expectSectionProgress(page, "Chapitre 7", /terminé/iu);
   const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
   await back.click();
 
-  const actions = book(page, title).locator("xpath=ancestor::li[1]");
-  await actions.getByRole("button", { name: "Dernière consultation" }).click();
+  const actions = recentBook(page, title);
+  await bookOpener(page, title).click();
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
   await back.click();
   await actions
@@ -185,13 +277,59 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
 
   await openChapterSeven(page);
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
-  await setSectionMode(page, "unread");
-  await expectSectionState(page, /non commencé/iu);
+  await sectionCheck(page, "Chapitre 7").click();
+  await expectSectionProgress(page, "Chapitre 7", /non commencé/iu);
+  const [unstarted, partial, complete] = await Promise.all([
+    outlineProgress(outline, "Chapitre 7", "unstarted"),
+    outlineProgress(outline, "Chapitre 30", "partial"),
+    outlineProgress(outline, "Chapitre 6", "complete"),
+  ]);
+  assert.equal(unstarted.fill, "rgba(0, 0, 0, 0)");
+  assert.equal(unstarted.gradient, "none");
+  assert.match(partial.gradient, /linear-gradient\(.+ 50%, .+ 50%\)/u);
+  assert.notEqual(complete.fill, unstarted.fill);
+  assert.equal(complete.gradient, "none");
+  assert.ok(
+    [unstarted, partial, complete].every(
+      ({ border, descriptionVisible }) =>
+        border === "50%" && !descriptionVisible,
+    ),
+  );
+  assert.equal(unstarted.suffix, "");
+  assert.match(partial.suffix, /^\(\d+ %\)$/u);
+  assert.equal(complete.suffix, "");
+  assert.equal(unstarted.description, "Non commencé");
+  assert.match(partial.description ?? "", /^En cours · \d+ %$/u);
+  assert.equal(complete.description, "Terminé");
   await back.click();
   await actions
     .getByRole("button", { name: "Continuer ma progression" })
     .click();
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
+  await centerPassage(page, chapterSeven);
+  await page.clock.runFor(9_600);
+  await expectSectionProgress(page, "Chapitre 7", /^Non commencé$/u);
+  const automatic = outline.getByRole("button", {
+    name: "Rétablir le suivi automatique de Chapitre 7",
+    exact: true,
+  });
+  await automatic.click();
+  await expectSectionProgress(page, "Chapitre 7", /^Terminé$/u);
+  await automatic.waitFor({ state: "hidden" });
+  assert.equal(
+    await sectionCheck(page, "Chapitre 7").evaluate(
+      (node) => node === document.activeElement,
+    ),
+    true,
+  );
+  await back.click();
+  await actions
+    .getByRole("button", { name: "Continuer ma progression" })
+    .click();
+  await page.waitForFunction(
+    (text) => document.activeElement?.textContent === text,
+    unread,
+  );
 });
 
 test("Chrome accrues active dwell cumulatively and keeps a manual override across offline reopening", async (t) => {
@@ -205,38 +343,40 @@ test("Chrome accrues active dwell cumulatively and keeps a manual override acros
   const title = "Carnet synthétique de la lanterne";
   const passage = "Le veilleur remarque une lanterne au milieu du jardin.";
   await importBook(page, title, `# Lanterne\n\n${passage}`);
-  await book(page, title).click();
-  await showProgress(page);
+  await bookOpener(page, title).click();
   await centerPassage(page, passage);
   const incomplete = /non commencé|en cours/iu;
 
   await page.clock.runFor(6_000);
-  await expectSectionState(page, incomplete);
+  await expectSectionProgress(page, "Lanterne", incomplete);
   await setPresence(page, false);
   await page.clock.runFor(12_000);
-  await expectSectionState(page, incomplete);
+  await expectSectionProgress(page, "Lanterne", incomplete);
   await setPresence(page, true);
   await page.clock.runFor(4_500);
-  await expectSectionState(page, /terminé/iu);
+  await expectSectionProgress(page, "Lanterne", /terminé/iu);
 
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
-  const completedEntry = book(page, title).locator("xpath=ancestor::li[1]");
+  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  await back.click();
+  const completedEntry = recentBook(page, title);
   await completedEntry.getByText(/terminé/iu).waitFor();
   const resume = completedEntry.getByRole("button", {
     name: "Continuer ma progression",
   });
   if (await resume.count()) assert.ok(await resume.isDisabled());
-  await book(page, title).click();
+  await bookOpener(page, title).click();
   await reading(page).getByText(passage, { exact: true }).waitFor();
-  await showProgress(page);
 
-  await page.getByLabel("Taille du texte").selectOption("large");
-  await expectSectionState(page, /terminé/iu);
-  await page.getByLabel("État de l’ouvrage").selectOption("unread");
-  await expectSectionState(page, /non commencé/iu);
+  await page.locator("#reader-settings > summary").click();
+  await page.getByLabel("Taille du texte").press("End");
+  await back.click();
+  await chooseBookAction(page, title, "Marquer comme non lu");
+  await completedEntry.getByText("Non commencé", { exact: true }).waitFor();
+  await bookOpener(page, title).click();
+  await expectSectionProgress(page, "Lanterne", /non commencé/iu);
   await centerPassage(page, passage);
   await page.clock.runFor(9_600);
-  await expectSectionState(page, /non commencé/iu);
+  await expectSectionProgress(page, "Lanterne", /non commencé/iu);
 
   const route = page.url();
   await page.close();
@@ -248,23 +388,18 @@ test("Chrome accrues active dwell cumulatively and keeps a manual override acros
     () => !navigator.onLine && navigator.serviceWorker.controller !== null,
   );
   await reading(reopened).getByText(passage, { exact: true }).waitFor();
-  await showProgress(reopened);
-  await expectSectionState(reopened, /non commencé/iu);
-  assert.equal(
-    await reopened.getByLabel("État de l’ouvrage").inputValue(),
-    "unread",
-  );
-  assert.equal(
-    await reopened.getByLabel("État de la section").inputValue(),
-    "unread",
-  );
-  assert.equal(
-    await reopened.getByLabel("Taille du texte").inputValue(),
-    "large",
-  );
+  await expectSectionProgress(reopened, "Lanterne", /non commencé/iu);
+  assert.equal(await reopened.getByLabel("Taille du texte").inputValue(), "30");
 
-  await reopened.getByLabel("État de l’ouvrage").selectOption("auto");
-  await expectSectionState(reopened, /terminé/iu);
+  await reopened
+    .getByRole("button", { name: "Retour à la bibliothèque" })
+    .click();
+  await chooseBookAction(reopened, title, "Revenir au suivi automatique");
+  await recentBook(reopened, title)
+    .getByText("Terminé", { exact: true })
+    .waitFor();
+  await bookOpener(reopened, title).click();
+  await expectSectionProgress(reopened, "Lanterne", /terminé/iu);
 });
 
 test("Chrome keeps a tall passage incomplete after a scroll jump until all four bands were visible", async (t) => {
@@ -280,23 +415,96 @@ test("Chrome keeps a tall passage incomplete after a scroll jump until all four 
     .repeat(230)
     .trim();
   await importBook(page, title, `# Horizon\n\n${passage}`);
-  await book(page, title).click();
-  await showProgress(page);
+  await bookOpener(page, title).click();
   const incomplete = /non commencé|en cours/iu;
+  await expectSectionProgress(page, "Horizon", incomplete);
 
   await centerPassage(page, passage, 0.125);
   await page.clock.runFor(9_600);
-  await expectSectionState(page, incomplete);
+  await expectSectionProgress(page, "Horizon", incomplete);
 
   await centerPassage(page, passage, 0.875);
   await page.clock.runFor(2_300);
-  await expectSectionState(page, incomplete);
+  await expectSectionProgress(page, "Horizon", incomplete);
 
   await centerPassage(page, passage, 0.375);
   await page.clock.runFor(2_300);
-  await expectSectionState(page, incomplete);
+  await expectSectionProgress(page, "Horizon", incomplete);
 
   await centerPassage(page, passage, 0.625);
   await page.clock.runFor(2_300);
-  await expectSectionState(page, /terminé/iu);
+  await expectSectionProgress(page, "Horizon", /terminé/iu);
+});
+
+test("Chrome marks a whole book from the library and keeps the latest passage through offline reopening", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1024, height: 760 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet de la rivière hors ligne";
+  const second = "Une rive différente s’ouvre au-delà du pont.";
+  await importBook(
+    page,
+    title,
+    `# Prairie\n\nL’herbe pousse au bord de l’eau.\n\n# Le pont\n\n${second}`,
+  );
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+
+  await chooseBookAction(page, title, "Marquer comme lu");
+  await catalogueBook(page, title)
+    .locator("xpath=ancestor::li[1]")
+    .getByText("Terminé", { exact: true })
+    .waitFor();
+  assert.equal(await page.locator("#latest-reading").isVisible(), false);
+  await bookOpener(page, title).click();
+  assert.equal(await page.locator("#reader-progress").count(), 0);
+  await expectSectionProgress(page, "Prairie", /terminé/iu);
+  await expectSectionProgress(page, "Le pont", /terminé/iu);
+  await (
+    await openOutline(page)
+  )
+    .getByRole("button", { name: "Le pont", exact: true })
+    .click();
+  await reading(page).getByText(second, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  const card = recentBook(page, title);
+  await card.getByText("Terminé", { exact: true }).waitFor();
+  await chooseBookAction(page, title, "Marquer comme non lu");
+  await card.getByText("Non commencé", { exact: true }).waitFor();
+  assert.equal(
+    await bookActions(page, title).evaluate(
+      (node) => node === document.activeElement,
+    ),
+    true,
+  );
+
+  await page.close();
+  const reopened = await context.newPage();
+  reopened.setDefaultTimeout(10_000);
+  await reopened.goto(origin);
+  await reopened.waitForFunction(
+    () => !navigator.onLine && Boolean(navigator.serviceWorker.controller),
+  );
+  await recentBook(reopened, title)
+    .getByText("Non commencé", { exact: true })
+    .waitFor();
+  await bookOpener(reopened, title).click();
+  await reading(reopened).getByText(second, { exact: true }).waitFor();
+  await expectSectionProgress(reopened, "Prairie", /non commencé/iu);
+  await expectSectionProgress(reopened, "Le pont", /non commencé/iu);
+  await reopened
+    .getByRole("button", { name: "Retour à la bibliothèque" })
+    .click();
+  await recentBook(reopened, title)
+    .getByRole("button", { name: title, exact: true })
+    .click();
+  await reading(reopened)
+    .getByText("L’herbe pousse au bord de l’eau.", { exact: true })
+    .waitFor();
+  await reopened
+    .locator('#reader-toc [aria-current="location"]')
+    .getByText("Prairie", { exact: true })
+    .waitFor();
 });

@@ -1,5 +1,5 @@
-import { createFragmentRenderer } from "../fragment-preview";
 import type { ReadingPosition } from "../domain/progress";
+import { setStatusMessage } from "../status-message";
 import {
   readManifest,
   readProgress,
@@ -8,6 +8,7 @@ import {
 } from "../storage";
 import { createOutline } from "./outline";
 import { applyFontPreference } from "./preferences";
+import { createReadingFlow } from "./reading-flow";
 import {
   createProgressSession,
   type ProgressControls,
@@ -20,6 +21,7 @@ import {
   getDestination,
   isPlainClick,
   prepareReferences,
+  referenceOrigin,
 } from "./references";
 import {
   parseReaderRoute,
@@ -36,7 +38,7 @@ interface ReaderControls {
   contents: HTMLElement;
   outline: HTMLElement;
   outlinePanel: HTMLDetailsElement;
-  fontSize: HTMLSelectElement;
+  fontSize: HTMLInputElement;
   previous: HTMLButtonElement;
   next: HTMLButtonElement;
   returnToLibrary: HTMLButtonElement;
@@ -50,6 +52,7 @@ interface BookNavigation {
   manifest: Manifest;
   order: string[];
   lookup: Map<string, { index: number; section: string }>;
+  titles: Map<string, string>;
 }
 
 interface DisplayedPosition {
@@ -67,14 +70,29 @@ function buildNavigation(key: string, manifest: Manifest): BookNavigation {
       order.push(fragment);
     }
   }
-  return { key, manifest, order, lookup };
+  return {
+    key,
+    manifest,
+    order,
+    lookup,
+    titles: new Map(manifest.sections.map(({ id, title }) => [id, title])),
+  };
+}
+
+function passageHeading(view: HTMLElement) {
+  return view.querySelector<HTMLElement>("h1, h2, h3, h4, h5, h6");
 }
 
 export function startReader(
   controls: ReaderControls,
   refreshCatalog: () => void = () => {},
+  journalChanged?: () => void,
 ) {
-  const renderer = createFragmentRenderer(controls.contents);
+  const flow = createReadingFlow(
+    controls.contents,
+    controls.progress.toolbar,
+    showScrolledPosition,
+  );
   const listeners = new AbortController();
   let book: BookNavigation | undefined;
   let displayed: DisplayedPosition | undefined;
@@ -89,9 +107,12 @@ export function startReader(
     controls.outline,
     controls.outlinePanel,
     goToFragment,
+    (section, mode) => progress.setMode(section, mode),
   );
-  const progress = createProgressSession(controls.progress, ({ sections }) =>
-    outline.setProgress(sections),
+  const progress = createProgressSession(
+    controls.progress,
+    ({ sections }, modes) => outline.setProgress(sections, modes),
+    journalChanged,
   );
 
   function disableNavigation() {
@@ -100,19 +121,39 @@ export function startReader(
     controls.returnToReference.hidden = trail.length === 0;
   }
 
+  function restoreLibraryFocus() {
+    const previous = focusBeforeReading;
+    focusBeforeReading = undefined;
+    if (!previous) return;
+    if (previous.isConnected) {
+      previous.focus();
+      return;
+    }
+
+    const { bookKey, bookAction } = previous.dataset;
+    const controlsForBook = Array.from(
+      controls.library.querySelectorAll<HTMLElement>("[data-book-key]"),
+    ).filter((element) => element.dataset.bookKey === bookKey);
+    const sameAction = controlsForBook.find(
+      (element) => element.dataset.bookAction === bookAction,
+    );
+    const fallback =
+      controls.library.querySelector<HTMLElement>("#library-title");
+    (sameAction ?? controlsForBook[0] ?? fallback)?.focus();
+  }
+
   function resetReader() {
     progress.close();
     displayed = undefined;
     book = undefined;
     trail = [];
-    renderer.clear();
+    flow.clear();
     outline.show([]);
     controls.panel.hidden = true;
     controls.library.hidden = false;
-    controls.status.textContent = "";
+    setStatusMessage(controls.status, "");
     disableNavigation();
-    focusBeforeReading?.focus();
-    focusBeforeReading = undefined;
+    restoreLibraryFocus();
     void progress.settled().then(refreshCatalog);
   }
 
@@ -121,17 +162,17 @@ export function startReader(
       book = undefined;
       controls.heading.textContent = "Lecture";
       outline.show([]);
+      flow.clear();
     }
     if (
       displayed?.book.key !== route.book ||
       displayed.fragment !== route.fragment
     ) {
       displayed = undefined;
-      renderer.clear();
     }
     controls.library.hidden = true;
     controls.panel.hidden = false;
-    controls.status.textContent = "Chargement…";
+    setStatusMessage(controls.status, "Chargement…");
     disableNavigation();
   }
 
@@ -151,25 +192,71 @@ export function startReader(
     route: ReaderRoute,
     fragment: string,
     position: { index: number; section: string },
+    view: HTMLElement,
+  ) {
+    const beginning =
+      position.index === 0 ? controls.heading : (passageHeading(view) ?? view);
+    showPassageTitle(navigation, position.section, view);
+    const focused = focusPosition(view, beginning, route);
+    flow.recordPosition();
+    updatePosition(navigation, fragment, position, {
+      ...(focused && route.anchor ? { anchor: route.anchor } : {}),
+      ...(focused && route.block ? { blockId: route.block } : {}),
+    });
+    if (!focused)
+      setStatusMessage(
+        controls.status,
+        "Renvoi indisponible dans ce passage.",
+        true,
+      );
+  }
+
+  function showPassageTitle(
+    navigation: BookNavigation,
+    section: string,
+    view: HTMLElement,
+  ) {
+    const title = navigation.titles.get(section) ?? "";
+    const inPassage = passageHeading(view)?.textContent?.trim() === title;
+    const status =
+      inPassage || title === navigation.manifest.title ? "" : title;
+    setStatusMessage(controls.status, status);
+  }
+
+  function updatePosition(
+    navigation: BookNavigation,
+    fragment: string,
+    position: { index: number; section: string },
+    target: Omit<ReadingPosition, "fragmentId"> = {},
+    fromScroll?: true,
   ) {
     displayed = { book: navigation, fragment, index: position.index };
     controls.previous.disabled = position.index === 0;
     controls.next.disabled = position.index === navigation.order.length - 1;
     outline.select(position.section);
-    const focused = focusPosition(controls.contents, controls.heading, route);
-    controls.status.textContent = focused
-      ? `Fragment ${position.index + 1} sur ${navigation.order.length}.`
-      : "Renvoi indisponible dans ce fragment.";
     progress.show({
       key: navigation.key,
       manifest: navigation.manifest,
-      section: position.section,
-      position: {
-        fragmentId: fragment,
-        ...(focused && route.anchor ? { anchor: route.anchor } : {}),
-        ...(focused && route.block ? { blockId: route.block } : {}),
-      },
+      position: { fragmentId: fragment, ...target },
+      ...(fromScroll ? { fromScroll } : {}),
     });
+  }
+
+  function showScrolledPosition(fragment: string) {
+    if (!displayed || controls.panel.inert || fragment === displayed.fragment)
+      return;
+    const navigation = displayed.book;
+    const position = navigation.lookup.get(fragment);
+    const view = flow.get(fragment);
+    if (!position || !view) return;
+    history.replaceState(
+      history.state,
+      "",
+      readerHash({ book: navigation.key, fragment }),
+    );
+    lastEntry = location.hash + JSON.stringify(trail);
+    showPassageTitle(navigation, position.section, view);
+    updatePosition(navigation, fragment, position, {}, true);
   }
 
   async function render(
@@ -190,7 +277,11 @@ export function startReader(
     try {
       const navigation = await loadBook(route.book, next.signal);
       if (!navigation) {
-        controls.status.textContent = "Ouvrage indisponible sur cet appareil.";
+        setStatusMessage(
+          controls.status,
+          "Ouvrage indisponible sur cet appareil.",
+          true,
+        );
         controls.heading.focus();
         return;
       }
@@ -198,8 +289,11 @@ export function startReader(
       await loadFragment(navigation, route, started, next.signal);
     } catch {
       if (!next.signal.aborted) {
-        controls.status.textContent =
-          "Impossible d’ouvrir le contenu de cet ouvrage.";
+        setStatusMessage(
+          controls.status,
+          "Impossible d’ouvrir le contenu de cet ouvrage.",
+          true,
+        );
         controls.heading.focus();
       }
     }
@@ -214,26 +308,30 @@ export function startReader(
     const fragment = route.fragment ?? navigation.order[0];
     const position = fragment ? navigation.lookup.get(fragment) : undefined;
     if (!fragment || !position) {
-      controls.status.textContent = "Fragment indisponible sur cet appareil.";
+      flow.clear();
+      setStatusMessage(
+        controls.status,
+        "Passage indisponible sur cet appareil.",
+        true,
+      );
       controls.heading.focus();
       return;
     }
-    if (displayed?.fragment !== fragment) {
-      const rendered = await renderer.open(
-        navigation.key,
-        fragment,
-        (content) => {
-          prepareReferences(
-            content,
-            navigation.key,
-            navigation.manifest.destinations,
-          );
-        },
-      );
-      if (!rendered || signal.aborted) return;
-      performance.measure("fragment-open", { start: started });
-    }
-    showPosition(navigation, route, fragment, position);
+    const view = await flow.open(
+      navigation.key,
+      fragment,
+      navigation.order,
+      (content) => {
+        prepareReferences(
+          content,
+          navigation.key,
+          navigation.manifest.destinations,
+        );
+      },
+    );
+    if (!view || signal.aborted) return;
+    performance.measure("fragment-open", { start: started });
+    showPosition(navigation, route, fragment, position, view);
   }
 
   function synchronize() {
@@ -270,14 +368,14 @@ export function startReader(
   }
 
   async function resume(entry: CatalogEntry, kind: ResumeKind) {
+    const opener = document.activeElement;
     pendingResume?.abort();
     const controller = new AbortController();
     pendingResume = controller;
     try {
       const position = await progress.resume(entry, kind, controller.signal);
       if (controller.signal.aborted) return;
-      if (document.activeElement instanceof HTMLElement)
-        focusBeforeReading = document.activeElement;
+      if (opener instanceof HTMLElement) focusBeforeReading = opener;
       return navigate({
         book: entry.key,
         fragment: position.fragmentId,
@@ -303,13 +401,13 @@ export function startReader(
 
   function followReference(link: HTMLAnchorElement) {
     if (!displayed) return;
-    const { book: navigation, fragment } = displayed;
+    const { book: navigation } = displayed;
     const target = getDestination(
       navigation.manifest.destinations,
       link.dataset.targetAnchor ?? "",
     );
     if (!target) {
-      controls.status.textContent = "Renvoi indisponible.";
+      setStatusMessage(controls.status, "Renvoi indisponible.", true);
       return;
     }
     const previous = trail.at(-1);
@@ -321,11 +419,8 @@ export function startReader(
       returnToPassage();
       return;
     }
-    const point: ReturnPoint = { fragment, anchor: link.id };
-    const authoredParent = link.parentElement?.closest(
-      '[id^="blacture-anchor-"]',
-    );
-    if (authoredParent) point.authoredAnchor = authoredParent.id;
+    const point = referenceOrigin(link);
+    if (!point) return;
     const nextTrail = [...trail, point];
     void navigate(
       {
@@ -410,12 +505,15 @@ export function startReader(
     controls.fontSize,
     controls.contents,
     controls.status,
+    controls.progress.toolbar,
+    flow.recordPosition,
   );
   void synchronize();
 
   return {
     open,
     resume,
+    setBookMode: progress.setBookMode,
     preservePositionForReload() {
       const hash = location.hash;
       const route = parseReaderRoute(hash);
@@ -423,7 +521,8 @@ export function startReader(
       if (
         !route ||
         route.book !== displayed?.book.key ||
-        last?.fragmentId !== displayed.fragment ||
+        !last ||
+        !flow.get(last.fragmentId) ||
         hash + JSON.stringify(readReturnTrail(history.state, route.book)) !==
           lastEntry
       )
@@ -475,7 +574,7 @@ export function startReader(
       listeners.abort();
       request?.abort();
       pendingResume?.abort();
-      renderer.clear();
+      flow.dispose();
       progress.dispose();
     },
   };

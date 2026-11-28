@@ -10,6 +10,16 @@ import {
   type Page,
 } from "playwright-core";
 import { preview } from "vite";
+import {
+  bookOpener,
+  catalogueBook,
+  chooseBookAction,
+  chooseImport,
+  closeSettings,
+  openSettings,
+  recentBook,
+} from "./library-actions.ts";
+import { expectSectionProgress } from "./reader-actions.ts";
 
 const title = "Carnet de validation Windows";
 const ending = "Le second passage est conservé hors connexion. 山、水.";
@@ -76,67 +86,55 @@ async function ownWindowId(
   }
 }
 
-async function checkStorageRequest(page: Page, evidence: TestContext) {
-  await page.getByText("Stockage local", { exact: true }).click();
-  const status = page.locator("#persistence-status");
-  await status.getByText(/Stockage persistant/u).waitFor();
-  const before = await page.evaluate(() => navigator.storage.persisted());
-  if (!before) {
-    await page
-      .getByRole("button", { name: "Demander le stockage persistant" })
-      .click();
-    await status
-      .getByText(/^Stockage persistant activé\.$|pas accordé|non confirmé/iu)
-      .waitFor();
-  }
+async function checkStorageRequest(
+  page: Page,
+  evidence: TestContext,
+  before: boolean,
+) {
+  const settings = await openSettings(page);
+  const status = settings.locator("#persistence-status");
+  const rejected = /pas accordé|non confirmé|impossible|refus/iu;
+  await status
+    .getByText(
+      /^Stockage persistant activé\.?$|pas accordé|non confirmé|impossible|refus/iu,
+    )
+    .waitFor();
   const after = await page.evaluate(() => navigator.storage.persisted());
   assert.match(
     (await status.textContent()) ?? "",
-    after ? /^Stockage persistant activé\.$/u : /pas accordé|non confirmé/iu,
+    after ? /^Stockage persistant activé\.?$/u : rejected,
   );
   evidence.diagnostic(
-    `Browser-managed storage persistence: before=${before}; after=${after}`,
+    `Browser-managed storage persistence after import: before=${before}; after=${after}`,
   );
-}
-
-function libraryBook(page: Page) {
-  return page
-    .locator("#catalog")
-    .getByRole("button", { name: title, exact: true });
+  await closeSettings(page);
 }
 
 async function addReadingState(app: Page) {
-  await app.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(app, {
     name: `${title}.md`,
     mimeType: "text/markdown",
     buffer: Buffer.from(manuscript),
   });
-  await app.getByRole("button", { name: "Importer", exact: true }).click();
-  await libraryBook(app).click();
-  await app.getByLabel("Taille du texte").selectOption("large");
-  await app.getByRole("button", { name: "Fragment suivant" }).click();
+  await catalogueBook(app, title).click();
+  const settings = app.locator("#reader-settings > summary");
+  await settings.click();
+  await app.getByLabel("Taille du texte").press("End");
+  await settings.click();
+  await app.getByRole("button", { name: "Passage suivant" }).click();
   await app.getByText(ending, { exact: true }).waitFor();
-  await app.getByText("Progression de lecture", { exact: true }).click();
-  await app.getByLabel("État de l’ouvrage").selectOption("read");
-  await app
-    .locator("#reader-progress-state")
-    .getByText("Terminé", { exact: true })
-    .waitFor();
   await app.getByRole("button", { name: "Retour à la bibliothèque" }).click();
-  await app.getByRole("button", { name: "Dernière consultation" }).waitFor();
+  await chooseBookAction(app, title, "Marquer comme lu");
+  await recentBook(app, title).getByText("Terminé", { exact: true }).waitFor();
 }
 
 async function checkReadingState(app: Page) {
-  await libraryBook(app).waitFor();
-  await app.getByRole("button", { name: "Dernière consultation" }).click();
+  await recentBook(app, title).getByText("Terminé", { exact: true }).waitFor();
+  await bookOpener(app, title).click();
   await app.getByText(ending, { exact: true }).waitFor();
-  await app.getByText("Progression de lecture", { exact: true }).click();
-  await app
-    .locator("#reader-progress-state")
-    .getByText("Terminé", { exact: true })
-    .waitFor();
-  assert.equal(await app.getByLabel("Taille du texte").inputValue(), "large");
-  assert.equal(await app.getByLabel("État de l’ouvrage").inputValue(), "read");
+  assert.equal(await app.getByLabel("Taille du texte").inputValue(), "30");
+  await expectSectionProgress(app, "Premier passage", /^Terminé$/u);
+  await expectSectionProgress(app, "Deuxième passage", /^Terminé$/u);
 }
 
 test(
@@ -225,8 +223,11 @@ test(
       await app.waitForFunction(() =>
         Boolean(navigator.serviceWorker.controller),
       );
-      await checkStorageRequest(app, t);
+      const persistedBeforeImport = await app.evaluate(() =>
+        navigator.storage.persisted(),
+      );
       await addReadingState(app);
+      await checkStorageRequest(app, t, persistedBeforeImport);
 
       await session.context.close();
       session = undefined;

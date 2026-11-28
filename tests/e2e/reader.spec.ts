@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { preview, type PreviewServer } from "vite";
+import { bookOpener, chooseImport } from "./library-actions.ts";
 
 const atlas = "Atlas synthétique des belvédères";
 const east = "Jardin de l’est";
@@ -19,6 +20,7 @@ let atlasSource: Buffer;
 before(async () => {
   atlasSource = await readFile(fixturePath);
   server = await preview({
+    build: { outDir: process.env.BLACTURE_TEST_BUILD_DIR ?? "dist" },
     preview: { host: "127.0.0.1", port: 0, strictPort: true },
   });
   const address = server.httpServer.address();
@@ -46,12 +48,11 @@ async function loadShell(page: Page, url = origin) {
 }
 
 async function importBook(page: Page, title: string, source: Buffer) {
-  await page.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(page, {
     name: `${title}.md`,
     mimeType: "text/markdown",
     buffer: source,
   });
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   try {
     await book(page, title).waitFor();
   } catch (error) {
@@ -66,7 +67,7 @@ async function importBook(page: Page, title: string, source: Buffer) {
 async function openOutline(page: Page) {
   const toc = page.locator("#reader-toc-panel");
   if ((await toc.getAttribute("open")) === null) {
-    await toc.getByText("Sommaire", { exact: true }).click();
+    await toc.locator(":scope > summary").click();
   }
   return toc;
 }
@@ -82,8 +83,150 @@ async function checkImageLoaded(page: Page, altText: string) {
   assert.ok(width > 0);
 }
 
+async function expectOutlineFillsHeight(page: Page) {
+  await page.waitForFunction(() => {
+    const toc = document.querySelector("#reader-toc");
+    const toolbar = document.querySelector("#reader-toolbar");
+    if (!toc || !toolbar) return false;
+    const bounds = toc.getBoundingClientRect();
+    return (
+      bounds.top >= toolbar.getBoundingClientRect().bottom - 1 &&
+      Math.abs(innerHeight - bounds.bottom) < 2 &&
+      bounds.height > 0
+    );
+  });
+}
+
+test("Chrome fills and resizes the outline and keeps the preference after reloading", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1120, height: 730 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await loadShell(page);
+  await importBook(page, atlas, atlasSource);
+  await book(page, atlas).click();
+
+  const outline = await openOutline(page);
+  const section = outline.getByRole("button", { name: east, exact: true });
+  await section.waitFor();
+  await expectOutlineFillsHeight(page);
+  const branch = outline.getByLabel(`Sous-sections de ${east}`, {
+    exact: true,
+  });
+  const rowBounds = (await section.boundingBox())!;
+  const branchBounds = (await branch.boundingBox())!;
+  assert.ok(
+    rowBounds.height <= 26 && Math.abs(rowBounds.y - branchBounds.y) < 2,
+  );
+
+  const divider = page.getByRole("separator", { name: "Largeur du sommaire" });
+  const initial = (await outline.boundingBox())!.width;
+  const { x, y, width, height } = (await divider.boundingBox())!;
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + 90, y + height / 2, { steps: 4 });
+  await page.mouse.up();
+  const expanded = (await outline.boundingBox())!.width;
+  assert.ok(expanded >= initial + 70);
+  await divider.press("ArrowLeft");
+  const preferred = (await outline.boundingBox())!.width;
+  assert.ok(preferred < expanded);
+  await page.reload();
+  await section.waitFor();
+  assert.ok(Math.abs((await outline.boundingBox())!.width - preferred) < 2);
+
+  await page.setViewportSize({ width: 320, height: 640 });
+  await divider.waitFor({ state: "hidden" });
+  await openOutline(page);
+  await expectOutlineFillsHeight(page);
+  await page.setViewportSize({ width: 1120, height: 730 });
+  await divider.waitFor();
+  assert.ok(Math.abs((await outline.boundingBox())!.width - preferred) < 2);
+});
+
+test("Chrome opens the outline on wide windows and keeps reading clear on narrow windows", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1100, height: 850 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await loadShell(page);
+  const title = "Carnet de la passerelle";
+  await importBook(
+    page,
+    title,
+    Buffer.from(
+      "# Rive\n\nUne barque traverse.\n\n# Passerelle\n\nLa rivière poursuit son chemin.",
+    ),
+  );
+  await book(page, title).click();
+
+  const wide = page.locator("#reader-layout > #reader-toc-panel[open]");
+  await wide.getByRole("button", { name: "Passerelle", exact: true }).waitFor();
+  await page.setViewportSize({ width: 320, height: 844 });
+  const toolbar = page.locator("#reader-toolbar");
+  const narrow = page.locator("#reader-toolbar > #reader-toc-panel");
+  const narrowToggle = narrow.locator(":scope > summary");
+  await narrowToggle.waitFor();
+  const settingsToggle = page.locator("#reader-settings > summary");
+  assert.equal(await page.locator("#reader-progress").count(), 0);
+  const library = toolbar.getByRole("button", {
+    name: "Retour à la bibliothèque",
+  });
+  assert.ok(
+    (await toolbar.boundingBox())!.height <= 48,
+    "The toolbar fits in a single compact row",
+  );
+  for (const control of [library, narrowToggle, settingsToggle]) {
+    const bounds = (await control.boundingBox())!;
+    assert.ok(bounds.height >= 44 && bounds.width >= 44);
+  }
+  const target = narrow.getByRole("button", {
+    name: "Passerelle",
+    exact: true,
+  });
+  assert.equal(await target.isVisible(), false);
+  await narrowToggle.click();
+  await target.click();
+  await reading(page).getByText("La rivière poursuit son chemin.").waitFor();
+  assert.equal(await target.isVisible(), false);
+
+  const fontSize = page.getByLabel("Taille du texte");
+  const sectionMode = narrow.getByRole("checkbox", {
+    name: "Lecture de Passerelle",
+  });
+  assert.equal(await fontSize.isVisible(), false);
+  assert.equal(await sectionMode.isVisible(), false);
+  await settingsToggle.click();
+  await fontSize.waitFor();
+  assert.equal(await sectionMode.isVisible(), false);
+  await narrowToggle.click();
+  await sectionMode.waitFor();
+  await fontSize.waitFor({ state: "hidden" });
+  await page.setViewportSize({ width: 320, height: 220 });
+  const menu = narrow.locator("#reader-toc");
+  const bounds = (await menu.boundingBox())!;
+  assert.ok(bounds.y + bounds.height <= 220);
+  await narrowToggle.press("Escape");
+  assert.equal(
+    await narrowToggle.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.equal(await fontSize.isVisible(), false);
+  assert.equal(await sectionMode.isVisible(), false);
+
+  await page.setViewportSize({ width: 1100, height: 850 });
+  await wide.getByRole("button", { name: "Passerelle", exact: true }).waitFor();
+  await wide.getByRole("checkbox", { name: "Lecture de Passerelle" }).waitFor();
+  assert.equal(await fontSize.isVisible(), false);
+  assert.equal(await wide.isVisible(), true);
+});
+
 test("Chrome selects independent books and navigates a nested outline in canonical order", async (t) => {
-  const context = await browser.newContext();
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 1600 },
+  });
   t.after(() => context.close());
   const page = await context.newPage();
   await loadShell(page);
@@ -102,22 +245,9 @@ test("Chrome selects independent books and navigates a nested outline in canonic
 
   await book(page, atlas).click();
   await reading(page).getByText("Préface du carnet des belvédères.").waitFor();
-  const previous = page.getByRole("button", { name: "Fragment précédent" });
-  const next = page.getByRole("button", { name: "Fragment suivant" });
+  const previous = page.getByRole("button", { name: "Passage précédent" });
+  const next = page.getByRole("button", { name: "Passage suivant" });
   assert.ok(await previous.isDisabled());
-
-  await next.click();
-  await reading(page)
-    .getByText(/le jardin de l’est possède un texte propre/iu)
-    .waitFor();
-  await next.click();
-  await reading(page)
-    .getByText("On traverse le passage de l’est avant de monter.")
-    .waitFor();
-  await previous.click();
-  await reading(page)
-    .getByText(/le jardin de l’est possède un texte propre/iu)
-    .waitFor();
 
   const outline = await openOutline(page);
   const eastChildren = outline.getByLabel(`Sous-sections de ${east}`, {
@@ -128,20 +258,23 @@ test("Chrome selects independent books and navigates a nested outline in canonic
   });
   const eastBranch = eastChildren.locator("xpath=..");
   const westBranch = westChildren.locator("xpath=..");
-  assert.equal(
-    await eastBranch
-      .getByRole("button", { name: "Passage", exact: true })
-      .count(),
-    0,
-  );
-  await eastChildren.click();
   const eastPassage = eastBranch.getByRole("button", {
     name: "Passage",
     exact: true,
   });
-  await eastPassage.waitFor();
+  const selected = (label: string) =>
+    outline
+      .locator('button[aria-current="location"]')
+      .and(outline.getByRole("button", { name: label, exact: true }));
+  await next.click();
+  await selected(east).waitFor();
+  await next.click();
+  await selected("Passage").waitFor();
+  await previous.click();
+  await selected(east).waitFor();
   await eastChildren.click();
   await eastPassage.waitFor({ state: "hidden" });
+  assert.equal(await westBranch.locator("ul").count(), 0);
   await westChildren.click();
   const westPassage = westBranch.getByRole("button", {
     name: "Passage",
@@ -189,13 +322,22 @@ test("Chrome resolves note links and returns with only on-demand fragment and re
   t.after(() => context.close());
   const page = await context.newPage();
   await loadShell(page);
-  await importBook(page, atlas, atlasSource);
+  const prose = "Le ruisseau longe un mur de pierres.\n\n".repeat(32);
+  const source = atlasSource
+    .toString("utf8")
+    .replace("# Jardin de l’est", `${prose}# Jardin de l’est`)
+    .replace("## Passage {#passage-est}", `${prose}## Passage {#passage-est}`);
+  await importBook(page, atlas, Buffer.from(source));
   const reads = await watchFragmentReads(page);
   await book(page, atlas).click();
   await reading(page).getByText("Préface du carnet des belvédères.").waitFor();
   assert.deepEqual(await reads(), ["fragments:get"]);
 
-  await page.getByRole("button", { name: "Fragment suivant" }).click();
+  await (
+    await openOutline(page)
+  )
+    .getByRole("button", { name: east, exact: true })
+    .click();
   await checkImageLoaded(page, "Croquis du jardin de l’est");
   assert.deepEqual(await reads(), [
     "fragments:get",
@@ -245,9 +387,13 @@ test("Chrome resolves note links and returns with only on-demand fragment and re
   );
 });
 
-async function checkFocusedTitleBelowToolbar(page: Page) {
+async function checkFocusedTitleBelowToolbar(
+  page: Page,
+  selector = "#reader-title",
+) {
   await page.waitForFunction(
-    () => document.activeElement?.id === "reader-title",
+    (target) => document.activeElement?.matches(target),
+    selector,
   );
   const layout = await page.evaluate(() => ({
     titleTop: document.activeElement!.getBoundingClientRect().top,
@@ -287,11 +433,18 @@ test("Chrome with a touch viewport reloads the current route and font size in a 
   await reading(page).getByText("Préface du carnet des belvédères.").waitFor();
   await checkFocusedTitleBelowToolbar(page);
 
-  await page.getByRole("button", { name: "Fragment suivant" }).tap();
+  await (
+    await openOutline(page)
+  )
+    .getByRole("button", { name: east, exact: true })
+    .tap();
   await reading(page)
     .getByText(/le jardin de l’est possède un texte propre/iu)
     .waitFor();
-  await checkFocusedTitleBelowToolbar(page);
+  await checkFocusedTitleBelowToolbar(
+    page,
+    "#fragment-preview :is(h1,h2,h3,h4,h5,h6)",
+  );
   const outline = await openOutline(page);
   await outline.getByLabel(`Sous-sections de ${east}`, { exact: true }).tap();
   await outline.getByLabel("Sous-sections de Passage", { exact: true }).tap();
@@ -306,7 +459,8 @@ test("Chrome with a touch viewport reloads the current route and font size in a 
   const sizeBefore = await text.evaluate((element) =>
     Number.parseFloat(getComputedStyle(element).fontSize),
   );
-  await fontSize.selectOption("large");
+  await page.locator("#reader-settings > summary").tap();
+  await fontSize.press("End");
   await page.waitForFunction((baseline) => {
     const article = document.querySelector("#fragment-preview");
     return (
@@ -314,6 +468,17 @@ test("Chrome with a touch viewport reloads the current route and font size in a 
       Number.parseFloat(getComputedStyle(article).fontSize) > baseline
     );
   }, sizeBefore);
+  await fontSize.press("Home");
+  assert.equal(await fontSize.inputValue(), "14");
+  await page.waitForFunction((baseline) => {
+    const article = document.querySelector("#fragment-preview");
+    return (
+      article !== null &&
+      Number.parseFloat(getComputedStyle(article).fontSize) < baseline
+    );
+  }, sizeBefore);
+  await text.tap();
+  assert.equal(await fontSize.isVisible(), false);
 
   const route = page.url();
   assert.notEqual(route, `${origin}/`);
@@ -334,18 +499,19 @@ test("Chrome with a touch viewport reloads the current route and font size in a 
   );
   const restored = reading(reopened).getByText(terraceText, { exact: true });
   await restored.waitFor();
-  assert.equal(
-    await reopened.locator("#reader-font-size").inputValue(),
-    "large",
-  );
+  assert.equal(await reopened.locator("#reader-font-size").inputValue(), "14");
   assert.ok(
     (await restored.evaluate((element) =>
       Number.parseFloat(getComputedStyle(element).fontSize),
-    )) > sizeBefore,
+    )) < sizeBefore,
   );
 });
 
-async function seedLegacyCatalog(page: Page, title: string) {
+async function seedLegacyCatalog(
+  page: Page,
+  title: string,
+  legacyOpening = false,
+) {
   const raster = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(
     atlasSource.toString("utf8"),
   )?.[1];
@@ -364,7 +530,7 @@ async function seedLegacyCatalog(page: Page, title: string) {
   );
   await loadShell(page);
   await page.evaluate(
-    async ({ title: name, bytes: rasterBytes }) => {
+    async ({ title: name, bytes: rasterBytes, legacyOpening: oldOpening }) => {
       const stores = ["catalog", "manifests", "fragments", "resources"];
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open("blacture-library", 1);
@@ -399,7 +565,7 @@ async function seedLegacyCatalog(page: Page, title: string) {
               title: name,
               sections: [
                 {
-                  id: "s-first",
+                  id: oldOpening ? "section-prelude" : "s-first",
                   parentId: null,
                   title: "Section ancienne",
                   level: 1,
@@ -408,7 +574,7 @@ async function seedLegacyCatalog(page: Page, title: string) {
                 {
                   id: "s-absent",
                   parentId: null,
-                  title: "Section absente",
+                  title: oldOpening ? "Chapitre du vallon" : "Section absente",
                   level: 1,
                   fragmentIds: ["legacy-absent"],
                 },
@@ -421,13 +587,30 @@ async function seedLegacyCatalog(page: Page, title: string) {
           tx.objectStore("fragments").add(
             {
               id: "legacy-first",
-              sectionId: "s-first",
+              sectionId: oldOpening ? "section-prelude" : "s-first",
               blockIds: ["legacy-line"],
-              resourceIds: ["legacy-png"],
-              html: '<p data-block-id="legacy-line">Texte conservé de B02.</p><img alt="Dessin ancien" data-resource-id="legacy-png">',
+              resourceIds: oldOpening ? [] : ["legacy-png"],
+              html: oldOpening
+                ? '<p data-block-id="legacy-line">::: {.front-matter}</p>'
+                : '<p data-block-id="legacy-line">Texte conservé de B02.</p><img alt="Dessin ancien" data-resource-id="legacy-png">',
             },
             [key, "legacy-first"],
           );
+          if (oldOpening)
+            tx.objectStore("fragments").add(
+              {
+                id: "legacy-absent",
+                sectionId: "s-absent",
+                blockIds: [
+                  "legacy-title",
+                  "legacy-second-line",
+                  "legacy-close",
+                ],
+                resourceIds: [],
+                html: '<h1 data-block-id="legacy-title">Chapitre du vallon</h1><p data-block-id="legacy-second-line">Le sentier longe les jardins.</p><p data-block-id="legacy-close">:::</p>',
+              },
+              [key, "legacy-absent"],
+            );
           tx.objectStore("resources").add(
             {
               id: "legacy-png",
@@ -441,7 +624,7 @@ async function seedLegacyCatalog(page: Page, title: string) {
         database.close();
       }
     },
-    { title, bytes },
+    { title, bytes, legacyOpening },
   );
 }
 
@@ -465,8 +648,49 @@ test("Chrome reads a B02 library database and recovers from an unavailable fragm
     .getByText(/introuvable|indisponible|impossible|absent/iu)
     .waitFor();
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
-  await book(page, name).click();
+  await bookOpener(page, name).click();
   await reading(page)
     .getByText("Texte conservé de B02.", { exact: true })
     .waitFor();
+});
+
+test("Chrome hides an old paired Pandoc opening and shows its text immediately offline", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 560 },
+    hasTouch: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const name = "Édition fictive déjà importée";
+  await seedLegacyCatalog(page, name, true);
+  await loadShell(page);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await book(page, name).tap();
+  await reading(page)
+    .getByRole("heading", { name: "Chapitre du vallon" })
+    .waitFor();
+  const displayed = reading(page).getByText("Le sentier longe les jardins.");
+  await displayed.waitFor();
+  assert.equal(
+    await displayed.getAttribute("data-block-id"),
+    "legacy-second-line",
+  );
+  assert.ok(
+    await displayed.evaluate((node) => {
+      const toolbar = document.querySelector("#reader-toolbar");
+      const { top, bottom } = node.getBoundingClientRect();
+      return (
+        top >= (toolbar?.getBoundingClientRect().bottom ?? 0) &&
+        bottom <= innerHeight
+      );
+    }),
+  );
+  const open = reading(page).locator('[data-block-id="legacy-line"][hidden]');
+  const close = reading(page).locator('[data-block-id="legacy-close"][hidden]');
+  assert.equal(await open.textContent(), "::: {.front-matter}");
+  assert.equal(await close.textContent(), ":::");
+  assert.equal(await open.isVisible(), false);
+  assert.equal(await close.isVisible(), false);
 });

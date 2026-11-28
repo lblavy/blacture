@@ -3,14 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#f8f5ee" />
+    <meta name="theme-color" content="#f6f1e6" />
     <title>Blacture</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon-192.png" />
   </head>
   <body>
-    <header class="site-header">
-      <h1>Blacture</h1>
+    <header id="site-header" class="site-header">
+      <h1><span class="brand-mark" aria-hidden="true"></span>Blacture</h1>
       <div class="site-status">
         <button type="button" id="install-app" hidden>
           Installer Blacture
@@ -18,170 +18,202 @@
         <p id="install-status" role="status"></p>
         <p id="offline-status" role="status"></p>
         <button type="button" id="update" hidden>Mettre à jour</button>
+        <button
+          type="button"
+          id="drive-progress-resume"
+          aria-label="Reprendre Google Drive et synchroniser"
+          hidden
+        >
+          Synchroniser<span class="drive-progress-label"> la progression</span>
+        </button>
+        <details id="notifications" class="site-notifications" hidden>
+          <summary id="notifications-toggle" aria-label="Notifications">
+            <span aria-hidden="true">!</span>
+            <span id="notification-count" aria-hidden="true"></span>
+          </summary>
+          <div class="notification-panel">
+            <h2>Notifications</h2>
+            <ul id="notification-list"></ul>
+          </div>
+        </details>
+        <span
+          id="notification-announcement"
+          class="visually-hidden"
+          role="status"
+        ></span>
+        <button
+          type="button"
+          id="library-settings"
+          aria-label="Paramètres"
+          title="Paramètres"
+        >
+          <span aria-hidden="true">⚙︎</span>
+        </button>
       </div>
     </header>
     <main>
       <section id="library" class="library" aria-labelledby="library-title">
-        <div class="library-catalog">
-          <h2 id="library-title">Bibliothèque</h2>
-          <p id="catalog-empty" hidden>Aucun ouvrage importé.</p>
-          <ul id="catalog"></ul>
-        </div>
-        <section class="library-import" aria-labelledby="import-title">
-          <h2 id="import-title">Importer un ouvrage</h2>
-          <form id="import-form">
-            <div id="import-replacement-field" hidden>
-              <label for="import-replacement">Remplacer un ouvrage</label>
-              <select id="import-replacement">
-                <option value="">Ajouter à la bibliothèque</option>
-              </select>
-              <p id="import-previous-note" hidden>
-                Une sauvegarde précédente existe déjà. Pour la conserver,
-                exportez-la avant de remplacer cet ouvrage.
-              </p>
-            </div>
-            <label for="markdown-file">Fichier Markdown</label>
+        <div class="library-heading">
+          <h2 id="library-title" tabindex="-1">Bibliothèque</h2>
+          <form id="import-form" class="library-actions">
             <input
+              hidden
+              aria-label="Fichier Markdown"
               type="file"
               id="markdown-file"
               accept=".md,.markdown,text/markdown"
-              required
             />
-            <div class="actions">
-              <button type="submit" id="import-submit">Importer</button>
-              <button type="button" id="import-cancel" hidden>Annuler</button>
-            </div>
+            <button type="button" id="import-submit">Importer</button>
           </form>
+        </div>
+        <div class="import-feedback">
           <p id="import-status" role="status"></p>
+          <div id="import-progress-display" hidden>
+            <progress
+              id="import-progress"
+              max="100"
+              aria-labelledby="import-status"
+            ></progress>
+            <span id="import-percent" aria-hidden="true"></span>
+          </div>
+          <button type="button" id="import-cancel" hidden>Annuler</button>
           <ul id="import-diagnostics" hidden></ul>
-        </section>
-        <details class="storage-settings">
-          <summary>Stockage local</summary>
-          <p id="persistence-status" role="status"></p>
-          <button type="button" id="request-persistence" hidden>
-            Demander le stockage persistant
-          </button>
-        </details>
-        <details id="backup-panel" class="storage-settings">
-          <summary>Sauvegarde locale</summary>
-          <div class="actions">
-            <label for="backup-book">Ouvrage à sauvegarder</label>
-            <select id="backup-book"></select>
-            <button type="button" id="backup-export" disabled>
-              Exporter la sauvegarde
+        </div>
+        <section
+          id="latest-reading"
+          class="recent-reading"
+          aria-labelledby="latest-reading-heading"
+          hidden
+        ></section>
+        <div id="catalog-empty" hidden>
+          <p>Aucun ouvrage dans la bibliothèque.</p>
+          <p>Importez un fichier Markdown pour commencer.</p>
+        </div>
+        <div class="book-backup-feedback">
+          <p id="book-backup-status" role="status"></p>
+          <button id="book-backup-cancel" type="button" hidden>Annuler</button>
+        </div>
+        <div class="catalog-list">
+          <h3 id="catalog-title">Mes ouvrages</h3>
+          <ul id="catalog" aria-labelledby="catalog-title"></ul>
+        </div>
+      </section>
+      <dialog
+        id="settings-dialog"
+        aria-labelledby="settings-title"
+        closedby="any"
+      >
+        <header class="settings-heading">
+          <h2 id="settings-title">Paramètres</h2>
+          <form method="dialog">
+            <button type="submit" aria-label="Fermer les paramètres">
+              Fermer
             </button>
-            <button type="button" id="backup-previous" hidden>
-              Exporter l’édition précédente
-            </button>
-            <button type="button" id="backup-remove" disabled>
-              Retirer de cet appareil
-            </button>
-          </div>
-          <div class="actions">
-            <label for="backup-file">Fichier de sauvegarde</label>
-            <input type="file" id="backup-file" accept=".blacture" />
-            <button type="button" id="backup-inspect" disabled>
-              Vérifier la sauvegarde
-            </button>
-            <button type="button" id="backup-restore" disabled>
-              Restaurer l’ouvrage
-            </button>
-            <button type="button" id="backup-cancel" hidden>Annuler</button>
-          </div>
-          <p id="backup-status" role="status"></p>
-        </details>
-        <details id="drive-panel" class="storage-settings" hidden>
-          <summary>Google Drive</summary>
-          <p>Le stockage local conserve vos ouvrages et votre progression.</p>
-          <p id="drive-status" role="status">Google Drive déconnecté.</p>
-          <div class="actions">
-            <button type="button" id="drive-load" hidden>
-              Préparer la connexion Google
-            </button>
-            <button type="button" id="drive-connect" disabled>
-              Connecter Google Drive
-            </button>
-            <button type="button" id="drive-disconnect" hidden>
-              Déconnecter Google Drive
-            </button>
-            <button type="button" id="drive-cancel" hidden>Annuler</button>
-          </div>
-          <div id="drive-library" hidden>
-            <p>
-              Le premier échange associe ce profil au compte Google connecté.
-              Synchroniser envoie l’ouvrage choisi et sa progression, puis suit
-              ses prochaines modifications.
-            </p>
+          </form>
+        </header>
+        <div class="library-tools">
+          <details id="backup-panel" class="storage-settings">
+            <summary>Restaurer une sauvegarde</summary>
             <div class="actions">
-              <label for="drive-local-book">Ouvrage sur cet appareil</label>
-              <select id="drive-local-book">
-                <option value="">Choisir un ouvrage</option>
-              </select>
-              <button type="button" id="drive-sync" disabled>
-                Synchroniser l’ouvrage choisi
+              <label for="backup-file">Fichier de sauvegarde</label>
+              <input type="file" id="backup-file" accept=".blacture" />
+              <button type="button" id="backup-inspect" disabled>
+                Vérifier la sauvegarde
+              </button>
+              <button type="button" id="backup-restore" disabled>
+                Restaurer l’ouvrage
+              </button>
+              <button type="button" id="backup-cancel" hidden>Annuler</button>
+            </div>
+            <p id="backup-status" role="status"></p>
+          </details>
+          <details id="drive-panel" class="storage-settings" hidden>
+            <summary>Google Drive</summary>
+            <p>
+              Connecter Google Drive synchronise automatiquement la bibliothèque
+              et la progression avec ce compte. Vos ouvrages enregistrés restent
+              disponibles hors ligne.
+            </p>
+            <p id="drive-status" role="status">Google Drive déconnecté.</p>
+            <div class="actions">
+              <button type="button" id="drive-load" hidden>
+                Réessayer la connexion
+              </button>
+              <button type="button" id="drive-connect" disabled>
+                Connecter Google Drive
+              </button>
+              <button type="button" id="drive-disconnect" hidden>
+                Déconnecter Google Drive
+              </button>
+              <button type="button" id="drive-cancel" hidden>Annuler</button>
+              <button type="button" id="drive-adopt" hidden>
+                Adopter la révision
               </button>
             </div>
-            <p id="drive-local-error" role="status"></p>
-            <h3>Ouvrages sur Drive</h3>
-            <button type="button" id="drive-refresh">
-              Actualiser la liste
-            </button>
-            <p id="drive-remote-empty" hidden>
-              Aucun ouvrage sur ce compte Drive.
-            </p>
-            <ul id="drive-remote-books"></ul>
-          </div>
-        </details>
-      </section>
+          </details>
+        </div>
+        <p id="persistence-status" role="status"></p>
+      </dialog>
       <section id="reader" class="reader" aria-labelledby="reader-title" hidden>
         <div id="reader-toolbar" class="reader-toolbar">
-          <button type="button" id="reader-back">
-            Retour à la bibliothèque
+          <button
+            type="button"
+            id="reader-back"
+            aria-label="Retour à la bibliothèque"
+          >
+            <span class="reader-back-wide" aria-hidden="true"
+              >Retour à la bibliothèque</span
+            >
+            <span class="reader-back-narrow" aria-hidden="true">←</span>
           </button>
-          <button type="button" id="reader-return" hidden>
-            Retour au passage
+          <button
+            type="button"
+            id="reader-return"
+            aria-label="Retour au passage"
+            hidden
+          >
+            <span class="reader-back-wide" aria-hidden="true"
+              >Retour au passage</span
+            >
+            <span class="reader-back-narrow" aria-hidden="true">↶</span>
           </button>
-          <div class="reader-size">
-            <label for="reader-font-size">Taille du texte</label>
-            <select id="reader-font-size">
-              <option value="small">Petite</option>
-              <option value="medium" selected>Moyenne</option>
-              <option value="large">Grande</option>
-            </select>
-          </div>
+          <details id="reader-settings" class="reader-settings">
+            <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
+            <div id="reader-settings-panel" class="reader-settings-panel">
+              <div class="reader-size">
+                <label for="reader-font-size">Taille du texte</label>
+                <input
+                  id="reader-font-size"
+                  type="range"
+                  min="14"
+                  max="30"
+                  step="2"
+                  value="20"
+                />
+              </div>
+            </div>
+          </details>
         </div>
-        <h2 id="reader-title" tabindex="-1"></h2>
-        <details id="reader-progress" class="reading-progress">
-          <summary>Progression de lecture</summary>
-          <div class="reading-modes">
-            <div>
-              <label for="reader-book-mode">État de l’ouvrage</label>
-              <p id="reader-progress-state" role="status"></p>
-              <select id="reader-book-mode" disabled>
-                <option value="auto">Automatique</option>
-                <option value="read">Lu</option>
-                <option value="unread">Non lu</option>
-              </select>
-            </div>
-            <div>
-              <label for="reader-section-mode">État de la section</label>
-              <p id="reader-section-progress" role="status"></p>
-              <select id="reader-section-mode" disabled>
-                <option value="auto">Automatique</option>
-                <option value="read">Lue</option>
-                <option value="unread">Non lue</option>
-              </select>
-            </div>
-          </div>
-          <p id="reader-progress-error" role="status"></p>
-        </details>
-        <div class="reader-layout">
+        <div id="reader-layout" class="reader-layout">
           <details id="reader-toc-panel" class="reader-outline">
-            <summary>Sommaire</summary>
+            <summary aria-label="Sommaire" data-reader-icon="☰">
+              Sommaire
+            </summary>
             <nav id="reader-toc" aria-label="Sommaire de l’ouvrage"></nav>
           </details>
+          <div
+            id="reader-split"
+            role="separator"
+            aria-label="Largeur du sommaire"
+            aria-controls="reader-toc-panel"
+            aria-orientation="vertical"
+            title="Faire glisser pour régler la largeur du sommaire"
+            tabindex="0"
+          ></div>
           <div class="reader-sheet">
+            <h2 id="reader-title" tabindex="-1"></h2>
             <p id="reader-status" role="status"></p>
+            <p id="reader-progress-error" role="status"></p>
             <article
               id="fragment-preview"
               aria-label="Contenu de l’ouvrage"
@@ -189,13 +221,13 @@
             ></article>
             <nav
               class="fragment-actions"
-              aria-label="Navigation entre fragments"
+              aria-label="Navigation dans l’ouvrage"
             >
               <button type="button" id="reader-previous" disabled>
-                Fragment précédent
+                Passage précédent
               </button>
               <button type="button" id="reader-next" disabled>
-                Fragment suivant
+                Passage suivant
               </button>
             </nav>
           </div>

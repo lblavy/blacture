@@ -3,6 +3,20 @@ import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
 import { chromium, type Page } from "playwright-core";
 import { preview } from "vite";
+import {
+  bookActions,
+  bookOpener,
+  chooseImport,
+  chooseReplacement,
+  closeSettings,
+  openSettings,
+  recentBook,
+} from "./library-actions.ts";
+import {
+  expectSectionProgress,
+  markSectionRead,
+  openOutline,
+} from "./reader-actions.ts";
 
 const title = "Atlas des jardins sauvegardé";
 const markdown = new URL("../fixtures/b02/editorial.md", import.meta.url);
@@ -13,15 +27,13 @@ const pngSignature = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
 
-function catalogBook(page: Page) {
-  return page.locator("#catalog").getByRole("button", {
-    name: title,
-    exact: true,
-  });
+function libraryEntries(page: Page) {
+  return page.locator(":is(#catalog, #latest-reading) summary[data-book-key]");
 }
 
 async function browserOnLoopback(t: TestContext) {
   const server = await preview({
+    build: { outDir: process.env.BLACTURE_TEST_BUILD_DIR ?? "dist" },
     preview: { host: "127.0.0.1", port: 0, strictPort: true },
   });
   t.after(() => server.close());
@@ -36,24 +48,29 @@ async function browserOnLoopback(t: TestContext) {
 async function openLibrary(page: Page, origin: string) {
   page.setDefaultTimeout(10_000);
   await page.goto(origin);
-  await page.getByLabel("Fichier Markdown").waitFor();
+  await page.getByRole("button", { name: "Importer", exact: true }).waitFor();
 }
 
 async function openBackupPanel(page: Page) {
-  await page.getByText("Sauvegarde locale", { exact: true }).click();
+  const settings = await openSettings(page);
+  await settings.getByText("Restaurer une sauvegarde", { exact: true }).click();
+  assert.equal(await settings.getByLabel("Ouvrage à sauvegarder").count(), 0);
+}
+
+async function openBookActions(page: Page) {
+  const actions = bookActions(page, title);
+  await actions.click();
+  return actions.locator("..");
 }
 
 async function importAndMarkRead(page: Page) {
-  await page.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(page, {
     name: `${title}.md`,
     mimeType: "text/markdown",
     buffer: await readFile(markdown),
   });
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
-  await catalogBook(page).click();
-  await page.getByText("Progression de lecture", { exact: true }).click();
-  await page.getByLabel("État de la section").selectOption("read");
-  await page.locator("#reader-section-progress").getByText("Terminé").waitFor();
+  await bookOpener(page, title).click();
+  await markSectionRead(page, "Introduction");
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
 }
 
@@ -69,21 +86,8 @@ function restoreButton(page: Page) {
   return page.getByRole("button", { name: "Restaurer l’ouvrage", exact: true });
 }
 
-async function expectReadSection(page: Page) {
-  const progressPanel = page.getByText("Progression de lecture", {
-    exact: true,
-  });
-  if (!(await page.getByLabel("État de la section").isVisible()))
-    await progressPanel.click();
-  const progress = page.locator("#reader-section-progress");
-  await progress.getByText("Terminé").waitFor();
-  assert.equal(
-    await page.getByLabel("État de la section").inputValue(),
-    "read",
-  );
-}
-
 async function respondToRemoval(page: Page, confirm: boolean) {
+  const actions = await openBookActions(page);
   const response = page.waitForEvent("dialog").then(async (dialog) => {
     const type = dialog.type();
     const message = dialog.message();
@@ -93,11 +97,14 @@ async function respondToRemoval(page: Page, confirm: boolean) {
   });
   const [dialog] = await Promise.all([
     response,
-    page.getByRole("button", { name: "Retirer de cet appareil" }).click(),
+    actions
+      .getByRole("button", { name: "Retirer de cet appareil", exact: true })
+      .click(),
   ]);
   assert.equal(dialog.type, "confirm");
   assert.ok(dialog.message.includes(title));
   assert.match(dialog.message, /progression locale/iu);
+  assert.match(dialog.message, /Google Drive/iu);
 }
 
 async function expectLoadedImage(page: Page, name: string) {
@@ -125,21 +132,47 @@ test(
     await page.waitForFunction(() =>
       Boolean(navigator.serviceWorker.controller),
     );
+    await chooseImport(page, {
+      name: "Carnet voisin.md",
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Rivage témoin\n\nUn texte étranger à l’archive."),
+    });
+    await page
+      .locator("#catalog")
+      .getByRole("button", { name: "Carnet voisin", exact: true })
+      .waitFor();
     await importAndMarkRead(page);
 
     await source.setOffline(true);
     await page.waitForFunction(() => !navigator.onLine);
-    await openBackupPanel(page);
-    await page
-      .getByLabel("Ouvrage à sauvegarder")
-      .selectOption({ label: title });
+    const actions = await openBookActions(page);
+    assert.equal(
+      await actions
+        .getByRole("button", {
+          name: "Exporter l’édition précédente",
+          exact: true,
+          includeHidden: true,
+        })
+        .count(),
+      0,
+    );
+    const exportBackup = actions.getByRole("button", {
+      name: "Exporter la sauvegarde",
+      exact: true,
+    });
+    await exportBackup.waitFor();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page.getByRole("button", { name: "Exporter la sauvegarde" }).click(),
+      exportBackup.click(),
     ]);
     assert.match(download.suggestedFilename(), /\.blacture$/u);
+    assert.ok(download.suggestedFilename().startsWith(title));
     const bytes = await readFile(await download.path());
     assert.ok(bytes.includes(pngSignature));
+    await page
+      .locator("#book-backup-status")
+      .getByText(/Téléchargement.+lancé/iu)
+      .waitFor();
 
     const destination = await browser.newContext();
     const checkingPage = await destination.newPage();
@@ -158,7 +191,7 @@ test(
     await status
       .getByText(/Intégrité vérifiée .+Données de progression présentes/iu)
       .waitFor();
-    assert.equal(await catalogBook(checkingPage).count(), 0);
+    assert.equal(await bookActions(checkingPage, title).count(), 0);
 
     const damagedBytes = Buffer.from(bytes);
     const changedByte = Math.floor(damagedBytes.length / 2);
@@ -172,32 +205,33 @@ test(
     await status
       .getByText(/invalide|endommag|corrompu|altér|impossible|échec/iu)
       .waitFor();
-    assert.equal(await catalogBook(checkingPage).count(), 0);
+    assert.equal(await bookActions(checkingPage, title).count(), 0);
 
     await selectArchive(checkingPage, download.suggestedFilename(), bytes);
     await restoreButton(checkingPage).click();
-    await catalogBook(checkingPage).waitFor();
+    await bookActions(checkingPage, title).waitFor();
     await status.getByText(/restauré|restauration terminée/iu).waitFor();
     await selectArchive(checkingPage, download.suggestedFilename(), bytes);
     await restoreButton(checkingPage).click();
     await status
       .getByText(/déjà (présent|dans|existant)|figure déjà/iu)
       .waitFor();
-    assert.equal(await catalogBook(checkingPage).count(), 1);
+    assert.equal(await bookActions(checkingPage, title).count(), 1);
 
     await checkingPage.close();
     const restoredPage = await destination.newPage();
     await openLibrary(restoredPage, origin);
-    await catalogBook(restoredPage).click();
-    await expectReadSection(restoredPage);
-    await restoredPage
-      .getByRole("button", { name: "Fragment suivant" })
+    await bookOpener(restoredPage, title).click();
+    await expectSectionProgress(restoredPage, "Introduction", /^Terminé$/u);
+    const restoredOutline = await openOutline(restoredPage);
+    await restoredOutline
+      .getByRole("button", { name: "Atlas des jardins", exact: true })
       .click();
     await expectLoadedImage(restoredPage, "Croquis du jardin");
 
     await page.reload();
-    await catalogBook(page).click();
-    await expectReadSection(page);
+    await bookOpener(page, title).click();
+    await expectSectionProgress(page, "Introduction", /^Terminé$/u);
   },
 );
 
@@ -226,14 +260,13 @@ test(
       `![Dessin de la passerelle](data:image/png;base64,${png})`,
     ].join("\n\n");
     const nextEdition = `${stable}\n\n# Nouveau sentier {#sentier}\n\n${newPassage}`;
-    const input = page.getByLabel("Fichier Markdown");
-    const catalogue = page.locator("#catalog");
+    const actionsTrigger = bookActions(page, title);
     const importStatus = page.locator("#import-status");
     const backToLibrary = page.getByRole("button", {
       name: "Retour à la bibliothèque",
     });
     async function selectMarkdown(contents: string) {
-      await input.setInputFiles({
+      await chooseImport(page, {
         name: `${title}.md`,
         mimeType: "text/markdown",
         buffer: Buffer.from(contents),
@@ -241,77 +274,58 @@ test(
     }
 
     await selectMarkdown(previousEdition);
-    await page.getByRole("button", { name: "Importer", exact: true }).click();
-    const previousKey = await catalogBook(page).getAttribute("data-book-key");
+    const previousKey = await actionsTrigger.getAttribute("data-book-key");
     assert.ok(previousKey);
-    await catalogBook(page).click();
-    await page.getByText("Progression de lecture", { exact: true }).click();
-    await page.getByLabel("État de la section").selectOption("read");
-    await page
-      .locator("#reader-section-progress")
-      .getByText("Terminé")
-      .waitFor();
+    await bookOpener(page, title).click();
+    await markSectionRead(page, "Découverte du jardin");
+    const outline = await openOutline(page);
+    const oldSection = outline.getByRole("button", {
+      name: "Passerelle",
+      exact: true,
+    });
+    await oldSection.click();
+    await expectLoadedImage(page, "Dessin de la passerelle");
     await backToLibrary.click();
 
-    await selectMarkdown(nextEdition);
-    await page.locator("#import-replacement").selectOption({ label: title });
-    await page
-      .getByRole("button", { name: "Remplacer l’ouvrage", exact: true })
-      .click();
+    await chooseReplacement(page, title, Buffer.from(nextEdition), false);
+    assert.equal(
+      await actionsTrigger.getAttribute("data-book-key"),
+      previousKey,
+    );
+    assert.equal(await libraryEntries(page).count(), 1);
+    await chooseReplacement(page, title, Buffer.from(nextEdition), true);
     await importStatus.getByText(/Ouvrage remplacé/iu).waitFor();
     await page.waitForFunction((oldKey) => {
-      const entries = document.querySelectorAll<HTMLButtonElement>(
-        '#catalog button[data-book-action="open"]',
+      const entries = document.querySelectorAll<HTMLElement>(
+        ":is(#catalog, #latest-reading) summary[data-book-key]",
       );
       return entries.length === 1 && entries[0]?.dataset.bookKey !== oldKey;
     }, previousKey);
-    assert.equal(
-      await catalogue.getByRole("button", { name: title, exact: true }).count(),
-      1,
-    );
+    assert.equal(await actionsTrigger.count(), 1);
     await selectMarkdown(nextEdition);
-    await page.getByRole("button", { name: "Importer", exact: true }).click();
     await importStatus.getByText("Import terminé.", { exact: true }).waitFor();
-    assert.equal(
-      await catalogue.locator('button[data-book-action="open"]').count(),
-      1,
-    );
-    await catalogBook(page).click();
-    const progressPanel = page.getByText("Progression de lecture", {
-      exact: true,
-    });
-    if (!(await page.getByLabel("État de la section").isVisible()))
-      await progressPanel.click();
-    await page
-      .locator("#reader-section-progress")
-      .getByText("Terminé")
-      .waitFor();
-    assert.equal(
-      await page.getByLabel("État de la section").inputValue(),
-      "read",
-    );
-    await page.getByRole("button", { name: "Fragment suivant" }).click();
+    assert.equal(await libraryEntries(page).count(), 1);
+    await bookOpener(page, title).click();
+    await expectSectionProgress(page, "Découverte du jardin", /^Terminé$/u);
+    await (
+      await openOutline(page)
+    )
+      .getByRole("button", {
+        name: "Nouveau sentier",
+        exact: true,
+      })
+      .click();
     await page
       .locator("#fragment-preview")
       .getByText(newPassage, { exact: true })
       .waitFor();
-    await page
-      .locator("#reader-section-progress")
-      .getByText("Non commencé")
-      .waitFor();
-    assert.equal(
-      await page.getByLabel("État de la section").inputValue(),
-      "auto",
-    );
+    await expectSectionProgress(page, "Nouveau sentier", /^Non commencé$/u);
     await backToLibrary.click();
 
-    await openBackupPanel(page);
-    await page
-      .getByLabel("Ouvrage à sauvegarder")
-      .selectOption({ label: title });
+    const actions = await openBookActions(page);
     const [download] = await Promise.all([
       page.waitForEvent("download"),
-      page
+      actions
         .getByRole("button", { name: "Exporter l’édition précédente" })
         .click(),
     ]);
@@ -319,29 +333,38 @@ test(
     const archive = await readFile(await download.path());
     assert.ok(archive.includes(pngSignature));
     await respondToRemoval(page, false);
-    assert.equal(
-      await catalogue.locator('button[data-book-action="open"]').count(),
-      1,
+    assert.equal(await libraryEntries(page).count(), 1);
+    const previousStillAvailable = (await openBookActions(page)).getByRole(
+      "button",
+      { name: "Exporter l’édition précédente", exact: true },
     );
-    await page
-      .getByRole("button", { name: "Exporter l’édition précédente" })
-      .waitFor();
+    await previousStillAvailable.waitFor();
+    await previousStillAvailable.press("Escape");
     await respondToRemoval(page, true);
     await page
-      .locator("#backup-status")
+      .locator("#book-backup-status")
       .getByText(/retiré de cet appareil/iu)
       .waitFor();
-    await catalogBook(page).waitFor({ state: "detached" });
+    await actionsTrigger.waitFor({ state: "detached" });
 
+    await openBackupPanel(page);
     await selectArchive(page, download.suggestedFilename(), archive);
     await restoreButton(page).click();
     assert.equal(
-      await catalogBook(page).getAttribute("data-book-key"),
+      await actionsTrigger.getAttribute("data-book-key"),
       previousKey,
     );
-    await catalogBook(page).click();
-    await expectReadSection(page);
-    await page.getByRole("button", { name: "Fragment suivant" }).click();
+    await closeSettings(page);
+    await recentBook(page, title)
+      .getByRole("button", {
+        name: "Reprendre la dernière consultation",
+        exact: true,
+      })
+      .click();
+    await expectSectionProgress(page, "Découverte du jardin", /^Terminé$/u);
+    await oldSection
+      .and(outline.locator('[aria-current="location"]'))
+      .waitFor();
     await page
       .locator("#fragment-preview")
       .getByText(oldPassage, { exact: true })

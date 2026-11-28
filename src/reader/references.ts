@@ -1,5 +1,5 @@
 import type { ImportDestination } from "../import";
-import { readerHash, type ReaderRoute } from "./route";
+import { readerHash, type ReaderRoute, type ReturnPoint } from "./route";
 
 export function getDestination(
   destinations: Record<string, ImportDestination>,
@@ -27,7 +27,8 @@ export function prepareReferences(
       fragment: target.fragmentId,
       anchor: target.elementId,
     });
-    if (!link.id) link.id = `blacture-reference-${++counter}`;
+    if (!link.id)
+      link.dataset.readerReference = `blacture-reference-${++counter}`;
   }
   for (const link of fragment.querySelectorAll<HTMLAnchorElement>(
     "a[data-external-url]",
@@ -54,6 +55,19 @@ export function clickedLink(event: Event): HTMLAnchorElement | null {
     : null;
 }
 
+export function referenceOrigin(
+  link: HTMLAnchorElement,
+): ReturnPoint | undefined {
+  const fragment = link.closest<HTMLElement>("[data-reader-fragment]")?.dataset
+    .readerFragment;
+  const anchor = link.id || link.dataset.readerReference;
+  if (!fragment || !anchor) return;
+  const authoredAnchor = link.parentElement?.closest(
+    '[id^="blacture-anchor-"]',
+  )?.id;
+  return { fragment, anchor, ...(authoredAnchor ? { authoredAnchor } : {}) };
+}
+
 export function isPlainClick(event: MouseEvent) {
   return (
     event.button === 0 &&
@@ -70,6 +84,7 @@ export function focusPosition(
   route: ReaderRoute,
 ): boolean {
   if (!route.anchor && !route.block) {
+    if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
     heading.focus({ preventScroll: true });
     heading.scrollIntoView?.({ block: "start" });
     return true;
@@ -95,7 +110,14 @@ function revealPosition(target: HTMLElement) {
 }
 
 function positionTarget(contents: HTMLElement, route: ReaderRoute) {
-  if (route.anchor) return document.getElementById(route.anchor);
+  if (route.anchor)
+    return Array.from(
+      contents.querySelectorAll<HTMLElement>("[id], [data-reader-reference]"),
+    ).find(
+      (element) =>
+        element.id === route.anchor ||
+        element.dataset.readerReference === route.anchor,
+    );
   return Array.from(
     contents.querySelectorAll<HTMLElement>("[data-block-id]"),
   ).find((element) => element.dataset.blockId === route.block);

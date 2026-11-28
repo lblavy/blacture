@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chromium, type Browser, type Page } from "playwright-core";
 import { preview, type PreviewServer } from "vite";
+import {
+  bookActions,
+  bookOpener,
+  chooseImport,
+  chooseReplacement,
+  recentBook,
+} from "./library-actions.ts";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
@@ -17,6 +24,7 @@ let origin: string;
 
 before(async () => {
   server = await preview({
+    build: { outDir: process.env.BLACTURE_TEST_BUILD_DIR ?? "dist" },
     preview: { host: "127.0.0.1", port: 0, strictPort: true },
   });
   const address = server.httpServer.address();
@@ -33,7 +41,7 @@ after(async () => {
 async function loadImportPage(page: Page): Promise<void> {
   page.setDefaultTimeout(10_000);
   await page.goto(origin);
-  await page.getByLabel("Fichier Markdown").waitFor();
+  await page.getByRole("button", { name: "Importer", exact: true }).waitFor();
 }
 
 async function selectMarkdown(
@@ -41,7 +49,7 @@ async function selectMarkdown(
   title: string,
   buffer: Buffer,
 ): Promise<void> {
-  await page.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(page, {
     name: `${title}.md`,
     mimeType: "text/markdown",
     buffer,
@@ -56,7 +64,6 @@ function catalogBook(page: Page, title: string) {
 
 async function importSyntheticGarden(page: Page): Promise<void> {
   await selectMarkdown(page, "Jardin synthétique", Buffer.from(validBook));
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   try {
     await catalogBook(page, "Jardin synthétique").waitFor();
   } catch (error) {
@@ -94,6 +101,175 @@ async function expectGardenFragment(page: Page): Promise<void> {
   assert.equal(imageLoaded, true);
 }
 
+async function replacementMenuLayout(page: Page, title: string) {
+  const actions = page.getByLabel(`Actions pour ${title}`, { exact: true });
+  await actions.click();
+  const replace = page.getByRole("button", {
+    name: "Remplacer l’édition",
+    exact: true,
+  });
+  const layout = await replace.evaluate((button) => {
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    const bounds = button.getBoundingClientRect();
+    const viewport = document.documentElement.clientWidth;
+    const actions = button.closest(".catalog-actions")!;
+    const resume = actions
+      .closest("li")!
+      .querySelector(".catalog-resume button")!;
+    const surface = getComputedStyle(button.parentElement!).backgroundColor;
+    return {
+      singleLine: label.getClientRects().length === 1,
+      insideViewport: bounds.left >= 0 && bounds.right <= viewport,
+      noHorizontalOverflow: document.documentElement.scrollWidth <= viewport,
+      distinctSurface:
+        surface !== "rgba(0, 0, 0, 0)" &&
+        surface !== getComputedStyle(resume).backgroundColor,
+      flatAction: getComputedStyle(button).borderTopWidth === "0px",
+    };
+  });
+  await replace.press("Escape");
+  await replace.waitFor({ state: "hidden" });
+  assert.equal(
+    await actions.evaluate((menu) => menu === document.activeElement),
+    true,
+  );
+  await actions.press("Enter");
+  await replace.waitFor();
+  await actions.press("Shift+Tab");
+  await replace.waitFor({ state: "hidden" });
+  return layout;
+}
+
+test("Chrome fits catalog actions in one desktop row and keeps the replacement menu readable", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1024, height: 780 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet synthétique des chemins de la forêt et du ruisseau";
+  const source =
+    "# Le ruisseau\n\nUne pierre marque l’entrée.\n\n# La forêt\n\nLes branches forment un passage.";
+  await loadImportPage(page);
+  await selectMarkdown(page, title, Buffer.from(source));
+  const book = catalogBook(page, title);
+  const row = book.locator("xpath=ancestor::li[1]");
+  await book.click();
+  await page
+    .locator("#fragment-preview")
+    .getByText("Une pierre marque l’entrée.")
+    .waitFor();
+  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  await back.click();
+  const next = "Carnet du village témoin";
+  await selectMarkdown(
+    page,
+    next,
+    Buffer.from("# Le village\n\nUn autre itinéraire commence ici."),
+  );
+  await catalogBook(page, next).click();
+  await page
+    .getByText("Un autre itinéraire commence ici.", { exact: true })
+    .waitFor();
+  await back.click();
+  await recentBook(page, next).waitFor();
+  await row.getByRole("button", { name: "Continuer ma progression" }).waitFor();
+
+  const desktop = await row.evaluate((item) => {
+    const last = item
+      .querySelector('[data-book-action="last"]')!
+      .getBoundingClientRect();
+    const progress = item
+      .querySelector('[data-book-action="progress"]')!
+      .getBoundingClientRect();
+    const menu = item.querySelector("summary")!.getBoundingClientRect();
+    const title = item
+      .querySelector('[data-book-action="open"]')!
+      .getBoundingClientRect();
+    const status = item
+      .querySelector(".catalog-progress")!
+      .getBoundingClientRect();
+    const center = last.top + last.height / 2;
+    return {
+      actionsAligned:
+        Math.abs(center - progress.top - progress.height / 2) < 2 &&
+        Math.abs(center - menu.top - menu.height / 2) < 2,
+      actionsFollowTitle:
+        last.left >= title.right - 1 &&
+        progress.left >= last.right &&
+        menu.left >= progress.right,
+      centeredBesideBook:
+        center >= Math.min(title.top, status.top) &&
+        center <= Math.max(title.bottom, status.bottom),
+      marginsReduced:
+        item.getBoundingClientRect().left <= 24 &&
+        document.documentElement.clientWidth -
+          item.getBoundingClientRect().right <=
+          24,
+    };
+  });
+  const desktopMenu = await replacementMenuLayout(page, title);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const narrowMenu = await replacementMenuLayout(page, title);
+  const narrowActionsFit = await row.evaluate((item) => {
+    const row = item.getBoundingClientRect();
+    const last = item
+      .querySelector('[data-book-action="last"]')!
+      .getBoundingClientRect();
+    const progress = item
+      .querySelector('[data-book-action="progress"]')!
+      .getBoundingClientRect();
+    const contained = [last, progress].every(
+      ({ left, right }) => left >= row.left && right <= row.right,
+    );
+    return (
+      contained && (last.right <= progress.left || last.bottom <= progress.top)
+    );
+  });
+  assert.deepEqual(
+    { desktop, desktopMenu, narrowMenu, narrowActionsFit },
+    {
+      desktop: {
+        actionsAligned: true,
+        actionsFollowTitle: true,
+        centeredBesideBook: true,
+        marginsReduced: true,
+      },
+      desktopMenu: {
+        singleLine: true,
+        insideViewport: true,
+        noHorizontalOverflow: true,
+        distinctSurface: true,
+        flatAction: true,
+      },
+      narrowMenu: {
+        singleLine: true,
+        insideViewport: true,
+        noHorizontalOverflow: true,
+        distinctSurface: true,
+        flatAction: true,
+      },
+      narrowActionsFit: true,
+    },
+  );
+
+  await chooseReplacement(
+    page,
+    title,
+    Buffer.from(`${source}\n\nUn nouvel arbre borde le sentier.`),
+    true,
+  );
+  await expectImportMessage(page, /Ouvrage remplacé/iu);
+  await book.click();
+  await page
+    .getByRole("button", { name: "Passage suivant", exact: true })
+    .click();
+  await page
+    .locator("#fragment-preview")
+    .getByText("Un nouvel arbre borde le sentier.")
+    .waitFor();
+});
+
 test("Chrome reopens a saved fragment and its image in a new offline tab", async (t) => {
   const context = await browser.newContext();
   t.after(() => context.close());
@@ -110,7 +286,7 @@ test("Chrome reopens a saved fragment and its image in a new offline tab", async
   await expectGardenFragment(offlinePage);
 });
 
-test("Chrome imports a fresh Markdown file after launching the PWA shell offline", async (t) => {
+test("Chrome imports a fresh Markdown file from one picker after launching the PWA shell offline", async (t) => {
   const context = await browser.newContext();
   t.after(() => context.close());
   const preparationPage = await context.newPage();
@@ -126,8 +302,173 @@ test("Chrome imports a fresh Markdown file after launching the PWA shell offline
   await page.waitForFunction(
     () => !navigator.onLine && navigator.serviceWorker.controller !== null,
   );
+  assert.equal(await page.getByLabel("Fichier Markdown").isVisible(), false);
   await importSyntheticGarden(page);
   await expectGardenFragment(page);
+});
+
+test("Chrome dismisses settings by keyboard, close button and backdrop on wide and narrow screens", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 640 },
+    hasTouch: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await loadImportPage(page);
+
+  const trigger = page.getByRole("button", { name: "Paramètres", exact: true });
+  await trigger.focus();
+  assert.equal(await page.locator("#persistence-status").isVisible(), false);
+  assert.equal(
+    await page
+      .getByText("Restaurer une sauvegarde", { exact: true })
+      .isVisible(),
+    false,
+  );
+  const panel = page.getByRole("dialog", { name: "Paramètres" });
+  await page.keyboard.press("Enter");
+  await panel.waitFor();
+  assert.equal(
+    await panel.getByText("Stockage local", { exact: true }).count(),
+    0,
+  );
+  await panel
+    .locator("#persistence-status")
+    .getByText(/stockage/iu)
+    .waitFor();
+  assert.ok(
+    await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
+  );
+  assert.equal(
+    await panel
+      .getByText("Restaurer une sauvegarde", { exact: true })
+      .isVisible(),
+    true,
+  );
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  assert.equal(
+    await trigger.evaluate((node) => node === document.activeElement),
+    true,
+  );
+
+  await trigger.click();
+  await panel.waitFor();
+  await page.touchscreen.tap(4, 320);
+  await panel.waitFor({ state: "hidden", timeout: 1000 });
+
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await trigger.click();
+  await panel.waitFor();
+  assert.ok(
+    await panel.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth;
+    }),
+  );
+  await panel.getByRole("button", { name: "Fermer les paramètres" }).click();
+  await panel.waitFor({ state: "hidden" });
+
+  await trigger.click();
+  await panel.getByRole("heading", { name: "Paramètres" }).click();
+  assert.equal(await panel.isVisible(), true);
+  await page.mouse.click(4, 380);
+  await panel.waitFor({ state: "hidden", timeout: 1000 });
+  assert.equal(
+    await trigger.evaluate((node) => node === document.activeElement),
+    true,
+  );
+});
+
+test("Chrome highlights the last local consultation and resumes the revised title offline", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const morning = "Carnet du ruisseau";
+  const evening = "Carnet de la lande";
+  const passage = "Une pierre claire marque l’entrée du chemin.";
+  const addition = "Un nouveau repère a été gravé sur le muret.";
+  const firstEdition = `# Le chemin\n\n${passage}`;
+  const latest = page.locator("#latest-reading");
+  await loadImportPage(page);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  assert.equal(await latest.isVisible(), false);
+
+  await selectMarkdown(page, morning, Buffer.from(firstEdition));
+  await catalogBook(page, morning).waitFor();
+  await selectMarkdown(
+    page,
+    evening,
+    Buffer.from("# Les bruyères\n\nUne note sur les premières gelées."),
+  );
+  await catalogBook(page, evening).waitFor();
+  assert.equal(await latest.isVisible(), false);
+
+  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  for (const [index, title] of [morning, evening, morning].entries()) {
+    await page.clock.setFixedTime(new Date(2026, 0, 1, 8, index));
+    await bookOpener(page, title).tap();
+    await page.locator("#fragment-preview p").first().waitFor();
+    await back.tap();
+    await latest.getByText(title, { exact: true }).waitFor();
+    assert.equal(await catalogBook(page, title).count(), 0);
+    await catalogBook(page, title === morning ? evening : morning).waitFor();
+  }
+
+  const keyBefore = await bookActions(page, morning).getAttribute(
+    "data-book-key",
+  );
+  assert.ok(keyBefore);
+  await chooseReplacement(
+    page,
+    morning,
+    Buffer.from(`${firstEdition}\n\n${addition}`),
+    true,
+  );
+  await expectImportMessage(page, /Ouvrage remplacé/iu);
+  await page.waitForFunction((key) => {
+    const books = document.querySelectorAll<HTMLElement>(
+      ":is(#catalog, #latest-reading) summary[data-book-key]",
+    );
+    return (
+      books.length === 2 &&
+      !Array.from(books).some((book) => book.dataset.bookKey === key)
+    );
+  }, keyBefore);
+  await page.close();
+
+  await context.setOffline(true);
+  const offline = await context.newPage();
+  await loadImportPage(offline);
+  await offline.waitForFunction(
+    () => !navigator.onLine && navigator.serviceWorker.controller !== null,
+  );
+  const offlineLatest = offline.locator("#latest-reading");
+  await offlineLatest.getByText(morning, { exact: true }).waitFor();
+  await catalogBook(offline, evening).waitFor();
+  assert.equal(await catalogBook(offline, morning).count(), 0);
+  await offlineLatest
+    .getByRole("button", { name: "Continuer ma progression", exact: true })
+    .waitFor();
+  const actions = bookActions(offline, morning);
+  await actions.tap();
+  const exportBackup = actions
+    .locator("..")
+    .getByRole("button", { name: "Exporter la sauvegarde", exact: true });
+  await exportBackup.waitFor();
+  const bounds = await exportBackup.boundingBox();
+  assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+  await exportBackup.press("Escape");
+  await offlineLatest
+    .getByRole("button", { name: "Reprendre la dernière consultation" })
+    .tap();
+  const article = offline.locator("#fragment-preview");
+  await article.getByText(passage, { exact: true }).waitFor();
+  await article.getByText(addition, { exact: true }).waitFor();
 });
 
 test("Chrome rejects a standalone HTML file even when the chooser filter is bypassed", async (t) => {
@@ -137,19 +478,21 @@ test("Chrome rejects a standalone HTML file even when the chooser filter is bypa
   await loadImportPage(page);
   await importSyntheticGarden(page);
 
-  await page.getByLabel("Fichier Markdown").setInputFiles({
+  await chooseImport(page, {
     name: "Document HTML.html",
     mimeType: "text/html",
     buffer: Buffer.from("<h1>Document HTML</h1>\n\n<p>Texte synthétique.</p>"),
   });
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   await expectImportMessage(
     page,
     /sélectionne un fichier Markdown \(\.md ou \.markdown\)/iu,
   );
   await page.reload();
   await catalogBook(page, "Jardin synthétique").waitFor();
-  assert.equal(await page.locator("#catalog").getByRole("button").count(), 1);
+  assert.equal(
+    await page.locator('#catalog button[data-book-action="open"]').count(),
+    1,
+  );
 });
 
 test("Chrome keeps the committed catalog intact after a UTF-8 decoding error", async (t) => {
@@ -164,11 +507,18 @@ test("Chrome keeps the committed catalog intact after a UTF-8 decoding error", a
     Buffer.from([0xc3, 0x28]),
   ]);
   await selectMarkdown(page, "Décodage invalide", malformedUtf8);
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   await expectImportMessage(page, /utf-8|encodage|échec|impossible|erreur/iu);
+  await page.locator("#notifications-toggle").click();
+  await page
+    .locator("#notification-list")
+    .getByText(/utf-8|encodage/iu)
+    .waitFor();
   await page.reload();
   await catalogBook(page, "Jardin synthétique").waitFor();
-  assert.equal(await page.locator("#catalog").getByRole("button").count(), 1);
+  assert.equal(
+    await page.locator('#catalog button[data-book-action="open"]').count(),
+    1,
+  );
 });
 
 test("Chrome can cancel an active import before publishing a catalog entry", async (t) => {
@@ -177,31 +527,36 @@ test("Chrome can cancel an active import before publishing a catalog entry", asy
   const page = await context.newPage();
   await loadImportPage(page);
   await importSyntheticGarden(page);
+
+  // Invoke the real cancel control after the picker starts the job, before asynchronous writes can publish it.
+  await page.locator("#markdown-file").evaluate((input) => {
+    input.addEventListener(
+      "change",
+      () => {
+        const cancel =
+          document.querySelector<HTMLButtonElement>("#import-cancel");
+        if (!cancel || cancel.disabled || cancel.hidden) return;
+        document.documentElement.dataset.fixtureCancelled = "true";
+        cancel.click();
+      },
+      { once: true },
+    );
+  });
   await selectMarkdown(
     page,
     "Import à annuler",
     Buffer.from("# Import à annuler\n\n" + validBook),
   );
 
-  // Trigger each real button's handler in one turn, before asynchronous work can publish.
-  const cancelWasAvailable = await page.evaluate(() => {
-    const buttons = [...document.querySelectorAll("button")];
-    buttons
-      .find((button) => button.textContent?.trim() === "Importer")
-      ?.click();
-    const cancel = buttons.find(
-      (button) => button.textContent?.trim() === "Annuler",
-    );
-    if (!cancel || cancel.disabled) return false;
-    cancel.click();
-    return true;
-  });
-  assert.equal(cancelWasAvailable, true);
+  await page.locator('html[data-fixture-cancelled="true"]').waitFor();
   await expectImportMessage(page, /annul/iu);
   await page.reload();
   await catalogBook(page, "Jardin synthétique").waitFor();
   assert.equal(await catalogBook(page, "Import à annuler").count(), 0);
-  assert.equal(await page.locator("#catalog").getByRole("button").count(), 1);
+  assert.equal(
+    await page.locator('#catalog button[data-book-action="open"]').count(),
+    1,
+  );
 });
 
 test("Chrome rolls back an IndexedDB error raised during publication", async (t) => {
@@ -237,12 +592,14 @@ test("Chrome rolls back an IndexedDB error raised during publication", async (t)
     "Gazebo synthétique",
   );
   await selectMarkdown(page, "Gazebo synthétique", Buffer.from(secondBook));
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   await page.locator('html[data-fixture-transaction-aborted="true"]').waitFor();
   await expectImportMessage(page, /transaction|échec|impossible|erreur/iu);
   await page.reload();
   await catalogBook(page, "Jardin synthétique").waitFor();
-  assert.equal(await page.locator("#catalog").getByRole("button").count(), 1);
+  assert.equal(
+    await page.locator('#catalog button[data-book-action="open"]').count(),
+    1,
+  );
 });
 
 test("Chrome does not fetch illustrative remote URLs supplied by an imported document", async (t) => {
@@ -258,7 +615,6 @@ test("Chrome does not fetch illustrative remote URLs supplied by an imported doc
   const source =
     '# Ressource externe\n\n<img alt="Dessin" src="https://blacture-fixture.invalid/image.png">';
   await selectMarkdown(page, "Ressource externe", Buffer.from(source));
-  await page.getByRole("button", { name: "Importer", exact: true }).click();
   await expectImportMessage(
     page,
     /arrêté|ressource|externe|refus|impossible|erreur/iu,

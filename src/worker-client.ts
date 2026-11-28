@@ -11,8 +11,13 @@ export async function registerOfflineWorker(
   container = navigator.serviceWorker,
   reload = () => window.location.reload(),
 ) {
+  function setStatus(message: string, error = false) {
+    status.textContent = message;
+    status.toggleAttribute("data-error", error);
+  }
+
   if (!container) {
-    status.textContent = "Hors ligne indisponible dans ce navigateur.";
+    setStatus("Hors ligne indisponible dans ce navigateur.", true);
     return;
   }
 
@@ -41,7 +46,7 @@ export async function registerOfflineWorker(
     const unblock = release;
     release = undefined;
     unblock?.();
-    status.textContent = message;
+    setStatus(message, true);
     showUpdate();
   }
 
@@ -58,7 +63,7 @@ export async function registerOfflineWorker(
       if (applying === waiting) fail(updateFailed);
     }
     waiting.addEventListener("statechange", watchActivation);
-    status.textContent = "Activation de la mise à jour…";
+    setStatus("Activation de la mise à jour…");
   }
 
   function prepare() {
@@ -74,7 +79,7 @@ export async function registerOfflineWorker(
     waiting: ServiceWorker | undefined,
   ) {
     busy = true;
-    status.textContent = "Préparation de la mise à jour…";
+    setStatus("Préparation de la mise à jour…");
     showUpdate();
     try {
       release = (await prepareUpdate()) ?? release;
@@ -102,7 +107,7 @@ export async function registerOfflineWorker(
       reloadPending = true;
       prepare();
     } else {
-      status.textContent = ready;
+      setStatus(ready);
     }
     showUpdate();
   }
@@ -111,12 +116,12 @@ export async function registerOfflineWorker(
     const installing = registration?.installing;
     installing?.addEventListener("statechange", () => {
       if (installing.state === "redundant" && !controller)
-        status.textContent = unavailable;
+        setStatus(unavailable, true);
       showUpdate();
     });
   }
 
-  status.textContent = controller ? ready : "Préparation du mode hors ligne…";
+  setStatus(controller ? ready : "Préparation du mode hors ligne…");
   update.addEventListener("click", prepare);
   container.addEventListener("controllerchange", controllerChanged);
   try {
@@ -128,6 +133,6 @@ export async function registerOfflineWorker(
     watchInstall();
     showUpdate();
   } catch {
-    status.textContent = unavailable;
+    setStatus(unavailable, true);
   }
 }

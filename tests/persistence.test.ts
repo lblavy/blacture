@@ -18,6 +18,7 @@ import {
   exportBookBackup,
   exportEdition,
   exportPreviousEdition,
+  hasPendingDriveProgress,
   listBooks,
   readDriveBinding,
   readDriveProgressCursor,
@@ -119,7 +120,11 @@ function seedDriveStores(tx: IDBTransaction, key: string) {
   );
 }
 
-async function seedLegacyEdition(source: ImportedBook, version: 1 | 2 | 3 | 4) {
+async function seedLegacyEdition(
+  source: ImportedBook,
+  version: 1 | 2 | 3 | 4,
+  fontSize: unknown = "small",
+) {
   const key = JSON.stringify([source.workId, source.editionId]);
   const { fragments, resources, ...manifest } = source;
   await new Promise<void>((resolve, reject) => {
@@ -139,7 +144,7 @@ async function seedLegacyEdition(source: ImportedBook, version: 1 | 2 | 3 | 4) {
       db.createObjectStore("fragments").add(fragments[0], [key, "first"]);
       db.createObjectStore("resources").add(resources[0], [key, "image"]);
       if (version >= 2)
-        db.createObjectStore("preferences").add("small", "font-size");
+        db.createObjectStore("preferences").add(fontSize, "font-size");
       if (version >= 3) {
         db.createObjectStore("progress").add(
           {
@@ -170,6 +175,16 @@ async function seedLegacyEdition(source: ImportedBook, version: 1 | 2 | 3 | 4) {
 
 describe("publication atomique d’une édition", () => {
   beforeEach(resetDatabase);
+
+  it.each([
+    ["small", 16],
+    ["medium", 20],
+    ["large", 24],
+    [15, 20],
+  ])("ouvre une taille de texte déjà stockée %s", async (stored, expected) => {
+    await seedLegacyEdition(book(), 2, stored);
+    expect(await readFontSize()).toBe(expected);
+  });
 
   it("ouvre une base B06 sans perdre le contenu, la sélection Drive ni son curseur", async () => {
     const { key } = await seedLegacyEdition(book(), 4);
@@ -214,7 +229,7 @@ describe("publication atomique d’une édition", () => {
         progress: { status: "complete", percent: 100, hasLast: false },
       },
     ]);
-    expect(await readFontSize()).toBe("small");
+    expect(await readFontSize()).toBe(16);
     expect(await readManifest(key)).toEqual(manifest);
     expect(await readFragment(key, "first")).toEqual(fragments[0]);
     expect(await readReadingIndex(key, manifest)).toMatchObject({
@@ -338,9 +353,9 @@ describe("publication atomique d’une édition", () => {
       source,
       1,
     );
-    expect(await readFontSize()).toBe("medium");
-    await saveFontSize("large");
-    expect(await readFontSize()).toBe("large");
+    expect(await readFontSize()).toBe(20);
+    await saveFontSize(24);
+    expect(await readFontSize()).toBe(24);
     expect(await listBooks()).toMatchObject([{ key, title: source.title }]);
     expect(await readManifest(key)).toEqual(manifest);
     expect(await readFragment(key, "first")).toEqual(fragments[0]);
@@ -518,14 +533,14 @@ describe("restauration de sauvegarde", () => {
   };
 
   it("restaure ouvrage, suivi et événements avec leurs identités", async () => {
-    await saveFontSize("small");
+    await saveFontSize(16);
     await restoreBookBackup(snapshot);
     const restored = await exportBookBackup(key);
     expect({ ...restored, book: plainEdition(restored.book) }).toEqual({
       ...snapshot,
       book: plainEdition(source),
     });
-    expect(await readFontSize()).toBe("small");
+    expect(await readFontSize()).toBe(16);
     const index = await readReadingIndex(key, (await readManifest(key))!);
     expect(await applyRemoteProgress(key, index, [event])).toEqual(
       snapshot.progress,
@@ -538,6 +553,25 @@ describe("restauration de sauvegarde", () => {
     expect((await readProgressJournal(key))?.events).toMatchObject([
       { clock: 5, position },
     ]);
+  });
+
+  it("compte le journal restauré jusqu’à son acquittement, indépendamment des réceptions", async () => {
+    await bindDriveAccount("compte-a");
+    await restoreBookBackup(snapshot);
+    const cursorKey = JSON.stringify(["restored", key, event.deviceId]);
+    expect((await readProgressJournal(key))?.events).toEqual([]);
+    expect(await hasPendingDriveProgress("compte-a")).toBe(true);
+    await writeDriveProgressCursor("compte-a", cursorKey, {
+      sentThrough: 0,
+      pendingThrough: event.clock,
+    });
+    expect(await hasPendingDriveProgress("compte-a")).toBe(true);
+    await writeDriveProgressCursor("compte-a", cursorKey, {
+      sentThrough: event.clock,
+    });
+    const index = await readReadingIndex(key, (await readManifest(key))!);
+    await applyRemoteProgress(key, index, [{ ...event, clock: 20 }]);
+    expect(await hasPendingDriveProgress("compte-a")).toBe(false);
   });
 
   it("refuse un ouvrage présent, même dans une autre édition", async () => {
@@ -625,6 +659,45 @@ describe("remplacement d’édition", () => {
     });
   });
 
+  it.each([true, false])(
+    "ne transfère l’ordre local que si la position est reprise (%s)",
+    async (samePassage) => {
+      const { key } = await prepare();
+      await updateProgress(
+        key,
+        (state) => ({
+          state: { ...state, last: { fragmentId: "first", blockId: "p" } },
+        }),
+        { markConsulted: true },
+      );
+      const [consulted] = await listBooks();
+      expect(consulted?.localConsultationOrder).toBeGreaterThan(0);
+      const revised = samePassage
+        ? replacement
+        : {
+            ...replacement,
+            fragments: [
+              {
+                ...replacement.fragments[0]!,
+                html: '<p data-block-id="p">Passage entièrement inédit.</p>',
+              },
+            ],
+          };
+      const result = await replaceEdition(key, revised);
+      const [entry] = await listBooks();
+      expect(entry?.key).toBe(result.key);
+      expect(entry?.localConsultationOrder).toBe(
+        samePassage ? consulted?.localConsultationOrder : undefined,
+      );
+      expect((await readProgress(result.key)).last?.blockId).toBe(
+        samePassage ? "p" : undefined,
+      );
+      expect(await exportPreviousEdition(result.key)).not.toHaveProperty(
+        "localConsultationOrder",
+      );
+    },
+  );
+
   it("reconnaît la même source après le tri des métadonnées dans une sauvegarde", async () => {
     const z = { fragmentId: "first", elementId: "blacture-anchor-z" };
     const a = { fragmentId: "first", elementId: "blacture-anchor-a" };
@@ -667,6 +740,15 @@ describe("remplacement d’édition", () => {
       progress: { modes: { section: "read" } },
       events: [{ kind: "mode", scopeId: "section", mode: "read" }],
     });
+    const migrated = (await readProgressJournal(result.key))!.events.at(-1)!;
+    await writeDriveProgressCursor("compte-synthétique", result.key, {
+      sentThrough: 0,
+      pendingThrough: migrated.clock,
+    });
+    await writeDriveProgressCursor("compte-synthétique", result.key, {
+      sentThrough: migrated.clock,
+    });
+    expect(await hasPendingDriveProgress("compte-synthétique")).toBe(false);
   });
 
   it("conserve l’édition et la progression si la publication échoue", async () => {
@@ -802,7 +884,7 @@ describe("journal local de progression", () => {
     const previous = await readProgress(key);
     expect(await readProgressJournal(key)).toBeUndefined();
     await Promise.all([ensureProgressJournal(key), ensureProgressJournal(key)]);
-    expect(await readFontSize()).toBe("small");
+    expect(await readFontSize()).toBe(16);
     expect(await readFragment(key, "first")).toEqual(fragments[0]);
     expect(await readReadingIndex(key, manifest)).toMatchObject({
       fragments: { first: [{ id: "p", weight: 6 }] },
@@ -1004,6 +1086,46 @@ describe("application de la progression distante", () => {
     samples: [{ unitId: "p", elapsedMs: 4000, coverage: 12 }],
   };
   beforeEach(resetDatabase);
+
+  it("détecte les vrais événements locaux au-delà du dernier envoi confirmé", async () => {
+    const account = "compte-a";
+    await bindDriveAccount(account);
+    const { key } = await saveEdition(book());
+    await ensureProgressJournal(key);
+    await applyRemoteProgress(key, index, [receipt]);
+    expect(await hasPendingDriveProgress(account)).toBe(false);
+
+    for (const mode of ["read", "unread"] as const) {
+      await updateProgress(key, (state) => ({
+        state: changeMode(index, state, BOOK_SCOPE, mode),
+        events: [{ kind: "mode", scopeId: BOOK_SCOPE, mode }],
+      }));
+    }
+    const [first, last] = (await readProgressJournal(key))!.events;
+    for (const event of [first!, last!]) {
+      const previous = await readDriveProgressCursor(account, key);
+      await writeDriveProgressCursor(account, key, {
+        sentThrough: previous.sentThrough,
+        pendingThrough: event.clock,
+      });
+      expect(await hasPendingDriveProgress(account)).toBe(true);
+      await writeDriveProgressCursor(account, key, {
+        sentThrough: event.clock,
+      });
+    }
+    expect(await hasPendingDriveProgress(account)).toBe(false);
+
+    await updateProgress(key, (state) => ({
+      state: changeMode(index, state, BOOK_SCOPE, "read"),
+      events: [{ kind: "mode", scopeId: BOOK_SCOPE, mode: "read" }],
+    }));
+    expect(await hasPendingDriveProgress(account)).toBe(true);
+    await removeLocalEdition(key);
+    expect(await hasPendingDriveProgress(account)).toBe(false);
+    await expect(hasPendingDriveProgress("compte-b")).rejects.toThrow(
+      "Compte Google Drive différent",
+    );
+  });
 
   it("fusionne l’état, persiste la réception et élève l’horloge sans renvoyer les événements distants", async () => {
     const { key } = await saveEdition(book());
@@ -1323,7 +1445,7 @@ describe("instantané local d’un ouvrage", () => {
           ? await seedLegacyEdition(source, 3)
           : await saveEdition(source);
       if (version === 4) {
-        await saveFontSize("small");
+        await saveFontSize(16);
         await updateProgress(key, () => ({ state: previous }));
       }
       const backup = await exportBookBackup(key);
@@ -1331,7 +1453,7 @@ describe("instantané local d’un ouvrage", () => {
       expect(backup.progress).toEqual(previous);
       expect(backup.events).toEqual([]);
       expect(await readProgressJournal(key)).toBeUndefined();
-      expect(await readFontSize()).toBe("small");
+      expect(await readFontSize()).toBe(16);
     },
   );
 
@@ -1341,7 +1463,7 @@ describe("instantané local d’un ouvrage", () => {
     const other = await saveEdition(book("étrangère"));
     await bindDriveAccount("compte-synthétique");
     await trackDriveEdition("compte-synthétique", other.key);
-    await saveFontSize("large");
+    await saveFontSize(24);
 
     const index: ReadingIndex = {
       sections: [{ id: "section", parentId: null, fragmentIds: ["first"] }],

@@ -1,18 +1,34 @@
 import {
-  listBooks,
+  bindDriveAccount,
+  hasPendingDriveProgress,
+  readDriveEnablement,
   readDriveBinding,
-  readDriveProgressCursor,
-  readDriveSelections,
-  readProgressJournal,
-  trackDriveEdition,
+  setDriveEnabled,
 } from "../storage";
-import { createDriveLibrary, type ConnectedDrive } from "./drive-library";
-import { mountDrivePanel, type DrivePanelResult } from "./drive-panel";
+import {
+  createDriveLibrary,
+  type ConnectedDrive,
+  type DriveReplacementReview,
+} from "./drive-library";
+import {
+  mountDrivePanel,
+  type DrivePanelNotice,
+  type DrivePanelResult,
+} from "./drive-panel";
 import { createDriveSession } from "./drive-session";
 import { DriveHttpError } from "./drive-transport";
 
 const lockName = "blacture-drive";
 const backgroundInterval = 60_000;
+const progressInterval = 5_000;
+const offline =
+  "Hors ligne. Les modifications locales seront synchronisées à la reconnexion.";
+const needsAuthorization =
+  "Reprenez la connexion Google Drive pour synchroniser.";
+const needsActivation =
+  "Activez la synchronisation de toute la bibliothèque dans les paramètres Google Drive.";
+const conflictMessage =
+  "Des éditions concurrentes demandent une vérification. Les copies sont conservées.";
 
 const knownErrors = new Map([
   [
@@ -20,20 +36,20 @@ const knownErrors = new Map([
     "Ce profil est associé à un autre compte Drive. Choisissez le compte associé.",
   ],
   [
+    "Compte Google Drive différent du compte associé à cette installation.",
+    "Ce profil est associé à un autre compte Drive. Choisissez le compte associé.",
+  ],
+  [
     "Cette édition est déjà présente dans Drive avec un autre rendu.",
     "Cette édition a un autre rendu sur Drive. Les copies sont conservées.",
   ],
   [
-    "Une copie locale de cette édition possède un autre rendu.",
-    "Une copie locale possède un autre rendu. Les copies sont conservées.",
-  ],
-  [
     "Une autre édition de cet ouvrage est déjà présente dans la bibliothèque.",
-    "Une autre édition est présente sur cet appareil. Exportez-la et retirez-la depuis Sauvegarde locale pour télécharger celle de Drive.",
+    conflictMessage,
   ],
   [
-    "Remplacement annulé. L’édition locale est conservée.",
-    "Remplacement annulé. L’édition locale est conservée.",
+    "L’ouvrage associé manque dans Google Drive.",
+    "Un ouvrage synchronisé manque dans Google Drive. La copie locale est conservée.",
   ],
   [
     "Le lot de progression utilise un index de lecture différent.",
@@ -46,7 +62,7 @@ function failure(error: unknown): string {
     if (error.status === 403)
       return "Google Drive refuse l’accès ou le quota est atteint. Les données locales sont conservées.";
     if (error.status === 429)
-      return "Google Drive limite les requêtes. Vous pouvez réessayer plus tard.";
+      return "Google Drive limite les requêtes. Une nouvelle tentative est prévue.";
   }
   return (
     (error instanceof Error ? knownErrors.get(error.message) : undefined) ??
@@ -58,27 +74,86 @@ export function startDriveController(
   panelElement: HTMLDetailsElement,
   clientId: string,
   refreshCatalog: () => void,
+  notify?: (notice?: DrivePanelNotice) => void,
 ) {
   const session = createDriveSession(clientId);
   const library = createDriveLibrary();
   let accountId: string | undefined;
+  let bindingId: string | undefined;
   let everBound = false;
+  let syncEnabled = false;
+  let preferenceGeneration = 0;
   let selectAccount = false;
   let frozen = false;
+  let queued = false;
+  let timer: number | undefined;
+  let progressTimer: number | undefined;
+  let pendingCheck: Promise<void> | undefined;
+  let repeatPendingCheck = false;
   let background:
     { controller: AbortController; task: Promise<void> } | undefined;
+  let replacementReview: DriveReplacementReview | undefined;
+  let approvedReview: DriveReplacementReview | undefined;
+  const preferences =
+    typeof BroadcastChannel === "function"
+      ? new BroadcastChannel("blacture-drive-preferences")
+      : undefined;
 
-  function disconnect() {
+  function clearTimer() {
+    window.clearTimeout(timer);
+    timer = undefined;
+    window.clearTimeout(progressTimer);
+    progressTimer = undefined;
+  }
+
+  function forget() {
     session.forget();
     accountId = undefined;
+    replacementReview = undefined;
+    approvedReview = undefined;
+    queued = false;
+    clearTimer();
     background?.controller.abort();
   }
 
-  function reconnect(
-    message = "Reprenez la connexion Google Drive. Les données locales sont conservées.",
+  function disableSync() {
+    forget();
+    syncEnabled = false;
+    panel.setProgressPending(false);
+  }
+
+  async function disconnect() {
+    disableSync();
+    preferenceGeneration = (await setDriveEnabled(false)).generation;
+    preferences?.postMessage("disabled");
+  }
+
+  function reconnect(message = needsAuthorization): DrivePanelResult {
+    forget();
+    return {
+      state: syncEnabled ? "reconnect" : "disconnected",
+      message,
+      notice: message,
+    };
+  }
+
+  function interruptedAuthorization(
+    popupUnavailable: boolean,
   ): DrivePanelResult {
-    disconnect();
-    return { state: "reconnect", message };
+    const state = syncEnabled ? "reconnect" : "disconnected";
+    if (popupUnavailable) {
+      const message =
+        "Impossible d’ouvrir la fenêtre Google. Vérifiez que le navigateur autorise les fenêtres pour Blacture.";
+      return { state, message, notice: message };
+    }
+    return {
+      state,
+      message:
+        "Autorisation Google Drive interrompue. La lecture locale reste disponible.",
+      ...(!syncEnabled && everBound && preferenceGeneration === 0
+        ? { notice: needsActivation }
+        : {}),
+    };
   }
 
   function connection(signal: AbortSignal): ConnectedDrive | undefined {
@@ -87,24 +162,15 @@ export function startDriveController(
     return { auth: { token: credential.token, signal }, accountId };
   }
 
-  function failed(error: unknown): DrivePanelResult {
-    return error instanceof DriveHttpError && error.status === 401
-      ? reconnect()
-      : { state: "connected", message: failure(error) };
-  }
-
   async function authorize(signal: AbortSignal): Promise<DrivePanelResult> {
+    const generation = preferenceGeneration;
     const cancel = () => session.forget();
     signal.addEventListener("abort", cancel, { once: true });
     try {
       const prompt = everBound && !selectAccount ? "" : "select_account";
       const result = await session.authorize(prompt);
       if (result.kind !== "authorized")
-        return {
-          state: "disconnected",
-          message:
-            "Autorisation Google Drive interrompue. La lecture locale reste disponible.",
-        };
+        return interruptedAuthorization(result.kind === "popup-unavailable");
       signal.throwIfAborted();
       const credential = session.active();
       if (!credential) return reconnect();
@@ -112,14 +178,23 @@ export function startDriveController(
         token: credential.token,
         signal,
       });
+      await bindDriveAccount(verified.accountId);
+      signal.throwIfAborted();
+      await setDriveEnabled(true, signal, generation);
       accountId = verified.accountId;
+      bindingId = verified.accountId;
+      syncEnabled = true;
+      everBound = true;
       selectAccount = false;
-      return {
-        state: "connected",
-        message:
-          "Connecté à Google Drive. Choisissez un ouvrage à synchroniser ou à télécharger.",
-      };
+      schedule();
+      return { state: "connected" };
     } catch (error) {
+      const current = await readDriveEnablement().catch(() => undefined);
+      if (current && current.generation !== generation) {
+        preferenceGeneration = current.generation;
+        disableSync();
+        return { state: "disconnected" };
+      }
       selectAccount = true;
       return reconnect(failure(error));
     } finally {
@@ -127,100 +202,97 @@ export function startDriveController(
     }
   }
 
-  async function run(
-    signal: AbortSignal,
-    work: (connected: ConnectedDrive) => Promise<DrivePanelResult>,
-  ): Promise<DrivePanelResult> {
-    try {
-      return await navigator.locks.request(lockName, { signal }, async () => {
-        const current = connection(signal);
-        if (!current) return reconnect();
-        if (!navigator.onLine)
-          return {
-            state: "connected",
-            message: "Hors ligne. Les données locales sont conservées.",
-          };
-        return work(current);
-      });
-    } catch (error) {
-      return failed(error);
-    }
+  function review() {
+    const pending = replacementReview;
+    if (!pending || !accountId) return;
+    if (
+      !window.confirm(
+        `Mettre à jour « ${pending.title} » ? La sauvegarde précédente sera remplacée par l’édition présente sur cet appareil. Exportez la sauvegarde précédente depuis le menu de l’ouvrage pour la conserver avant de confirmer.`,
+      )
+    )
+      return;
+    approvedReview = pending;
+    schedule();
   }
 
-  const panel = mountDrivePanel(panelElement, {
-    async prepare() {
-      const [ready, binding] = await Promise.all([
-        session.prepare(),
-        readDriveBinding(),
-      ]);
-      everBound = Boolean(binding);
-      return ready;
+  const startup = initialize();
+  const panel = mountDrivePanel(
+    panelElement,
+    {
+      async prepare() {
+        await startup;
+        return session.prepare();
+      },
+      authorize,
+      disconnect,
+      review,
     },
-    authorize,
-    disconnect,
-    localBooks: listBooks,
-    refresh: (signal) =>
-      run(signal, async (current) => ({
-        state: "connected",
-        books: (await library.list(current)).remote,
-        message: "Bibliothèque Google Drive actualisée.",
-      })),
-    synchronize: (key, signal) =>
-      run(signal, async (current) => {
-        await library.synchronize(current, key);
-        await trackDriveEdition(current.accountId, key);
-        everBound = true;
-        refreshCatalog();
-        return {
-          state: "connected",
-          message: "Ouvrage et progression synchronisés.",
-        };
-      }),
-    download: (id, signal) =>
-      run(signal, async (current) => {
-        await library.download(current, id, (title) =>
-          window.confirm(
-            `Remplacer « ${title} » par l’édition de Drive ? Blacture conservera la progression récupérable et une sauvegarde de l’édition qui sera remplacée. Pour garder une sauvegarde plus ancienne, exportez-la avant de continuer.`,
-          ),
-        );
-        everBound = true;
-        refreshCatalog();
-        return {
-          state: "connected",
-          message:
-            "Ouvrage disponible hors ligne. Progression Drive récupérée.",
-        };
-      }),
-  });
+    notify,
+  );
 
-  async function hasPending(id: string, key: string, signal: AbortSignal) {
-    const [journal, cursor] = await Promise.all([
-      readProgressJournal(key, signal),
-      readDriveProgressCursor(id, key),
-    ]);
-    return (journal?.events.at(-1)?.clock ?? 0) > cursor.sentThrough;
+  function reportProblem(message: string, canReview = false) {
+    panel.report({ state: "connected", message, notice: message, canReview });
   }
 
-  async function synchronizeSelections(signal: AbortSignal, pull: boolean) {
-    const current = connection(signal);
-    if (!current || (await readDriveBinding()) !== current.accountId) return;
-    let changed = false;
-    for (const key of await readDriveSelections(current.accountId)) {
-      if (!pull && !(await hasPending(current.accountId, key, signal)))
-        continue;
-      await library.synchronize(current, key, true);
-      changed = true;
-    }
-    if (changed) {
-      refreshCatalog();
+  function showResult(
+    result: Awaited<ReturnType<typeof library.synchronizeAll>>,
+  ) {
+    replacementReview = result.review;
+    if (result.failure) reportProblem(failure(result.failure), !!result.review);
+    else if (result.review)
+      reportProblem(
+        `Une mise à jour de « ${result.review.title} » attend votre confirmation pour préserver la sauvegarde locale.`,
+        true,
+      );
+    else if (result.conflicts) reportProblem(conflictMessage);
+    else
       panel.report({
         state: "connected",
-        message: "Progression des ouvrages suivis synchronisée.",
+        message: "Bibliothèque et progression synchronisées.",
       });
-    }
   }
 
-  function synchronizeInBackground(pull: boolean) {
+  async function synchronize(signal: AbortSignal) {
+    await navigator.locks.request(
+      lockName,
+      { ifAvailable: true },
+      async (lock) => {
+        if (!lock || signal.aborted) return;
+        if (!(await readDriveEnablement()).enabled) {
+          disableSync();
+          panel.report({ state: "disconnected" });
+          return;
+        }
+        const current = connection(signal);
+        if (!current) {
+          panel.report(reconnect());
+          refreshPendingProgress();
+          return;
+        }
+        const reviewed = approvedReview;
+        approvedReview = undefined;
+        panel.reportActivity("Synchronisation de la bibliothèque…");
+        let changed = false;
+        try {
+          const result = await library.synchronizeAll(current, {
+            ...(reviewed ? { reviewed } : {}),
+            canReplace: () =>
+              document.getElementById("reader")?.hidden !== false,
+            localChanged() {
+              changed = true;
+            },
+          });
+          if (!signal.aborted) showResult(result);
+        } finally {
+          if (changed) refreshCatalog();
+          if (panel.progressPending) refreshPendingProgress();
+        }
+      },
+    );
+  }
+
+  function run() {
+    timer = undefined;
     if (
       frozen ||
       !accountId ||
@@ -229,44 +301,165 @@ export function startDriveController(
       document.hidden
     )
       return;
+    queued = false;
     const controller = new AbortController();
     const { signal } = controller;
-    const task = navigator.locks
-      .request(lockName, { ifAvailable: true }, async (lock) => {
-        if (!lock || signal.aborted) return;
-        if (!connection(signal)) {
-          panel.report(reconnect());
-          return;
-        }
-        await synchronizeSelections(signal, pull);
-      })
+    const task = synchronize(signal)
       .catch((error: unknown) => {
-        if (!signal.aborted) panel.report(failed(error));
+        if (signal.aborted) return;
+        if (error instanceof DriveHttpError && error.status === 401) {
+          panel.report(reconnect());
+          refreshPendingProgress();
+        } else reportProblem(failure(error));
       })
       .finally(() => {
         background = undefined;
+        if (queued) schedule();
       });
     background = { controller, task };
   }
 
-  function onReturn() {
-    synchronizeInBackground(true);
+  function schedule() {
+    if (frozen || !accountId || !navigator.onLine || document.hidden) return;
+    if (!session.active()) {
+      panel.report(reconnect());
+      refreshPendingProgress();
+      return;
+    }
+    queued = true;
+    if (!background && timer === undefined) timer = window.setTimeout(run, 60);
   }
-  window.addEventListener("online", onReturn);
+
+  function progressChanged() {
+    if (!session.active() || !navigator.onLine) {
+      if (!panel.progressPending) refreshPendingProgress();
+      schedule();
+      return;
+    }
+    if (!accountId || progressTimer !== undefined) return;
+    progressTimer = window.setTimeout(() => {
+      progressTimer = undefined;
+      schedule();
+    }, progressInterval);
+  }
+
+  function onOffline() {
+    clearTimer();
+    background?.controller.abort();
+    if (accountId) reportProblem(offline);
+    else if (syncEnabled) panel.report({ state: "reconnect", notice: offline });
+    refreshPendingProgress();
+  }
+
+  async function initialize() {
+    const [binding, enabled] = await Promise.all([
+      readDriveBinding(),
+      readDriveEnablement(),
+    ]);
+    bindingId = binding;
+    everBound = Boolean(binding);
+    preferenceGeneration = enabled.generation;
+    syncEnabled = everBound && enabled.enabled;
+  }
+
+  function refreshPendingProgress() {
+    if (!syncEnabled || !bindingId || frozen) return;
+    if (pendingCheck) {
+      repeatPendingCheck = true;
+      return;
+    }
+    const generation = preferenceGeneration;
+    pendingCheck = hasPendingDriveProgress(bindingId)
+      .catch(() => undefined)
+      .then((pending) => {
+        if (
+          pending !== undefined &&
+          syncEnabled &&
+          generation === preferenceGeneration &&
+          !frozen
+        )
+          panel.setProgressPending(pending);
+      })
+      .finally(() => {
+        pendingCheck = undefined;
+        if (!repeatPendingCheck) return;
+        repeatPendingCheck = false;
+        refreshPendingProgress();
+      });
+  }
+
+  function onReturn() {
+    if (document.hidden || frozen) return;
+    if (panel.progressPending || !session.active() || !navigator.onLine)
+      refreshPendingProgress();
+    schedule();
+  }
+
+  window.addEventListener("online", () => {
+    if (syncEnabled && !accountId) {
+      panel.report({ state: "reconnect" });
+      void panel.prepare();
+    }
+    onReturn();
+  });
+  window.addEventListener("offline", onOffline);
+  preferences?.addEventListener("message", ({ data }) => {
+    if (data !== "disabled") return;
+    panel.cancel();
+    disableSync();
+    void Promise.all([panel.settled(), readDriveEnablement()])
+      .then(([, available]) => {
+        preferenceGeneration = available.generation;
+        panel.report({ state: "disconnected" });
+      })
+      .catch(() => panel.report({ state: "disconnected" }));
+  });
   window.addEventListener("focus", onReturn);
-  window.setInterval(() => synchronizeInBackground(false), backgroundInterval);
+  document.addEventListener("visibilitychange", onReturn);
+  window.setInterval(onReturn, backgroundInterval);
+  void startup
+    .then(() => {
+      if (!syncEnabled) {
+        if (everBound && preferenceGeneration === 0)
+          panel.report({
+            state: "disconnected",
+            message: needsActivation,
+            notice: needsActivation,
+          });
+        return;
+      }
+      if (accountId) return;
+      panel.report({
+        state: "reconnect",
+        message: navigator.onLine ? needsAuthorization : offline,
+        ...(!navigator.onLine ? { notice: offline } : {}),
+      });
+      if (navigator.onLine) void panel.prepare();
+      refreshPendingProgress();
+    })
+    .catch(() => {
+      const message = "Impossible de lire l’état local de Google Drive.";
+      panel.report({
+        state: "disconnected",
+        message,
+        notice: message,
+      });
+    });
 
   return {
-    refreshLocal: panel.refreshLocal,
+    refreshLocal: onReturn,
+    progressChanged,
     async settleForUpdate() {
       frozen = true;
       panelElement.inert = true;
+      clearTimer();
       background?.controller.abort();
       panel.cancel();
       await Promise.all([background?.task, panel.settled()]);
       return () => {
         frozen = false;
         panelElement.inert = false;
+        onReturn();
       };
     },
   };

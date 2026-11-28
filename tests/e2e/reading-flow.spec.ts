@@ -1,0 +1,214 @@
+import assert from "node:assert/strict";
+import { after, before, test, type TestContext } from "node:test";
+import { chromium, type Browser, type Page } from "playwright-core";
+import { preview, type PreviewServer } from "vite";
+import { chooseImport } from "./library-actions.ts";
+
+const title = "Carnet des sentiers B08";
+const parent = "Première traversée";
+const child = "Descente vers le moulin";
+const section = "Le passage des canaux";
+const note = "Le moulin a conservé sa roue d’origine.";
+const text = "La lande s’ouvre au bout du sentier.";
+const skipped = "Ce détour est indépendant de la première traversée.";
+const source = `# [${parent}](#note-moulin)
+
+## ${child}
+
+### ${section}
+
+${text} [Note du moulin](#note-moulin).
+
+${paragraphs("Rive")}
+
+# Détour par la prairie
+
+${skipped}
+
+# Notes du carnet
+
+<p id="note-moulin">${note}</p>
+`;
+
+let server: PreviewServer;
+let browser: Browser;
+let origin: string;
+
+before(async () => {
+  server = await preview({
+    build: {
+      outDir:
+        process.env.BLACTURE_TEST_BUILD_DIR ??
+        process.env.BLACTURE_E2E_OUT_DIR ??
+        "dist",
+    },
+    preview: { host: "127.0.0.1", port: 0, strictPort: true },
+  });
+  const address = server.httpServer.address();
+  assert.ok(address && typeof address !== "string");
+  origin = `http://127.0.0.1:${address.port}`;
+  browser = await chromium.launch({ channel: "chrome" });
+});
+
+after(async () => {
+  await browser?.close();
+  await server?.close();
+});
+
+async function watchFragmentReads(page: Page) {
+  await page.evaluate(() => {
+    const originalGet = IDBObjectStore.prototype.get;
+    document.documentElement.dataset.fragmentReads = "0";
+    IDBObjectStore.prototype.get = function (key) {
+      if (this.name === "fragments") {
+        const root = document.documentElement;
+        root.dataset.fragmentReads = String(
+          Number(root.dataset.fragmentReads) + 1,
+        );
+      }
+      return originalGet.call(this, key);
+    };
+  });
+}
+
+async function openFixture(page: Page, markdown: string) {
+  await chooseImport(page, {
+    name: `${title}.md`,
+    mimeType: "text/markdown",
+    buffer: Buffer.from(markdown),
+  });
+  const entry = page.locator("#catalog").getByRole("button", {
+    name: title,
+    exact: true,
+  });
+  await entry.waitFor();
+  await watchFragmentReads(page);
+  await entry.click();
+}
+
+async function offlinePage(t: TestContext) {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto(origin);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  return page;
+}
+
+function articleOn(page: Page) {
+  return page.getByRole("article", { name: "Contenu de l’ouvrage" });
+}
+
+test("Chrome groups consecutive titles with their text offline and returns to the right call from a neighboring passage", async (t) => {
+  const page = await offlinePage(t);
+  await openFixture(page, source);
+
+  const article = articleOn(page);
+  const lead = article.getByRole("heading", { name: parent, exact: true });
+  const secondary = article.getByRole("heading", { name: child, exact: true });
+  const passage = article.getByRole("heading", { name: section, exact: true });
+  const call = article.getByRole("link", { name: "Note du moulin" });
+  await lead.waitFor();
+  await secondary.waitFor();
+  await passage.waitFor();
+  await article.getByText(text, { exact: false }).waitFor();
+  assert.equal(await article.getByText(skipped, { exact: true }).count(), 0);
+  assert.equal(await article.getByText(note, { exact: true }).count(), 0);
+  assert.equal(
+    await page.locator("html").getAttribute("data-fragment-reads"),
+    "3",
+  );
+  assert.doesNotMatch(
+    (await page.locator("#reader-status").textContent()) ?? "",
+    /fragment\s+\d+\s+sur/iu,
+  );
+
+  await lead.getByRole("link", { name: parent }).waitFor();
+  await call.tap();
+  await article.getByText(note, { exact: true }).waitFor();
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.textContent ===
+      "Le moulin a conservé sa roue d’origine.",
+  );
+  await page.setViewportSize({ width: 320, height: 844 });
+  const backToPassage = page.getByRole("button", { name: "Retour au passage" });
+  const toolbar = page.locator("#reader-toolbar");
+  assert.ok((await toolbar.boundingBox())!.height <= 48);
+  const readingMenus = toolbar.locator(":scope > details > summary");
+  assert.deepEqual(
+    await readingMenus.evaluateAll((nodes) =>
+      nodes.map((node) => [
+        node.getAttribute("aria-label"),
+        node.getAttribute("data-reader-icon"),
+      ]),
+    ),
+    [
+      ["Sommaire", "☰"],
+      ["Réglages", "Aa"],
+    ],
+  );
+  for (const control of [backToPassage, ...(await readingMenus.all())]) {
+    const bounds = (await control.boundingBox())!;
+    assert.ok(bounds.width >= 44 && bounds.height >= 44);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  }
+  await backToPassage.tap();
+  await call.waitFor();
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "Note du moulin",
+  );
+});
+
+function paragraphs(label: string) {
+  return Array.from(
+    { length: 32 },
+    (_, index) =>
+      `${label} ${index + 1}. Le guide décrit le paysage et les chemins entre la vallée et le bois.`,
+  ).join("\n\n");
+}
+
+test("Chrome loads the next chapter on approaching the visible end of a long chapter offline", async (t) => {
+  const page = await offlinePage(t);
+  await openFixture(
+    page,
+    `# Vers la vallée\n\n${paragraphs("Descente")}\n\n# À travers le bois\n\n${paragraphs("Forêt")}\n\n# Retour par la gare\n\nL’étape du retour est encore invisible.`,
+  );
+
+  const article = articleOn(page);
+  const next = article.getByRole("heading", { name: "À travers le bois" });
+  const later = article.getByRole("heading", { name: "Retour par la gare" });
+  await article.getByRole("heading", { name: "Vers la vallée" }).waitFor();
+  assert.equal(await next.count(), 0);
+  assert.equal(
+    await page.locator("html").getAttribute("data-fragment-reads"),
+    "1",
+  );
+
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await next.waitFor();
+  assert.equal(await later.count(), 0);
+  assert.equal(
+    await page.locator("html").getAttribute("data-fragment-reads"),
+    "2",
+  );
+  await next.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await page.waitForFunction(() => {
+    const heading = [...document.querySelectorAll("#fragment-preview h1")].find(
+      (element) => element.textContent === "À travers le bois",
+    );
+    return Boolean(
+      heading &&
+      heading.getBoundingClientRect().top >= 0 &&
+      heading.getBoundingClientRect().top < innerHeight,
+    );
+  });
+});

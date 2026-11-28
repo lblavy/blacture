@@ -1,9 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { mountBackupPanel } from "../src/backup/backup-panel";
-import html from "../index.html?raw";
+import type { CatalogEntry } from "../src/storage";
 
 const {
-  listBooks,
   exportBookBackup,
   exportPreviousEdition,
   removeLocalEdition,
@@ -13,7 +12,6 @@ const {
   decodeBookArchive,
   BackupAlreadyPresentError,
 } = vi.hoisted(() => ({
-  listBooks: vi.fn(),
   exportBookBackup: vi.fn(),
   exportPreviousEdition: vi.fn(),
   removeLocalEdition: vi.fn(),
@@ -24,7 +22,6 @@ const {
   BackupAlreadyPresentError: class extends Error {},
 }));
 vi.mock("../src/storage", () => ({
-  listBooks,
   exportBookBackup,
   exportPreviousEdition,
   removeLocalEdition,
@@ -37,27 +34,34 @@ vi.mock("../src/backup/book-archive", () => ({
   decodeBookArchive,
 }));
 
-const entry = { key: "one", title: "Carnet / histoire ?" };
+const entry: CatalogEntry = {
+  key: "one",
+  title: "Carnet / histoire ?",
+  firstFragmentId: undefined,
+  resourceBytes: 0,
+};
 const snapshot = { book: { title: entry.title } };
 
-function setup(onRestored?: () => void) {
-  document.body.innerHTML = new DOMParser().parseFromString(
-    html,
-    "text/html",
-  ).body.innerHTML;
+function setup(onRestored?: () => void, onBusyChanged?: () => void) {
+  document.body.innerHTML = `
+    <details id="backup-panel">
+      <input type="file" id="backup-file" />
+      <button id="backup-inspect">Vérifier</button>
+      <button id="backup-restore">Restaurer</button>
+      <button id="backup-cancel">Annuler</button>
+      <p id="backup-status"></p>
+    </details>
+    <p id="book-backup-status"></p>
+    <button id="book-backup-cancel">Annuler</button>`;
   const details = document.querySelector<HTMLDetailsElement>("#backup-panel")!;
-  const books = details.querySelector<HTMLSelectElement>("#backup-book")!;
   const file = details.querySelector<HTMLInputElement>("#backup-file")!;
   const button = (id: string) => details.querySelector<HTMLButtonElement>(id)!;
   const status = details.querySelector("#backup-status")!;
-  listBooks.mockResolvedValue([entry]);
-  const panel = mountBackupPanel(details, onRestored);
-  const pickBook = async () => {
-    details.open = true;
-    await panel.refreshBooks();
-    books.value = entry.key;
-    books.dispatchEvent(new Event("change"));
+  const library = {
+    status: document.querySelector<HTMLElement>("#book-backup-status")!,
+    cancel: document.querySelector<HTMLButtonElement>("#book-backup-cancel")!,
   };
+  const panel = mountBackupPanel(details, library, onRestored, onBusyChanged);
   const pickFile = () => {
     const selected = new File(["témoin"], "sauvegarde.blacture");
     Object.defineProperty(file, "files", {
@@ -67,7 +71,7 @@ function setup(onRestored?: () => void) {
     file.dispatchEvent(new Event("change"));
     return selected;
   };
-  return { panel, details, books, file, button, status, pickBook, pickFile };
+  return { panel, details, library, file, button, status, pickFile };
 }
 
 afterEach(() => {
@@ -97,22 +101,26 @@ function mockDownload() {
   return { saved, revokeObjectURL };
 }
 
-it("exporte l’ouvrage sélectionné avec un nom de fichier sûr", async () => {
+it("exporte directement l’ouvrage demandé avec un nom de fichier sûr", async () => {
   const view = setup();
   exportBookBackup.mockResolvedValue(snapshot);
   const { saved, revokeObjectURL } = mockDownload();
-  await view.pickBook();
-  view.button("#backup-export").click();
+  view.panel.exportEdition(entry);
   await view.panel.settleForUpdate().then((release) => {
     release();
   });
-  expect(view.status.textContent).toBe("Opération annulée.");
-  view.button("#backup-export").click();
+  expect(view.library.status.textContent).toBe("Opération annulée.");
+  expect(view.status.textContent).toBe("");
+  view.panel.exportEdition(entry);
   await vi.waitFor(() =>
     expect(saved).toHaveBeenCalledWith("Carnet   histoire-sauvegarde.blacture"),
   );
   expect(encodeBookArchive).toHaveBeenCalledWith(
     snapshot,
+    expect.any(AbortSignal),
+  );
+  expect(exportBookBackup).toHaveBeenLastCalledWith(
+    entry.key,
     expect.any(AbortSignal),
   );
   await vi.advanceTimersByTimeAsync(1_000);
@@ -121,17 +129,12 @@ it("exporte l’ouvrage sélectionné avec un nom de fichier sûr", async () => 
 
 it("permet d’exporter l’édition précédente quand elle a été conservée", async () => {
   const view = setup();
-  const previous = view.button("#backup-previous");
-  expect(previous.hidden).toBe(true);
-  await view.pickBook();
-  expect(previous.hidden).toBe(true);
-
-  listBooks.mockResolvedValue([{ ...entry, hasPreviousEdition: true }]);
-  await view.panel.refreshBooks();
-  expect(previous.hidden).toBe(false);
+  view.panel.exportEdition(entry, true);
+  expect(view.panel.busy).toBe(false);
+  expect(exportPreviousEdition).not.toHaveBeenCalled();
   exportPreviousEdition.mockResolvedValueOnce(snapshot);
   const { saved } = mockDownload();
-  previous.click();
+  view.panel.exportEdition({ ...entry, hasPreviousEdition: true }, true);
   await vi.waitFor(() =>
     expect(saved).toHaveBeenCalledWith(
       "Carnet   histoire-edition-precedente.blacture",
@@ -163,7 +166,6 @@ it("vérifie un fichier sans catalogue et signale une archive invalide", async (
     file,
     expect.any(AbortSignal),
   );
-  expect(listBooks).not.toHaveBeenCalled();
   verify.click();
   await vi.waitFor(() =>
     expect(view.status.textContent).toContain("invalide ou incomplète"),
@@ -232,18 +234,14 @@ it.each([
   },
 );
 
-it("retire l’ouvrage sélectionné seulement après confirmation et rafraîchit la bibliothèque", async () => {
+it("retire l’ouvrage demandé seulement après confirmation et rafraîchit la bibliothèque", async () => {
   const onLibraryChanged = vi.fn();
   const view = setup(onLibraryChanged);
-  const remove = view.button("#backup-remove");
   const confirm = vi
     .spyOn(window, "confirm")
     .mockReturnValueOnce(false)
     .mockReturnValueOnce(true);
-  expect(remove.disabled).toBe(true);
-  await view.pickBook();
-
-  remove.click();
+  view.panel.remove(entry);
   expect(confirm).toHaveBeenCalledWith(expect.stringContaining(entry.title));
   expect(confirm).toHaveBeenCalledWith(
     expect.stringMatching(
@@ -252,34 +250,65 @@ it("retire l’ouvrage sélectionné seulement après confirmation et rafraîchi
   );
   expect(removeLocalEdition).not.toHaveBeenCalled();
   expect(onLibraryChanged).not.toHaveBeenCalled();
-  expect(view.books.value).toBe(entry.key);
+  expect(view.panel.busy).toBe(false);
 
-  listBooks.mockResolvedValue([]);
-  remove.click();
+  view.panel.remove(entry);
   await vi.waitFor(() =>
-    expect(view.status.textContent).toContain("retiré de cet appareil"),
+    expect(view.library.status.textContent).toContain("retiré de cet appareil"),
   );
   expect(removeLocalEdition).toHaveBeenCalledExactlyOnceWith(
     entry.key,
     expect.any(AbortSignal),
   );
   expect(onLibraryChanged).toHaveBeenCalledOnce();
-  expect(view.books.value).toBe("");
-  expect(remove.disabled).toBe(true);
+  expect(view.panel.busy).toBe(false);
 });
 
-it("garde la sélection et signale un retrait qui échoue", async () => {
+it("signale un retrait qui échoue dans la bibliothèque et rend les commandes disponibles", async () => {
   const onLibraryChanged = vi.fn();
   const view = setup(onLibraryChanged);
   vi.spyOn(window, "confirm").mockReturnValue(true);
   removeLocalEdition.mockRejectedValueOnce(new Error("écriture interrompue"));
-  await view.pickBook();
-  const remove = view.button("#backup-remove");
-  remove.click();
+  view.panel.remove(entry);
   await vi.waitFor(() =>
-    expect(view.status.textContent).toContain("Impossible de retirer"),
+    expect(view.library.status.textContent).toContain("Impossible de retirer"),
   );
   expect(onLibraryChanged).not.toHaveBeenCalled();
-  expect(view.books.value).toBe(entry.key);
-  expect(remove.disabled).toBe(false);
+  expect(view.library.status.hasAttribute("data-error")).toBe(true);
+  expect(view.panel.busy).toBe(false);
+});
+
+it("annule depuis la bibliothèque et empêche le lancement simultané d’une restauration", async () => {
+  const onBusyChanged = vi.fn();
+  const view = setup(undefined, onBusyChanged);
+  view.pickFile();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  removeLocalEdition.mockImplementation(
+    (_key, signal: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        });
+      }),
+  );
+
+  expect(onBusyChanged).not.toHaveBeenCalled();
+  view.panel.remove(entry);
+  expect(view.panel.busy).toBe(true);
+  expect(onBusyChanged).toHaveBeenCalledOnce();
+  expect(view.library.cancel.hidden).toBe(false);
+  expect(view.button("#backup-cancel").hidden).toBe(true);
+  const restore = view.button("#backup-restore");
+  expect(restore.disabled).toBe(true);
+  restore.click();
+  expect(restoreBookBackup).not.toHaveBeenCalled();
+
+  view.library.cancel.click();
+  await vi.waitFor(() =>
+    expect(view.library.status.textContent).toBe("Opération annulée."),
+  );
+  expect(onBusyChanged).toHaveBeenCalledTimes(2);
+  expect(view.panel.busy).toBe(false);
+  expect(view.library.cancel.hidden).toBe(true);
+  expect(restore.disabled).toBe(false);
 });

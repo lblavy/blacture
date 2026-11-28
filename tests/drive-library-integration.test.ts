@@ -109,6 +109,7 @@ function fixtureDrive() {
     corruptProgress: false,
     unknownProgressUnit: false,
     legacyRevisionMetadata: false,
+    unknownRevisionIds: new Set<string>(),
   };
   const counters = { reservations: 0, publications: [] as string[] };
 
@@ -163,22 +164,28 @@ function fixtureDrive() {
     return Response.json(record.descriptor);
   }
 
-  function advertisedFile(file: StoredFile): StoredFile {
+  function revisionHeader(file: StoredFile): StoredFile {
+    const unknownRevision = faults.unknownRevisionIds.has(file.descriptor.id);
     if (
-      faults.legacyRevisionMetadata &&
+      (unknownRevision || faults.legacyRevisionMetadata) &&
       (file.descriptor.appProperties.predecessor ||
         file.descriptor.appProperties.source)
     ) {
       const descriptor = structuredClone(file.descriptor);
+      if (unknownRevision) descriptor.name = "Édition sans métadonnées";
       delete descriptor.appProperties.predecessor;
       delete descriptor.appProperties.source;
       return { ...file, descriptor };
     }
+    return file;
+  }
+
+  function advertisedFile(file: StoredFile): StoredFile {
     if (
       !faults.unknownProgressUnit ||
       file.descriptor.appProperties.kind !== "progress"
     )
-      return file;
+      return revisionHeader(file);
     const batch = JSON.parse(new TextDecoder().decode(file.body)) as {
       events: { samples?: ReadingSample[] }[];
     };
@@ -265,6 +272,7 @@ function fixtureDrive() {
     http,
     counters,
     faults,
+    removeFile: (id: string) => files.delete(id),
     editions: () =>
       [...files.values()]
         .filter(({ descriptor }) => descriptor.appProperties.kind === "edition")
@@ -330,6 +338,203 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () => {
+  it("envoie puis récupère automatiquement un ouvrage et son suivi sans retransmettre son contenu", async () => {
+    const source = new IDBFactory();
+    const target = new IDBFactory();
+    const fixture = fixtureDrive();
+    useReplica(source);
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const book = await saveEdition(await importMarkdown(manuscript));
+    await readChapter(book.key, "Chapitre 30", 100);
+    await publisher.synchronizeAll(publishing);
+    expect(fixture.counters.publications).toEqual([
+      "resource",
+      "edition",
+      "progress",
+    ]);
+
+    useReplica(target);
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    await receiver.synchronizeAll(receiving);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([book.key]);
+    expect((await readProgress(book.key)).last).toBeDefined();
+    await readChapter(book.key, "Chapitre 35", 100);
+    await receiver.synchronizeAll(receiving);
+    expect(fixture.counters.publications).toEqual([
+      "resource",
+      "edition",
+      "progress",
+      "progress",
+    ]);
+
+    useReplica(source);
+    await publisher.synchronizeAll(publishing);
+    const { index, manifest } = await indexFor(book.key);
+    const summary = summarizeProgress(index, await readProgress(book.key));
+    for (const title of ["Chapitre 30", "Chapitre 35"]) {
+      const section = manifest.sections.find(
+        (section) => section.title === title,
+      )!;
+      expect(summary.sections[section.id]?.status).toBe("complete");
+    }
+  });
+
+  it("conserve le suivi de l’édition reçue lorsque la lecture du journal échoue", async () => {
+    const fixture = fixtureDrive();
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const book = await saveEdition(await importMarkdown(manuscript));
+    await readChapter(book.key, "Chapitre 30", 100);
+    await publisher.synchronizeAll(publishing);
+
+    fixture.faults.corruptProgress = true;
+    useReplica(new IDBFactory());
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    const localChanged = vi.fn();
+    const result = await receiver.synchronizeAll(receiving, { localChanged });
+    expect(result.failure).toBeDefined();
+    expect(localChanged).toHaveBeenCalledOnce();
+    expect((await listBooks()).map(({ key }) => key)).toEqual([book.key]);
+    expect(fixture.removeFile(fixture.editions()[0]!.id)).toBe(true);
+
+    fixture.faults.corruptProgress = false;
+    expect((await receiver.synchronizeAll(receiving)).failure).toBeDefined();
+    expect(fixture.editions()).toHaveLength(0);
+    expect(
+      fixture.counters.publications.filter((kind) => kind === "edition"),
+    ).toHaveLength(1);
+  });
+
+  it("garde le retrait local même en recevant une révision et reprend après un réimport", async () => {
+    const source = new IDBFactory();
+    const target = new IDBFactory();
+    const fixture = fixtureDrive();
+    useReplica(source);
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const original = await importMarkdown(manuscript);
+    const book = await saveEdition(original);
+    await publisher.synchronizeAll(publishing);
+
+    useReplica(target);
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    await receiver.synchronizeAll(receiving);
+    await removeLocalEdition(book.key);
+    await receiver.synchronizeAll(receiving);
+    expect(await listBooks()).toHaveLength(0);
+
+    useReplica(source);
+    const revised = await replaceEdition(
+      book.key,
+      await importMarkdown(correctedManuscript),
+    );
+    await publisher.synchronizeAll(publishing);
+    useReplica(target);
+    await receiver.synchronizeAll(receiving);
+    expect(await listBooks()).toHaveLength(0);
+
+    await saveEdition(original);
+    await receiver.synchronizeAll(receiving);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([revised.key]);
+    expect(await exportPreviousEdition(revised.key)).toBeDefined();
+  });
+
+  it("ne choisit aucune branche de révision divergente en synchronisation automatique", async () => {
+    const local = new IDBFactory();
+    const fixture = fixtureDrive();
+    const library = fixture.createLibrary();
+    useReplica(local);
+    const connected = await library.connect(tokens.primary);
+    const book = await saveEdition(await importMarkdown(manuscript));
+    await library.synchronizeAll(connected);
+    const first = fixture.editions()[0]!;
+    for (const change of [
+      correctedManuscript,
+      `${manuscript}\n## Autre chapitre\n\nUn ajout distinct.`,
+    ]) {
+      useReplica(new IDBFactory());
+      await library.download(connected, first.id);
+      const revision = await replaceEdition(
+        book.key,
+        await importMarkdown(change),
+      );
+      await library.synchronize(connected, revision.key);
+    }
+    const revisions = fixture.editions().filter(({ id }) => id !== first.id);
+    for (let unknown = 0; unknown <= revisions.length; unknown++) {
+      useReplica(local);
+      const result = await library.synchronizeAll(connected);
+      expect(result.conflicts).toBeGreaterThan(0);
+      expect((await listBooks()).map(({ key }) => key)).toEqual([book.key]);
+      const revision = revisions[unknown];
+      if (revision) fixture.faults.unknownRevisionIds.add(revision.id);
+    }
+    fixture.faults.unknownRevisionIds.clear();
+    useReplica(new IDBFactory());
+    expect((await library.synchronizeAll(connected)).conflicts).toBeGreaterThan(
+      0,
+    );
+    expect(await listBooks()).toHaveLength(0);
+  });
+
+  it("conserve la sauvegarde précédente tant que la version exacte n’est pas confirmée", async () => {
+    const source = new IDBFactory();
+    const target = new IDBFactory();
+    const fixture = fixtureDrive();
+    useReplica(source);
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const original = await saveEdition(await importMarkdown(manuscript));
+    await publisher.synchronizeAll(publishing);
+
+    useReplica(target);
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    await receiver.synchronizeAll(receiving);
+
+    useReplica(source);
+    const first = await replaceEdition(
+      original.key,
+      await importMarkdown(correctedManuscript),
+    );
+    await publisher.synchronizeAll(publishing);
+    useReplica(target);
+    await receiver.synchronizeAll(receiving);
+    expect(await exportPreviousEdition(first.key)).toBeDefined();
+
+    useReplica(source);
+    const second = await replaceEdition(
+      first.key,
+      await importMarkdown(
+        `${correctedManuscript}\n\n## Ajout\n\nUn autre chapitre.`,
+      ),
+    );
+    await publisher.synchronizeAll(publishing);
+
+    useReplica(target);
+    const { review } = await receiver.synchronizeAll(receiving);
+    expect(review).toBeDefined();
+    if (!review) throw new Error("Révision en attente absente.");
+    expect((await listBooks()).map(({ key }) => key)).toEqual([first.key]);
+    expect(
+      (
+        await receiver.synchronizeAll(receiving, {
+          reviewed: { ...review, digest: "différent" },
+        })
+      ).review,
+    ).toEqual(review);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([first.key]);
+    expect(
+      (await receiver.synchronizeAll(receiving, { reviewed: review })).changed,
+    ).toBe(true);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([second.key]);
+    expect(await exportPreviousEdition(second.key)).toBeDefined();
+  });
+
   it.each([
     "actuelles",
     "anciennes sur petit fichier",

@@ -39,12 +39,16 @@ export interface CatalogEntry {
   firstFragmentId: string | undefined;
   resourceBytes: number;
   progress?: CatalogProgress;
+  localConsultationOrder?: number;
   sourceEditionId?: string;
   hasPreviousEdition?: boolean;
 }
 
 export type Manifest = Omit<ImportedBook, "fragments" | "resources">;
-export type FontSize = "small" | "medium" | "large";
+
+const fontSizes = [14, 16, 18, 20, 22, 24, 26, 28, 30] as const;
+export type FontSize = (typeof fontSizes)[number];
+export const defaultFontSize = 20;
 
 const stores = ["catalog", "manifests", "fragments", "resources"];
 const journalHeads = "progress-journal-heads";
@@ -59,6 +63,9 @@ const driveProgress = "drive-progress-cursors";
 const driveSelections = "drive-edition-selections";
 const selectedEditions = "selected-editions";
 const driveBindingPreference = "drive-account-binding";
+const driveEnabledPreference = "drive-sync-enabled";
+const removedDriveCopiesPreference = "drive-removed-copies";
+const consultationOrderPreference = "local-consultation-order";
 const editionLocalStores = [
   ...stores,
   "progress",
@@ -177,6 +184,7 @@ function writeEdition(
 export async function saveEdition(
   book: ImportedBook,
   signal?: AbortSignal,
+  automaticDriveDownload = false,
 ): Promise<CatalogEntry> {
   if (book.diagnostics.some((diagnostic) => diagnostic.severity === "error")) {
     throw new Error("L’édition présente une perte de contenu.");
@@ -185,19 +193,26 @@ export async function saveEdition(
   const { key } = entry;
 
   return transact(
-    stores,
+    [...stores, "preferences"],
     "readwrite",
-    (tx, capture) => {
+    (tx, capture, fail) => {
       const catalog = tx.objectStore("catalog");
       const existing = catalog.getAll();
-      existing.onsuccess = () => {
+      withRemovedDriveCopies(tx, (removed, preferences) => {
+        if (automaticDriveDownload && removed.has(book.workId)) {
+          fail(new LocalCopyRemovedError());
+          return;
+        }
         const entries: CatalogEntry[] = existing.result;
-        const saved = entries.find((candidate) => matchesBook(candidate, book));
+        const saved = entries.find((candidate) =>
+          matchesBook(candidate, book, automaticDriveDownload),
+        );
+        forgetRemovedCopy(removed, preferences, book.workId);
         capture(saved ?? entry);
         if (saved) return;
         writeEdition(tx, key, book);
         catalog.add(entry, key);
-      };
+      });
     },
     signal,
   );
@@ -422,6 +437,39 @@ function removeEdition(transaction: IDBTransaction, key: string) {
     transaction.objectStore(store).delete(editionRange(key));
 }
 
+export class LocalCopyRemovedError extends Error {
+  constructor() {
+    super("L’ouvrage a été retiré de cet appareil.");
+  }
+}
+
+function withRemovedDriveCopies(
+  tx: IDBTransaction,
+  visit: (removed: Map<string, string>, store: IDBObjectStore) => void,
+) {
+  const store = tx.objectStore("preferences");
+  const saved = store.get(removedDriveCopiesPreference);
+  saved.onsuccess = () => visit(saved.result ?? new Map(), store);
+}
+
+function forgetRemovedCopy(
+  removed: Map<string, string>,
+  store: IDBObjectStore,
+  workId: string,
+) {
+  if (removed.delete(workId)) store.put(removed, removedDriveCopiesPreference);
+}
+
+export async function readRemovedDriveCopies(): Promise<
+  ReadonlyMap<string, string>
+> {
+  return (
+    (await read<Map<string, string> | undefined>("preferences", (store) =>
+      store.get(removedDriveCopiesPreference),
+    )) ?? new Map()
+  );
+}
+
 function restoredCursorKey(key: string, deviceId: string) {
   return JSON.stringify(["restored", key, deviceId]);
 }
@@ -457,7 +505,17 @@ export function removeLocalEdition(
   return transact(
     [...editionLocalStores, ...editionDriveStores],
     "readwrite",
-    (tx) => removeEdition(tx, key),
+    (tx) => {
+      const entry = tx.objectStore("catalog").get(key);
+      withRemovedDriveCopies(tx, (removed, preferences) => {
+        if (entry.result) {
+          const [workId] = JSON.parse(key) as [string, string];
+          removed.set(workId, key);
+          preferences.put(removed, removedDriveCopiesPreference);
+        }
+        removeEdition(tx, key);
+      });
+    },
     signal,
   );
 }
@@ -531,6 +589,18 @@ export function adoptDriveEdition(
   return publishReplacement(previousKey, book, index, received, signal);
 }
 
+function keepLocalConsultation(
+  entries: readonly CatalogEntry[],
+  previousKey: string,
+  progress: ProgressState,
+) {
+  if (!progress.last) return {};
+  const order = entries.find(
+    ({ key }) => key === previousKey,
+  )?.localConsultationOrder;
+  return order === undefined ? {} : { localConsultationOrder: order };
+}
+
 function publishReplacement(
   key: string,
   book: ImportedBook,
@@ -593,6 +663,7 @@ function publishReplacement(
                 ...entry,
                 hasPreviousEdition: true,
                 progress: readingCatalogProgress(nextIndex, merged),
+                ...keepLocalConsultation(otherBooks.result, key, progress),
               },
               entry.key,
             );
@@ -719,6 +790,9 @@ export async function restoreBookBackup(
           )
             throw new BackupAlreadyPresentError();
           clearEditionDriveState(tx, key);
+          withRemovedDriveCopies(tx, (removed, preferences) =>
+            forgetRemovedCopy(removed, preferences, book.workId),
+          );
           writeEdition(tx, key, book);
           tx.objectStore("reading-indexes").put(index, key);
           tx.objectStore("progress").add(progress, key);
@@ -796,14 +870,16 @@ export function readResources(
 }
 
 export function isFontSize(value: unknown): value is FontSize {
-  return value === "small" || value === "medium" || value === "large";
+  return fontSizes.some((size) => size === value);
 }
 
 export async function readFontSize(): Promise<FontSize> {
   const value: unknown = await read("preferences", (store) =>
     store.get("font-size"),
   );
-  return isFontSize(value) ? value : "medium";
+  if (value === "small") return 16;
+  if (value === "large") return 24;
+  return isFontSize(value) ? value : defaultFontSize;
 }
 
 export function saveFontSize(size: FontSize): Promise<void> {
@@ -812,8 +888,75 @@ export function saveFontSize(size: FontSize): Promise<void> {
   });
 }
 
+export function claimStoragePersistenceAttempt(signal?: AbortSignal) {
+  const key = "storage-persistence-requested";
+  return transact<boolean>(
+    ["preferences"],
+    "readwrite",
+    (tx, capture) => {
+      const preferences = tx.objectStore("preferences");
+      const attempted = preferences.get(key);
+      attempted.onsuccess = () => {
+        const firstAttempt = attempted.result === undefined;
+        if (firstAttempt) preferences.add(true, key);
+        capture(firstAttempt);
+      };
+    },
+    signal,
+  );
+}
+
 export function readDriveBinding(): Promise<string | undefined> {
   return read("preferences", (store) => store.get(driveBindingPreference));
+}
+
+interface DriveEnablement {
+  enabled: boolean;
+  generation: number;
+}
+
+const notEnabled: DriveEnablement = { enabled: false, generation: 0 };
+
+export async function readDriveEnablement() {
+  return (
+    (await read<DriveEnablement | undefined>("preferences", (store) =>
+      store.get(driveEnabledPreference),
+    )) ?? notEnabled
+  );
+}
+
+export function setDriveEnabled(
+  enabled: boolean,
+  signal?: AbortSignal,
+  expectedGeneration?: number,
+): Promise<DriveEnablement> {
+  return transact(
+    ["preferences"],
+    "readwrite",
+    (tx, capture, fail) => {
+      const store = tx.objectStore("preferences");
+      const stored = store.get(driveEnabledPreference);
+      stored.onsuccess = () => {
+        const previous: DriveEnablement = stored.result ?? notEnabled;
+        if (
+          expectedGeneration !== undefined &&
+          expectedGeneration !== previous.generation
+        ) {
+          fail(
+            new Error("L’autorisation a été interrompue par une déconnexion."),
+          );
+          return;
+        }
+        const next = {
+          enabled,
+          generation: previous.generation + Number(!enabled),
+        };
+        store.put(next, driveEnabledPreference);
+        capture(next);
+      };
+    },
+    signal,
+  );
 }
 
 function differentDriveAccount() {
@@ -929,6 +1072,64 @@ export async function readDriveProgressCursor(
       sentThrough: 0,
     }
   );
+}
+
+export function hasPendingDriveProgress(accountId: string): Promise<boolean> {
+  return transact(
+    ["preferences", "catalog", driveProgress, journalEvents, restoredDevices],
+    "readonly",
+    (tx, capture, fail) => {
+      const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      binding.onsuccess = () => {
+        if (binding.result !== accountId) {
+          fail(differentDriveAccount());
+          return;
+        }
+        capture(false);
+        const editions = tx.objectStore("catalog").getAllKeys();
+        editions.onsuccess = () => {
+          const found = () => capture(true);
+          for (const key of editions.result as string[])
+            checkPendingEditionProgress(tx, accountId, key, found);
+        };
+      };
+    },
+  );
+}
+
+function checkPendingEditionProgress(
+  tx: IDBTransaction,
+  accountId: string,
+  key: string,
+  found: () => void,
+) {
+  const cursors = tx.objectStore(driveProgress);
+  const local = cursors.get([accountId, key]);
+  local.onsuccess = () => {
+    const sentThrough =
+      (local.result as DriveProgressCursor | undefined)?.sentThrough ?? 0;
+    // A received event can raise the journal head without adding a local event.
+    const range = IDBKeyRange.bound([key, sentThrough], [key, []], true, true);
+    const event = tx.objectStore(journalEvents).getKey(range);
+    event.onsuccess = () => {
+      if (event.result !== undefined) found();
+    };
+  };
+  const devices = tx.objectStore(restoredDevices).get(key);
+  devices.onsuccess = () => {
+    const restored = devices.result as Map<string, number[]> | undefined;
+    for (const [deviceId, clocks] of restored ?? []) {
+      const receipt = cursors.get([
+        accountId,
+        restoredCursorKey(key, deviceId),
+      ]);
+      receipt.onsuccess = () => {
+        const sentThrough =
+          (receipt.result as DriveProgressCursor | undefined)?.sentThrough ?? 0;
+        if (clocks.some((clock) => clock > sentThrough)) found();
+      };
+    }
+  };
 }
 
 function validDriveClock(clock: number) {
@@ -1286,15 +1487,43 @@ interface ProgressUpdate {
   events?: readonly ProgressChange[];
 }
 
+function writeCatalogProgress(
+  tx: IDBTransaction,
+  book: CatalogEntry,
+  summary: CatalogProgress | undefined,
+  markConsulted: boolean,
+) {
+  const catalog = tx.objectStore("catalog");
+  const entry = summary ? { ...book, progress: summary } : book;
+  if (!markConsulted) {
+    if (summary) catalog.put(entry, book.key);
+    return;
+  }
+  const preferences = tx.objectStore("preferences");
+  const clock = preferences.get(consultationOrderPreference);
+  clock.onsuccess = () => {
+    const previous: number | undefined = clock.result;
+    const localConsultationOrder = (previous ?? 0) + 1;
+    preferences.put(localConsultationOrder, consultationOrderPreference);
+    catalog.put({ ...entry, localConsultationOrder }, book.key);
+  };
+}
+
 export function updateProgress(
   key: string,
   change: (
     current: ProgressState,
     summary: CatalogProgress | undefined,
   ) => ProgressUpdate,
+  { markConsulted = false }: { markConsulted?: boolean } = {},
 ): Promise<ProgressState> {
   return transact(
-    ["catalog", "progress", ...journalWriteStores],
+    [
+      "catalog",
+      "progress",
+      ...journalWriteStores,
+      ...(markConsulted ? ["preferences"] : []),
+    ],
     "readwrite",
     (tx, capture, fail) => {
       const catalog = tx.objectStore("catalog");
@@ -1312,8 +1541,12 @@ export function updateProgress(
             const previous: ProgressState = current.result ?? initialProgress();
             const result = change(previous, book.progress);
             progress.put(result.state, key);
-            if (result.summary)
-              catalog.put({ ...book, progress: result.summary }, key);
+            writeCatalogProgress(
+              tx,
+              book,
+              result.summary,
+              markConsulted && !!result.state.last,
+            );
             if (result.events?.length)
               recordProgressChanges(tx, key, previous, result.events, fail);
             capture(result.state);

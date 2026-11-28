@@ -28,6 +28,13 @@ const literalTag =
 const maxContainerDepth = 32;
 const maxAttributeLength = 256;
 
+export function isSupportedPandocAttributes(attributes: string) {
+  return (
+    attributes.length <= maxAttributeLength &&
+    supportedAttributes.test(attributes)
+  );
+}
+
 export function pandocContainers(source: string, report: ReportDiagnostic) {
   return (tree: Root) => {
     const markers = collectMarkers(tree, source);
@@ -120,10 +127,7 @@ function pairMarkers(markers: Map<Text, Marker[]>, report: ReportDiagnostic) {
       continue;
     }
     const attributes = opener.attributes!;
-    if (
-      attributes.length > maxAttributeLength ||
-      !supportedAttributes.test(attributes)
-    ) {
+    if (!isSupportedPandocAttributes(attributes)) {
       report("unsupported-container-marker", "warning");
       continue;
     }

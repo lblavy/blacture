@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
+import type { DrivePanelNotice } from "../src/sync/drive-panel";
 
 const {
   start,
@@ -7,21 +8,33 @@ const {
   openBook,
   resumeBook,
   refreshCatalog,
+  startDrive,
   register,
   install,
+  startPersistence,
 } = vi.hoisted(() => ({
   start: vi.fn(),
   startReader: vi.fn(),
   openBook: vi.fn(),
   resumeBook: vi.fn(),
   refreshCatalog: vi.fn(),
+  startDrive: vi.fn(),
   register: vi.fn(),
   install: vi.fn(),
+  startPersistence: vi.fn<
+    typeof import("../src/storage-persistence").startStoragePersistence
+  >(() => ({ libraryChanged: vi.fn(), dispose: vi.fn() })),
 }));
 vi.mock("../src/import-screen", () => ({ startImportScreen: start }));
 vi.mock("../src/reader", () => ({ startReader }));
 vi.mock("../src/worker-client", () => ({ registerOfflineWorker: register }));
 vi.mock("../src/install-support", () => ({ startInstallSupport: install }));
+vi.mock("../src/storage-persistence", () => ({
+  startStoragePersistence: startPersistence,
+}));
+vi.mock("../src/sync/drive-controller", () => ({
+  startDriveController: startDrive,
+}));
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -45,6 +58,7 @@ it("mounts the import screen and registers offline support in production", async
       outline: document.querySelector("#reader-toc"),
     }),
     refreshCatalog,
+    expect.any(Function),
   );
   expect(start).toHaveBeenCalledWith(
     expect.objectContaining({ file: document.querySelector("input") }),
@@ -63,9 +77,212 @@ it("mounts the import screen and registers offline support in production", async
   expect(install).toHaveBeenCalledWith(
     expect.objectContaining({
       installButton: document.querySelector("#install-app"),
-      persistButton: document.querySelector("#request-persistence"),
     }),
   );
+  expect(startPersistence).toHaveBeenCalledWith(
+    document.querySelector("#persistence-status"),
+    expect.any(Function),
+  );
+});
+
+it("forwards catalogue availability and exposes persistence retry in notifications", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  vi.stubEnv("PROD", true);
+  const libraryChanged = vi.fn();
+  startPersistence.mockReturnValueOnce({ libraryChanged, dispose: vi.fn() });
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  await import("../src/main");
+  const catalogueChanged = start.mock.calls[0]?.[1]?.changed as (
+    hasBooks: boolean,
+  ) => void;
+  catalogueChanged(false);
+  catalogueChanged(true);
+  expect(libraryChanged.mock.calls).toEqual([[false], [true]]);
+
+  const report = startPersistence.mock.calls[0]![1];
+  const retry = vi.fn();
+  report({
+    message: "Le navigateur n’a pas accordé le stockage persistant.",
+    retry,
+  });
+  const notifications =
+    document.querySelector<HTMLDetailsElement>("#notifications")!;
+  expect(notifications.hidden).toBe(false);
+  notifications.open = true;
+  const button =
+    document.querySelector<HTMLButtonElement>("#retry-persistence")!;
+  expect(button.textContent).toBe("Réessayer");
+  button.click();
+  expect(retry).toHaveBeenCalledOnce();
+  report();
+  expect(notifications.hidden).toBe(true);
+});
+
+it("forwards changes to the reading journal to the Drive controller", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  vi.stubEnv("PROD", true);
+  vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
+  const progressChanged = vi.fn();
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startDrive.mockReturnValue({ progressChanged });
+  await import("../src/main");
+  await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
+  const onJournalChange = startReader.mock.calls[0]?.[2] as () => void;
+  onJournalChange();
+  expect(progressChanged).toHaveBeenCalledOnce();
+});
+
+it("surfaces only explicit errors in the common banner", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  await import("../src/main");
+  const notifications =
+    document.querySelector<HTMLDetailsElement>("#notifications")!;
+  const importStatus = document.querySelector("#import-status")!;
+  const readerStatus = document.querySelector("#reader-status")!;
+  const list = document.querySelector("#notification-list")!;
+  const toggle = document.querySelector("#notifications-toggle")!;
+  expect(notifications.hidden).toBe(true);
+
+  importStatus.textContent = "Import terminé.";
+  readerStatus.textContent = "Chargement du passage…";
+  await Promise.resolve();
+  expect(notifications.hidden).toBe(true);
+
+  importStatus.textContent = "Impossible de lire ce fichier.";
+  importStatus.setAttribute("data-error", "");
+  readerStatus.textContent =
+    "Impossible de charger le passage. <img src=example>";
+  readerStatus.setAttribute("data-error", "");
+  await vi.waitFor(() => expect(notifications.hidden).toBe(false));
+  expect(notifications.open).toBe(false);
+  expect(toggle.getAttribute("aria-label")).toBe("Notifications (2)");
+  expect(list.children).toHaveLength(2);
+  expect(list.textContent).toContain("Impossible de lire ce fichier.");
+  expect(list.textContent).toContain(
+    "Impossible de charger le passage. <img src=example>",
+  );
+  expect(list.querySelector("img")).toBeNull();
+  notifications.open = true;
+  toggle.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(notifications.open).toBe(false);
+  notifications.open = true;
+  document
+    .querySelector(".library-heading")
+    ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(notifications.open).toBe(false);
+
+  importStatus.replaceChildren();
+  readerStatus.removeAttribute("data-error");
+  await vi.waitFor(() => expect(notifications.hidden).toBe(true));
+  expect(list.children).toHaveLength(0);
+});
+
+it("offers settings for Drive activation and preserves the direct renewal action", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  vi.stubEnv("PROD", true);
+  vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  await import("../src/main");
+  await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
+  const publish = startDrive.mock.calls[0]?.[3] as (
+    notice?: DrivePanelNotice,
+  ) => void;
+  const notifications =
+    document.querySelector<HTMLDetailsElement>("#notifications")!;
+  const settings =
+    document.querySelector<HTMLDialogElement>("#settings-dialog")!;
+  const drivePanel =
+    document.querySelector<HTMLDetailsElement>("#drive-panel")!;
+  const resume = vi.fn();
+  const showModal = vi.fn(() => {
+    settings.open = true;
+  });
+  Object.defineProperty(settings, "showModal", { value: showModal });
+
+  publish({ message: "Activez la synchronisation de toute la bibliothèque." });
+  expect(notifications.hidden).toBe(false);
+  expect(document.querySelector("#drive-attention")).toBeNull();
+  notifications.open = true;
+  document
+    .querySelector<HTMLButtonElement>("#drive-notification-settings")
+    ?.click();
+  expect(settings.open).toBe(true);
+  expect(notifications.open).toBe(false);
+  expect(showModal).toHaveBeenCalledOnce();
+  expect(drivePanel.open).toBe(true);
+  settings.open = false;
+
+  publish({ message: "Jeton expiré.", resume });
+  notifications.open = true;
+  document.querySelector<HTMLButtonElement>("#drive-attention")?.click();
+  expect(resume).toHaveBeenCalledOnce();
+  expect(notifications.open).toBe(false);
+  publish();
+  expect(notifications.hidden).toBe(true);
+  expect(notifications.open).toBe(false);
+  expect(document.activeElement?.id).toBe("library-settings");
+});
+
+it("offers pending progress synchronization directly in the banner using the real click", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  vi.stubEnv("PROD", true);
+  vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  await import("../src/main");
+  await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
+  const publish = startDrive.mock.calls[0]?.[3] as (
+    notice?: DrivePanelNotice & { progressPending?: boolean },
+  ) => void;
+  const button = document.querySelector<HTMLButtonElement>(
+    "#drive-progress-resume",
+  );
+  const expand = document.querySelector<HTMLDetailsElement>("#notifications")!;
+  const resume = vi.fn();
+  publish({ message: "Jeton expiré.", resume });
+  expect(button?.hidden).toBe(true);
+
+  const message =
+    "Progression enregistrée sur cet appareil. Synchronisation en attente.";
+  publish({ message, progressPending: true, resume });
+  expect(button?.hidden).toBe(false);
+  expect(expand.open).toBe(false);
+  expect(expand.textContent).toContain(message);
+  button?.click();
+  expect(resume).toHaveBeenCalledOnce();
+
+  publish({ message, progressPending: true, resume, busy: true });
+  expect(button?.disabled).toBe(true);
+  button?.click();
+  expect(resume).toHaveBeenCalledOnce();
+  publish({ message, progressPending: true, waiting: true });
+  expect(button?.hidden).toBe(true);
+  expect(expand.hidden).toBe(false);
+  expect(expand.querySelector("button")).toBeNull();
+  publish();
+  expect(expand.hidden).toBe(true);
 });
 
 it("shares update preparation and restores the app when activation is cancelled", async () => {
@@ -78,8 +295,10 @@ it("shares update preparation and restores the app when activation is cancelled"
   const restoreCatalog = vi.fn();
   const prepareReader = vi.fn().mockResolvedValue(restoreReader);
   const prepareCatalog = vi.fn().mockResolvedValue(undefined);
+  const refreshControls = vi.fn();
   start.mockReturnValue({
     refresh: refreshCatalog,
+    refreshControls,
     prepareUpdate: prepareCatalog,
     resumeAfterUpdate: restoreCatalog,
   });
@@ -91,9 +310,11 @@ it("shares update preparation and restores the app when activation is cancelled"
   const release = await first;
   expect(prepareReader).toHaveBeenCalledOnce();
   expect(prepareCatalog).toHaveBeenCalledOnce();
+  expect(refreshControls).toHaveBeenCalledOnce();
   release();
   expect(restoreReader).toHaveBeenCalledOnce();
   expect(restoreCatalog).toHaveBeenCalledOnce();
+  expect(refreshControls).toHaveBeenCalledTimes(2);
   expect(prepare()).not.toBe(first);
 });
 
@@ -107,6 +328,7 @@ it("releases a prepared reader and allows a new attempt after an import error", 
   const restoreCatalog = vi.fn();
   start.mockReturnValue({
     refresh: refreshCatalog,
+    refreshControls: vi.fn(),
     prepareUpdate: vi
       .fn()
       .mockRejectedValueOnce(new Error("Import interrompu"))

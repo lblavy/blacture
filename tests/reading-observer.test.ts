@@ -153,3 +153,152 @@ it("keeps visible prose eligible when a folded note is excluded from the index",
     stop();
   }
 });
+
+it("follows newly mounted neighboring passages and reports the fragment of each block", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const contents = document.createElement("article");
+  const first = document.createElement("div");
+  first.dataset.readerFragment = "first";
+  first.innerHTML = '<p data-block-id="title">Texte initial</p>';
+  const a = vi
+    .spyOn(first.firstElementChild!, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 170, 400, 100));
+  contents.append(first);
+  const samples = vi.fn();
+  const stop = watchReading(
+    contents,
+    document.createElement("header"),
+    [],
+    samples,
+    (fragmentId) => [
+      { id: fragmentId === "first" ? "title" : "prose", weight: 20 },
+    ],
+  );
+  try {
+    vi.advanceTimersByTime(2_000);
+    expect(samples).toHaveBeenLastCalledWith({
+      id: "title",
+      fragmentId: "first",
+      elapsedMs: 1000,
+      coverage: 15,
+    });
+    a.mockReturnValue(new DOMRect(0, -200, 400, 100));
+    const neighbor = document.createElement("div");
+    neighbor.dataset.readerFragment = "next";
+    neighbor.innerHTML = '<p data-block-id="prose">Suite du texte</p>';
+    vi.spyOn(
+      neighbor.firstElementChild!,
+      "getBoundingClientRect",
+    ).mockReturnValue(new DOMRect(0, 280, 400, 100));
+    contents.append(neighbor);
+    await Promise.resolve();
+    vi.advanceTimersByTime(1_000);
+    expect(samples).toHaveBeenLastCalledWith({
+      id: "prose",
+      fragmentId: "next",
+      elapsedMs: 0,
+      coverage: 15,
+    });
+    neighbor.remove();
+    await Promise.resolve();
+    vi.advanceTimersByTime(1_000);
+    expect(samples).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+  }
+});
+
+it("pauses while a reading menu is visible even if its closed parent retains an open subsection", () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const toolbar = document.createElement("header");
+  toolbar.innerHTML =
+    "<details><summary>Réglages</summary><details open><summary>Progression</summary></details></details>";
+  const menu = toolbar.querySelector("details")!;
+  const contents = document.createElement("article");
+  contents.innerHTML = '<p data-block-id="prose">Texte.</p>';
+  vi.spyOn(
+    contents.firstElementChild!,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, 280, 400, 100));
+  const samples = vi.fn();
+  const stop = watchReading(
+    contents,
+    toolbar,
+    [{ id: "prose", weight: 20 }],
+    samples,
+  );
+  try {
+    vi.advanceTimersByTime(2_000);
+    menu.open = true;
+    menu.dispatchEvent(new Event("toggle"));
+    vi.advanceTimersByTime(2_000);
+    expect(samples).toHaveBeenCalledTimes(2);
+    menu.open = false;
+    menu.dispatchEvent(new Event("toggle"));
+    vi.advanceTimersByTime(1_000);
+    expect(samples).toHaveBeenLastCalledWith({
+      id: "prose",
+      elapsedMs: 0,
+      coverage: 15,
+    });
+    menu.dispatchEvent(new Event("toggle"));
+    vi.advanceTimersByTime(1_000);
+    expect(samples).toHaveBeenLastCalledWith({
+      id: "prose",
+      elapsedMs: 0,
+      coverage: 15,
+    });
+  } finally {
+    stop();
+  }
+});
+
+it("does not count the text underneath expanded notifications or settings", () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const notifications = document.createElement("details");
+  notifications.id = "notifications";
+  const settings = document.createElement("dialog");
+  settings.id = "settings-dialog";
+  document.body.append(notifications, settings);
+  const toolbar = document.createElement("header");
+  const contents = document.createElement("article");
+  contents.innerHTML = '<p data-block-id="prose">Texte.</p>';
+  vi.spyOn(
+    contents.firstElementChild!,
+    "getBoundingClientRect",
+  ).mockReturnValue(new DOMRect(0, 280, 400, 100));
+  const samples = vi.fn();
+  const stop = watchReading(
+    contents,
+    toolbar,
+    [{ id: "prose", weight: 20 }],
+    samples,
+  );
+  try {
+    vi.advanceTimersByTime(2_000);
+    expect(samples).toHaveBeenCalledTimes(2);
+    notifications.open = true;
+    vi.advanceTimersByTime(8_000);
+    notifications.open = false;
+    settings.open = true;
+    vi.advanceTimersByTime(8_000);
+    expect(samples).toHaveBeenCalledTimes(2);
+    settings.open = false;
+    vi.advanceTimersByTime(1_000);
+    expect(samples).toHaveBeenLastCalledWith({
+      id: "prose",
+      elapsedMs: 0,
+      coverage: 15,
+    });
+  } finally {
+    stop();
+    notifications.remove();
+    settings.remove();
+  }
+});

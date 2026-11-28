@@ -1,0 +1,180 @@
+import { expect, it } from "vitest";
+import { mountReaderChrome } from "../src/reader/chrome";
+
+class Viewport extends EventTarget {
+  constructor(public matches: boolean) {
+    super();
+  }
+
+  resize(wide: boolean) {
+    this.matches = wide;
+    this.dispatchEvent(new Event("change"));
+  }
+}
+
+function controls() {
+  document.body.innerHTML = `
+    <div id="toolbar">
+      <button id="reader-back" type="button">Bibliothèque</button>
+      <details id="settings"><summary>Réglages</summary><div id="options"><p>Taille du texte</p></div></details>
+    </div>
+    <div id="layout">
+      <details id="outline" open>
+        <summary>Sommaire</summary>
+        <nav><div class="outline-entry"><button class="outline-navigation" type="button">Chapitre</button></div></nav>
+      </details>
+      <div id="splitter" role="separator" tabindex="0"></div>
+      <article id="contents">Passage <a href="#note">Voir la note</a></article>
+    </div>`;
+  return {
+    toolbar: document.querySelector<HTMLElement>("#toolbar")!,
+    layout: document.querySelector<HTMLElement>("#layout")!,
+    outline: document.querySelector<HTMLDetailsElement>("#outline")!,
+    splitter: document.querySelector<HTMLElement>("#splitter")!,
+    settings: document.querySelector<HTMLDetailsElement>("#settings")!,
+    settingsPanel: document.querySelector<HTMLElement>("#options")!,
+  };
+}
+
+it("place le sommaire replié dans la barre en largeur étroite", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  expect(ui.outline.parentElement).toBe(ui.toolbar);
+  expect(ui.outline.open).toBe(false);
+  ui.outline.open = true;
+  ui.outline.querySelector("button")!.click();
+  expect(ui.outline.open).toBe(false);
+  expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
+});
+
+it("rend le focus au sommaire quand le séparateur disparaît en vue étroite", () => {
+  const ui = controls();
+  const viewport = new Viewport(true);
+  mountReaderChrome(ui, viewport);
+  ui.splitter.focus();
+  viewport.resize(false);
+  expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
+});
+
+it("replie le sommaire compact lorsque le focus entre dans le texte", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.outline.open = true;
+  const reference = ui.layout.querySelector<HTMLAnchorElement>("a")!;
+  reference.focus();
+  expect(ui.outline.open).toBe(false);
+  expect(document.activeElement).toBe(reference);
+});
+
+it("garde le sommaire compact ouvert après une correction de progression", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.outline.open = true;
+  const check = document.createElement("button");
+  check.className = "outline-progress-toggle";
+  check.setAttribute("role", "checkbox");
+  ui.outline.querySelector(".outline-entry")!.prepend(check);
+  check.focus();
+  check.click();
+  expect(ui.outline.open).toBe(true);
+  expect(document.activeElement).toBe(check);
+});
+
+it("garde les réglages du texte accessibles quand la largeur change", () => {
+  const ui = controls();
+  const viewport = new Viewport(true);
+  mountReaderChrome(ui, viewport);
+  const summary = ui.settings.querySelector("summary")!;
+  summary.focus();
+  ui.settings.open = true;
+  viewport.resize(false);
+  expect(ui.settings.parentElement).toBe(ui.toolbar);
+  expect(document.activeElement).toBe(summary);
+  viewport.resize(true);
+  expect(ui.settings.parentElement).toBe(ui.toolbar);
+  expect(ui.settings.open).toBe(true);
+  expect(document.activeElement).toBe(summary);
+});
+
+it("ouvre le sommaire dans la colonne en largeur large et suit le redimensionnement", () => {
+  const ui = controls();
+  const viewport = new Viewport(true);
+  ui.outline.open = false;
+  mountReaderChrome(ui, viewport);
+  expect(ui.outline.parentElement).toBe(ui.layout);
+  expect(ui.outline.open).toBe(true);
+  ui.outline.querySelector("button")!.click();
+  expect(ui.outline.open).toBe(true);
+  ui.outline.querySelector("button")!.focus();
+  viewport.resize(false);
+  expect(ui.outline.parentElement).toBe(ui.toolbar);
+  expect(ui.outline.open).toBe(false);
+  expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
+  viewport.resize(true);
+  expect(ui.layout.firstElementChild).toBe(ui.outline);
+  expect(ui.outline.open).toBe(true);
+});
+
+it("n’ouvre qu’un panneau à la fois en vue étroite et rend le focus après Échap", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.settings.open = true;
+  ui.outline.open = true;
+  ui.outline.dispatchEvent(new Event("toggle"));
+  expect(ui.settings.open).toBe(false);
+  ui.settings.open = true;
+  ui.settings.dispatchEvent(new Event("toggle"));
+  expect(ui.outline.open).toBe(false);
+  ui.settings.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+  );
+  expect(ui.settings.open).toBe(false);
+  expect(document.activeElement).toBe(ui.settings.querySelector("summary"));
+});
+
+it("ferme les commandes étroites au retour en bibliothèque", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.settings.open = true;
+  ui.toolbar.querySelector("button")!.click();
+  expect(ui.settings.open).toBe(false);
+});
+
+it("replie le sommaire au contact du texte et garde le clavier utilisable", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.outline.open = true;
+  ui.outline.querySelector("button")!.focus();
+  ui.layout.querySelector("article")!.click();
+  expect(ui.outline.open).toBe(false);
+  expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
+});
+
+it("referme les réglages en laissant un renvoi actif et le sommaire large ouvert", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(true));
+  ui.settings.open = true;
+  ui.settingsPanel.click();
+  expect(ui.settings.open).toBe(true);
+
+  const link = ui.layout.querySelector("a")!;
+  link.focus();
+  const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+  expect(link.dispatchEvent(click)).toBe(true);
+  expect(ui.settings.open).toBe(false);
+  expect(ui.outline.open).toBe(true);
+  expect(document.activeElement).toBe(link);
+});
+
+it("rend le focus aux réglages quand un clic sur le texte les referme", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(true));
+  ui.settings.open = true;
+  expect(ui.outline.open).toBe(true);
+  const summary = ui.settings.querySelector("summary")!;
+  summary.focus();
+  ui.layout.querySelector("article")!.click();
+  expect(ui.settings.open).toBe(false);
+  expect(ui.outline.open).toBe(true);
+  expect(document.activeElement).toBe(summary);
+});

@@ -96,6 +96,63 @@ export function visibleDriveEditions(
   return distinctSources(candidates, localEditions);
 }
 
+function lineageRoot(
+  file: DriveFile,
+  byEdition: ReadonlyMap<string, DriveFile | undefined>,
+): string | undefined {
+  const seen = new Set<string>();
+  let current = file;
+  for (;;) {
+    const scope = current.editionHash!;
+    if (seen.has(scope)) return undefined;
+    seen.add(scope);
+    const parent = current.predecessorHash;
+    if (!parent) return scope;
+    const previous = byEdition.get(parent);
+    if (!previous) return parent;
+    current = previous;
+  }
+}
+
+export function automaticDriveEditions(
+  editions: readonly DriveFile[],
+  local: ReadonlySet<string>,
+  removed: ReadonlySet<string>,
+) {
+  const byEdition = indexEditions(editions);
+  const groups = new Map<string, DriveFile[]>();
+  let conflicts = 0;
+  for (const file of editions) {
+    const root = lineageRoot(file, byEdition);
+    if (!root) {
+      conflicts++;
+      continue;
+    }
+    const group = groups.get(root) ?? [];
+    group.push(file);
+    groups.set(root, group);
+  }
+  const candidates: DriveFile[] = [];
+  for (const group of groups.values()) {
+    if (group.some(({ editionHash }) => removed.has(editionHash!))) continue;
+    const replaced = new Set(
+      group.map(({ predecessorHash }) => predecessorHash),
+    );
+    const heads = group.filter(({ editionHash }) => !replaced.has(editionHash));
+    if (
+      heads.length !== 1 ||
+      group.some(({ editionHash }) => !byEdition.get(editionHash!))
+    ) {
+      conflicts++;
+      continue;
+    }
+    const id = chooseFromLineage(heads[0]!, byEdition, local, new Set());
+    const candidate = group.find((file) => file.id === id)!;
+    if (!local.has(candidate.editionHash!)) candidates.push(candidate);
+  }
+  return { candidates, conflicts };
+}
+
 function preference(file: DriveFile, local: ReadonlySet<string>) {
   if (file.editionHash && local.has(file.editionHash)) return 2;
   return Number(

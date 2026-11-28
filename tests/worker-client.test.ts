@@ -55,10 +55,12 @@ it("attend un contrôleur avant d’annoncer le mode hors ligne", async () => {
   worker.state = "redundant";
   worker.dispatchEvent(new Event("statechange"));
   expect(status.textContent).toContain("Impossible");
+  expect(status.hasAttribute("data-error")).toBe(true);
 
   container.controller = worker;
   container.dispatchEvent(new Event("controllerchange"));
   expect(status.textContent).toBe("Disponible hors ligne");
+  expect(status.hasAttribute("data-error")).toBe(false);
   expect(reload).not.toHaveBeenCalled();
   expect(prepare).not.toHaveBeenCalled();
 });

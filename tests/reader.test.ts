@@ -13,9 +13,11 @@ function makeControls() {
   const contents = document.createElement("article");
   const outline = document.createElement("nav");
   const outlinePanel = document.createElement("details");
-  const fontSize = document.createElement("select");
-  for (const size of ["small", "medium", "large"])
-    fontSize.add(new Option(size, size));
+  const fontSize = document.createElement("input");
+  fontSize.type = "range";
+  fontSize.min = "14";
+  fontSize.max = "30";
+  fontSize.step = "2";
   const previous = document.createElement("button");
   const next = document.createElement("button");
   const returnToLibrary = document.createElement("button");
@@ -24,10 +26,6 @@ function makeControls() {
   const progress = {
     contents,
     toolbar: document.createElement("header"),
-    bookState: document.createElement("output"),
-    sectionState: document.createElement("output"),
-    bookMode: document.createElement("select"),
-    sectionMode: document.createElement("select"),
     error: document.createElement("output"),
   };
   outlinePanel.append(outline);
@@ -165,6 +163,26 @@ describe("lecteur local", () => {
     vi.unstubAllGlobals();
   });
 
+  it("rend le focus à la reprise en tête après un rafraîchissement de la bibliothèque", async () => {
+    stubBlobUrls();
+    const entry = await saveEdition(sample());
+    const controls = makeControls();
+    const resume = document.createElement("button");
+    resume.dataset.bookKey = entry.key;
+    resume.dataset.bookAction = "open";
+    controls.library.append(resume);
+    reader = startReader(controls);
+    resume.focus();
+    await reader.open(entry);
+
+    const updatedResume = resume.cloneNode() as HTMLButtonElement;
+    updatedResume.dataset.bookAction = "last";
+    resume.replaceWith(updatedResume);
+    controls.returnToLibrary.focus();
+    controls.returnToLibrary.click();
+    expect(document.activeElement).toBe(updatedResume);
+  });
+
   it("does not replace a newer reading choice when an earlier resume finishes late", async () => {
     stubBlobUrls();
     const older = await saveEdition(sample("Ancien ouvrage"));
@@ -210,7 +228,9 @@ describe("lecteur local", () => {
     expect(branch.querySelectorAll("button")).toHaveLength(0);
     branch.open = true;
     branch.dispatchEvent(new Event("toggle"));
-    expect(branch.querySelector("button")?.textContent).toBe("Même titre");
+    expect(branch.querySelector(".outline-navigation")?.textContent).toBe(
+      "Même titre",
+    );
 
     controls.next.click();
     await vi.waitFor(() =>
@@ -293,7 +313,7 @@ describe("lecteur local", () => {
     await reader.open({ ...entry, key: "import-inexistant" });
     expect(controls.status.textContent).toContain("Ouvrage indisponible");
     await reader.open({ ...entry, firstFragmentId: "fragment-inexistant" });
-    expect(controls.status.textContent).toContain("Fragment indisponible");
+    expect(controls.status.textContent).toContain("Passage indisponible");
     expect(controls.previous.disabled).toBe(true);
     expect(controls.next.disabled).toBe(true);
     controls.returnToLibrary.click();
@@ -311,10 +331,12 @@ describe("lecteur local", () => {
     controls.outlinePanel.dispatchEvent(new Event("toggle"));
     const branch = controls.outline.querySelector("details")!;
     expect(branch.open).toBe(true);
-    expect(branch.querySelector("button")?.getAttribute("aria-current")).toBe(
-      "location",
-    );
-    controls.outline.querySelector("button")!.click();
+    expect(
+      branch.querySelector(".outline-navigation")?.getAttribute("aria-current"),
+    ).toBe("location");
+    controls.outline
+      .querySelector<HTMLButtonElement>(".outline-navigation")!
+      .click();
     await vi.waitFor(() =>
       expect(controls.contents.textContent).toContain("Contenu propre."),
     );
@@ -376,6 +398,31 @@ describe("lecteur local", () => {
     expect(controls.returnToReference.hidden).toBe(true);
   });
 
+  it("garde les renvois anonymes distincts quand le titre et le passage voisin sont montés ensemble", async () => {
+    stubBlobUrls();
+    const source = sample();
+    source.fragments[0]!.html =
+      '<h1><a data-target-anchor="note">Titre</a></h1>';
+    source.fragments[0]!.resourceIds = [];
+    source.fragments[1]!.html =
+      '<p>Suite. <a data-target-anchor="note">Appel du texte</a></p>';
+    const entry = await saveEdition(source);
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    expect(
+      controls.contents.querySelectorAll("[id='blacture-reference-1']"),
+    ).toHaveLength(0);
+    controls.contents.querySelectorAll<HTMLAnchorElement>("a")[1]?.click();
+    await vi.waitFor(() =>
+      expect(controls.contents.textContent).toContain("Texte de la note."),
+    );
+    controls.returnToReference.click();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("Appel du texte"),
+    );
+  });
+
   it("referme le retour local quand le lien éditorial vise le sup de l’appel", async () => {
     stubBlobUrls();
     const fixture = sample();
@@ -419,7 +466,7 @@ describe("lecteur local", () => {
       .querySelector<HTMLAnchorElement>("a[data-target-anchor=note]")!
       .click();
     await vi.waitFor(() =>
-      expect(controls.status.textContent).toContain("Fragment indisponible"),
+      expect(controls.status.textContent).toContain("Passage indisponible"),
     );
     expect(controls.returnToReference.hidden).toBe(false);
     controls.returnToReference.click();
@@ -451,7 +498,7 @@ describe("lecteur local", () => {
 
   it("relit l’adresse locale et la préférence de taille, et revient à la bibliothèque", async () => {
     const entry = await saveEdition(sample("Œuvre #1"));
-    await saveFontSize("small");
+    await saveFontSize(16);
     history.replaceState(
       null,
       "",
@@ -462,11 +509,16 @@ describe("lecteur local", () => {
     await vi.waitFor(() =>
       expect(controls.contents.textContent).toContain("Texte de la note."),
     );
-    expect(controls.contents.dataset.fontSize).toBe("small");
-    controls.fontSize.value = "large";
+    expect(controls.fontSize.value).toBe("16");
+    expect(controls.contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1rem",
+    );
+    controls.fontSize.value = "24";
     controls.fontSize.dispatchEvent(new Event("change"));
-    await vi.waitFor(async () => expect(await readFontSize()).toBe("large"));
-    expect(controls.contents.dataset.fontSize).toBe("large");
+    await vi.waitFor(async () => expect(await readFontSize()).toBe(24));
+    expect(controls.contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1.5rem",
+    );
     controls.returnToLibrary.click();
     expect(controls.library.hidden).toBe(false);
     expect(controls.panel.hidden).toBe(true);
@@ -486,24 +538,83 @@ describe("lecteur local", () => {
     }
     const entry = await saveEdition(book);
     const controls = makeControls();
-    for (const mode of ["auto", "read", "unread"])
-      controls.progress.bookMode.add(new Option(mode, mode));
     reader = startReader(controls);
     await reader.open(entry);
-    await vi.waitFor(() =>
-      expect(controls.progress.bookMode.disabled).toBe(false),
-    );
-    controls.progress.bookMode.value = "read";
-    controls.progress.bookMode.dispatchEvent(new Event("change"));
-    controls.fontSize.value = "large";
+    const marked = reader.setBookMode(entry, "read");
+    controls.fontSize.value = "24";
     controls.fontSize.dispatchEvent(new Event("change"));
     const release = await reader.prepareUpdate();
     expect(controls.panel.inert).toBe(true);
-    expect(await readFontSize()).toBe("large");
+    expect(await readFontSize()).toBe(24);
     release();
     expect(controls.panel.inert).toBe(false);
-    expect(controls.progress.bookMode.disabled).toBe(false);
-    expect(controls.progress.bookState.textContent).toContain("Terminé");
+    await marked;
+    expect((await storage.readProgress(entry.key)).modes).toMatchObject({
+      "@book": "read",
+    });
+  });
+
+  it("corrige la progression d’une autre section depuis le sommaire sans navigation", async () => {
+    const book = await import("../src/import").then(({ importMarkdown }) =>
+      importMarkdown(
+        "# Premier chapitre\n\nPremier texte.\n\n# Autre chapitre\n\nAutre texte.",
+      ),
+    );
+    const entry = await saveEdition(book);
+    const controls = makeControls();
+    const journalChanged = vi.fn();
+    reader = startReader(controls, undefined, journalChanged);
+    await reader.open(entry);
+    const outlineEntry = [
+      ...controls.outline.querySelectorAll(".outline-entry"),
+    ].find(
+      (item) =>
+        item.querySelector(".outline-title")?.textContent === "Autre chapitre",
+    );
+    const checkbox =
+      outlineEntry?.querySelector<HTMLButtonElement>("[role=checkbox]");
+    const scope = book.sections.find(
+      ({ title }) => title === "Autre chapitre",
+    )!.id;
+    await vi.waitFor(() => expect(checkbox?.disabled).toBe(false));
+    const currentPosition = location.hash;
+    journalChanged.mockClear();
+    checkbox!.click();
+    await vi.waitFor(() =>
+      expect(checkbox?.getAttribute("aria-checked")).toBe("true"),
+    );
+    expect((await storage.readProgress(entry.key)).modes[scope]).toBe("read");
+    expect(journalChanged).toHaveBeenCalled();
+    expect(location.hash).toBe(currentPosition);
+    expect(controls.outline.querySelector("[aria-current]")?.textContent).toBe(
+      "Premier chapitre",
+    );
+
+    checkbox!.click();
+    await vi.waitFor(() =>
+      expect(checkbox?.getAttribute("aria-checked")).toBe("false"),
+    );
+    expect((await storage.readProgress(entry.key)).modes[scope]).toBe("unread");
+    expect(location.hash).toBe(currentPosition);
+
+    const reset = outlineEntry!.querySelector<HTMLButtonElement>(
+      ".outline-reset-mode",
+    )!;
+    expect(reset.hidden).toBe(false);
+    reset.focus();
+    reset.click();
+    await vi.waitFor(() => expect(reset.hidden).toBe(true));
+    expect(document.activeElement).toBe(checkbox);
+    expect((await storage.readProgress(entry.key)).modes).toEqual({
+      [scope]: "auto",
+    });
+    const journal = await storage.readProgressJournal(entry.key);
+    expect(journal?.events.at(-1)).toMatchObject({
+      kind: "mode",
+      scopeId: scope,
+      mode: "auto",
+    });
+    expect(location.hash).toBe(currentPosition);
   });
 
   it("reprend au dernier bloc observé après un rechargement de version", async () => {
@@ -549,7 +660,7 @@ describe("lecteur local", () => {
         new DOMException("Disque plein", "QuotaExceededError"),
       );
     try {
-      controls.fontSize.value = "large";
+      controls.fontSize.value = "24";
       controls.fontSize.dispatchEvent(new Event("change"));
       await expect(reader.prepareUpdate()).rejects.toThrow(/taille du texte/);
       expect(controls.status.textContent).toContain("Impossible d’enregistrer");

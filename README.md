@@ -32,4 +32,4 @@ Les trois ouvrages du Dao De Jing sont un corpus de validation, pas un modèle i
 
 La stack validée utilise TypeScript strict, HTML/CSS et Vite. La PWA est prévue sur [blacture.blavy.eu](https://blacture.blavy.eu/), avec Cloudflare Pages et un Service Worker. B01/B01a ont validé le socle avec un prototype synthétique. L’importeur applicatif est réalisé en B02. Les [commandes locales](scripts/README.md) et le [backlog](BACKLOG.md) décrivent les preuves et travaux en cours.
 
-La connexion à Drive est facultative. L'objectif est qu'un utilisateur qui reçoit Blacture puisse autoriser l'accès à son propre Drive avec son compte Google. La publication publique de l'application, y compris sur Google Play, reste hors périmètre.
+La connexion à Drive est facultative. Elle active la synchronisation des ouvrages et de la progression avec le compte Google de l’utilisateur. Les copies locales restent lisibles hors ligne. La publication publique de l'application, y compris sur Google Play, reste hors périmètre.

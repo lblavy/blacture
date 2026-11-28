@@ -20,6 +20,7 @@ interface Candidate {
 
 export interface ReadingSample extends Candidate {
   elapsedMs: number;
+  fragmentId?: string;
 }
 
 const sampleInterval = 1000;
@@ -79,6 +80,50 @@ export function readingCandidate(
 interface ObservedElement {
   element: HTMLElement;
   disclosures: HTMLDetailsElement[];
+  fragmentId?: string;
+}
+
+type MountedUnits = (fragmentId: string) => readonly ReadingUnit[];
+
+function collectElements(
+  contents: Element,
+  units: readonly ReadingUnit[],
+  elements: Map<string, ObservedElement>,
+  fragmentId?: string,
+) {
+  const relevant = new Set(units.map(({ id }) => id));
+  for (const element of contents.querySelectorAll<HTMLElement>(
+    "[data-block-id]",
+  )) {
+    const id = element.dataset.blockId!;
+    if (!relevant.has(id)) continue;
+    const disclosures = Array.from(element.querySelectorAll("details")).filter(
+      (detail) => !detail.closest(excludedReadingRegions),
+    );
+    if (element instanceof HTMLDetailsElement) disclosures.unshift(element);
+    elements.set(id, {
+      element,
+      disclosures,
+      ...(fragmentId === undefined ? {} : { fragmentId }),
+    });
+  }
+}
+
+function observeElements(
+  contents: HTMLElement,
+  units: readonly ReadingUnit[] | MountedUnits,
+) {
+  const elements = new Map<string, ObservedElement>();
+  if (typeof units !== "function") {
+    collectElements(contents, units, elements);
+    return elements;
+  }
+  for (const wrapper of contents.children) {
+    const fragment = wrapper.getAttribute("data-reader-fragment");
+    if (fragment !== null)
+      collectElements(wrapper, units(fragment), elements, fragment);
+  }
+  return elements;
 }
 
 function* measuredTargets(elements: Map<string, ObservedElement>) {
@@ -88,26 +133,28 @@ function* measuredTargets(elements: Map<string, ObservedElement>) {
   }
 }
 
+function canRead(toolbar: HTMLElement) {
+  return (
+    document.visibilityState === "visible" &&
+    document.hasFocus() &&
+    !toolbar.querySelector(":scope > details[open]")
+  );
+}
+
 export function watchReading(
   contents: HTMLElement,
   toolbar: HTMLElement,
   units: readonly ReadingUnit[],
   onSample: (sample: ReadingSample) => void,
+  mountedUnits?: MountedUnits,
 ) {
-  const relevant = new Set(units.map(({ id }) => id));
-  const elements = new Map<string, ObservedElement>();
-  for (const node of contents.querySelectorAll<HTMLElement>(
-    "[data-block-id]",
-  )) {
-    const id = node.dataset.blockId!;
-    if (relevant.has(id)) {
-      const disclosures = Array.from(node.querySelectorAll("details")).filter(
-        (detail) => !detail.closest(excludedReadingRegions),
-      );
-      if (node instanceof HTMLDetailsElement) disclosures.unshift(node);
-      elements.set(id, { element: node, disclosures });
-    }
-  }
+  const source = mountedUnits ?? units;
+  const overlays = Array.from(
+    document.querySelectorAll<HTMLDetailsElement | HTMLDialogElement>(
+      "#notifications, #settings-dialog",
+    ),
+  );
+  let elements = observeElements(contents, source);
   const listeners = new AbortController();
   let previous: (Candidate & { time: number }) | undefined;
 
@@ -115,8 +162,21 @@ export function watchReading(
     previous = undefined;
   }
 
+  function refresh() {
+    const next = observeElements(contents, source);
+    if (
+      previous &&
+      next.get(previous.id)?.element !== elements.get(previous.id)?.element
+    )
+      reset();
+    elements = next;
+  }
+
   function sample() {
-    if (document.visibilityState !== "visible" || !document.hasFocus()) {
+    if (
+      !canRead(toolbar) ||
+      overlays.some(({ open, hidden }) => open && !hidden)
+    ) {
       reset();
       return;
     }
@@ -138,7 +198,12 @@ export function watchReading(
     const elapsedMs =
       gap <= sampleInterval * 1.5 ? Math.min(gap, sampleInterval) : 0;
     previous = { ...chosen, time };
-    onSample({ ...chosen, elapsedMs });
+    const fragmentId = elements.get(chosen.id)?.fragmentId;
+    onSample({
+      ...chosen,
+      elapsedMs,
+      ...(fragmentId === undefined ? {} : { fragmentId }),
+    });
   }
 
   for (const event of [
@@ -161,9 +226,18 @@ export function watchReading(
     signal: listeners.signal,
     capture: true,
   });
+  toolbar.addEventListener("toggle", reset, {
+    signal: listeners.signal,
+    capture: true,
+  });
+  for (const overlay of overlays)
+    overlay.addEventListener("toggle", reset, { signal: listeners.signal });
+  const observer = mountedUnits ? new MutationObserver(refresh) : undefined;
+  observer?.observe(contents, { childList: true });
   const timer = window.setInterval(sample, sampleInterval);
   return () => {
     listeners.abort();
+    observer?.disconnect();
     window.clearInterval(timer);
   };
 }

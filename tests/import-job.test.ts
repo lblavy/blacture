@@ -25,6 +25,11 @@ it("returns the worker result, forwards progress and then disposes the worker", 
   );
   const book = { title: "exemple" } as ImportedBook;
   worker.onmessage(
+    new MessageEvent("message", {
+      data: { type: "progress", stage: "read", percent: 50 },
+    }),
+  );
+  worker.onmessage(
     new MessageEvent("message", { data: { type: "progress", stage: "parse" } }),
   );
   worker.onmessage(
@@ -32,6 +37,7 @@ it("returns the worker result, forwards progress and then disposes the worker", 
   );
   await expect(completion).resolves.toBe(book);
   expect(worker.postMessage).toHaveBeenCalledWith(file);
+  expect(onProgress).toHaveBeenCalledWith("read", 50);
   expect(onProgress).toHaveBeenCalledWith("parse");
   expect(worker.terminate).toHaveBeenCalledOnce();
 });

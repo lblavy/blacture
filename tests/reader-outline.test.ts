@@ -1,0 +1,235 @@
+import { expect, it, vi } from "vitest";
+import type { ReadingMode } from "../src/domain/progress";
+import type { ImportedSection } from "../src/import";
+import { createOutline } from "../src/reader/outline";
+
+function section(id: string, parentId: string | null = null): ImportedSection {
+  return {
+    id,
+    parentId,
+    title: id,
+    level: parentId ? 2 : 1,
+    fragmentIds: [`${id}-fragment`],
+  };
+}
+
+function outline(open = true) {
+  const panel = document.createElement("details");
+  panel.open = open;
+  const nav = document.createElement("nav");
+  panel.append(nav);
+  const goTo = vi.fn();
+  const markRead = vi.fn<(id: string, mode: ReadingMode) => void>();
+  return {
+    nav,
+    panel,
+    goTo,
+    markRead,
+    ...createOutline(nav, panel, goTo, markRead),
+  };
+}
+
+it("présente un indicateur compact et annonce la progression sans modifier le titre accessible", () => {
+  const view = outline();
+  view.show([
+    section("Chapitre 1"),
+    section("Chapitre 2"),
+    section("Chapitre 3"),
+  ]);
+  view.select("Chapitre 2");
+  view.setProgress({
+    "Chapitre 1": { status: "unstarted", percent: 0 },
+    "Chapitre 2": { status: "partial", percent: 38 },
+    "Chapitre 3": { status: "complete", percent: 100 },
+  });
+
+  const entries = [...view.nav.querySelectorAll(".outline-entry")];
+  const markers = entries.map((entry) =>
+    entry.querySelector<HTMLElement>("button > .outline-progress-mark"),
+  );
+  expect(markers.map((mark) => mark?.dataset.status)).toEqual([
+    "unstarted",
+    "partial",
+    "complete",
+  ]);
+  expect(
+    markers.every((mark) => mark?.getAttribute("aria-hidden") === "true"),
+  ).toBe(true);
+  const suffixes = entries.map((entry) =>
+    entry.querySelector<HTMLElement>(
+      ".outline-title > .outline-progress-percent",
+    ),
+  );
+  expect(suffixes.map((suffix) => suffix?.hidden)).toEqual([true, false, true]);
+  expect(suffixes[1]?.textContent).toBe(" (38 %)");
+  expect(suffixes[1]?.getAttribute("aria-hidden")).toBe("true");
+
+  const statusDescriptions = entries.map((entry) => {
+    const button = entry.querySelector(".outline-navigation")!;
+    const description = entry.querySelector<HTMLElement>(
+      ".outline-progress-description",
+    )!;
+    expect(button.getAttribute("aria-describedby")).toBe(description.id);
+    expect(description.id).not.toMatch(/\s/u);
+    expect(description.hidden).toBe(true);
+    return description.textContent;
+  });
+  expect(statusDescriptions).toEqual([
+    "Non commencé",
+    "En cours · 38 %",
+    "Terminé",
+  ]);
+  const current = entries[1]!.querySelector<HTMLButtonElement>(
+    ".outline-navigation",
+  )!;
+  expect(current.getAttribute("aria-current")).toBe("location");
+  current.click();
+  expect(view.goTo).toHaveBeenCalledExactlyOnceWith("Chapitre 2-fragment");
+  expect(markers[1]?.dataset.status).toBe("partial");
+});
+
+it("rétablit le suivi d’une seule section forcée et rend le focus à son indicateur", () => {
+  const view = outline();
+  document.body.append(view.panel);
+  try {
+    view.show([section("Préface"), section("Chapitre"), section("Annexe")]);
+    const sections = {
+      Préface: { status: "complete", percent: 100 },
+      Chapitre: { status: "unstarted", percent: 0 },
+      Annexe: { status: "complete", percent: 100 },
+    } as const;
+    view.setProgress(sections, { Préface: "read", Chapitre: "unread" });
+    const buttons = [
+      ...view.nav.querySelectorAll<HTMLButtonElement>(
+        ".outline-reset-mode:not([hidden])",
+      ),
+    ];
+    expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+      "Rétablir le suivi automatique de Préface",
+      "Rétablir le suivi automatique de Chapitre",
+    ]);
+    const [reset, neighbor] = buttons as [HTMLButtonElement, HTMLButtonElement];
+    reset.focus();
+    reset.click();
+    expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Préface", "auto");
+    expect(view.goTo).not.toHaveBeenCalled();
+    view.setProgress(
+      { ...sections, Préface: { status: "partial", percent: 42 } },
+      { Préface: "auto", Chapitre: "unread" },
+    );
+    const check = reset.parentElement?.querySelector(
+      ".outline-progress-toggle",
+    );
+    expect(document.activeElement).toBe(check);
+    expect(check?.getAttribute("aria-checked")).toBe("mixed");
+    expect(reset.hidden).toBe(true);
+    expect(neighbor.hidden).toBe(false);
+  } finally {
+    view.panel.remove();
+  }
+});
+
+it("applique la progression d’une sous-section au premier affichage puis met à jour l’indicateur en place", () => {
+  const view = outline();
+  view.show([section("Parent"), section("Sous-section", "Parent")]);
+  view.setProgress({ "Sous-section": { status: "partial", percent: 0 } });
+  view.select("Sous-section");
+  const current = view.nav.querySelector('button[aria-current="location"]')!;
+  const mark = current.parentElement!.querySelector<HTMLElement>(
+    ".outline-progress-mark",
+  )!;
+  const suffix = current.querySelector<HTMLElement>(
+    ".outline-progress-percent",
+  )!;
+  expect(mark.dataset.status).toBe("partial");
+  expect(suffix.textContent).toBe(" (0 %)");
+  expect(suffix.hidden).toBe(false);
+
+  view.setProgress({ "Sous-section": { status: "empty", percent: 0 } });
+  expect(view.nav.querySelector('button[aria-current="location"]')).toBe(
+    current,
+  );
+  expect(mark.dataset.status).toBe("empty");
+  expect(suffix.hidden).toBe(true);
+  expect(
+    current.parentElement?.querySelector(".outline-progress-description")
+      ?.textContent,
+  ).toBe("Aucun passage à suivre");
+});
+
+it("coche les sections indépendamment des titres de navigation", () => {
+  const view = outline();
+  view.show([section("Préface"), section("Chapitre"), section("Appendice")]);
+  view.setProgress({
+    Préface: { status: "partial", percent: 20 },
+    Chapitre: { status: "complete", percent: 100 },
+    Appendice: { status: "empty", percent: 0 },
+  });
+  const checkboxes = view.nav.querySelectorAll<HTMLButtonElement>(
+    "button.outline-progress-toggle[role=checkbox]",
+  );
+  expect(checkboxes).toHaveLength(3);
+  const [preface, chapter, appendix] = checkboxes;
+  expect(preface!.getAttribute("aria-checked")).toBe("mixed");
+  expect(preface!.getAttribute("aria-label")).toContain("Préface");
+  expect(chapter!.getAttribute("aria-checked")).toBe("true");
+  expect(appendix!.getAttribute("aria-checked")).toBe("false");
+  expect(appendix!.disabled).toBe(true);
+  preface!.click();
+  chapter!.click();
+  appendix!.click();
+  expect(view.markRead.mock.calls).toEqual([
+    ["Préface", "read"],
+    ["Chapitre", "unread"],
+  ]);
+  expect(view.goTo).not.toHaveBeenCalled();
+
+  view.setProgress({ Préface: { status: "unstarted", percent: 0 } });
+  expect(preface!.getAttribute("aria-checked")).toBe("false");
+  preface!.click();
+  expect(view.markRead).toHaveBeenLastCalledWith("Préface", "read");
+});
+
+it("déplie les ancêtres et défile uniquement dans le sommaire à l’ouverture", () => {
+  const view = outline(false);
+  view.show([
+    section("Parent"),
+    section("Niveau 1", "Parent"),
+    section("Niveau 2", "Niveau 1"),
+  ]);
+  view.select("Niveau 2");
+  expect(view.nav.querySelectorAll("details[open]")).toHaveLength(0);
+  document.body.append(view.panel);
+  const summary = document.createElement("summary");
+  view.panel.prepend(summary);
+  summary.focus();
+  const buttonRect = vi
+    .spyOn(HTMLButtonElement.prototype, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 240, 180, 24));
+  vi.spyOn(view.nav, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 100, 200, 80),
+  );
+  Object.defineProperty(view.nav, "clientHeight", { value: 80 });
+
+  try {
+    view.panel.open = true;
+    view.panel.dispatchEvent(new Event("toggle"));
+    expect(view.nav.querySelectorAll("details[open]")).toHaveLength(2);
+    expect(
+      view.nav.querySelector('[aria-current="location"]')?.textContent,
+    ).toBe("Niveau 2");
+    expect(view.nav.scrollTop).toBe(84);
+    expect(document.activeElement).toBe(summary);
+
+    buttonRect.mockReturnValue(new DOMRect(0, 80, 180, 24));
+    view.panel.dispatchEvent(new Event("toggle"));
+    expect(view.nav.scrollTop).toBe(64);
+
+    buttonRect.mockReturnValue(new DOMRect(0, 120, 180, 24));
+    view.panel.dispatchEvent(new Event("toggle"));
+    expect(view.nav.scrollTop).toBe(64);
+  } finally {
+    buttonRect.mockRestore();
+    view.panel.remove();
+  }
+});

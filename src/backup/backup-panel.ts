@@ -1,13 +1,24 @@
+import { setStatusMessage } from "../status-message";
 import {
   BackupAlreadyPresentError,
   exportBookBackup,
   exportPreviousEdition,
-  listBooks,
   removeLocalEdition,
   restoreBookBackup,
+  type CatalogEntry,
 } from "../storage";
 
 const invalidArchiveMessage = "Cette sauvegarde est invalide ou incomplète.";
+type BackupOutcome = string | { error: string };
+interface BackupFeedback {
+  status: HTMLElement;
+  cancel: HTMLButtonElement;
+}
+
+interface BackupOperation {
+  controller: AbortController;
+  feedback: BackupFeedback;
+}
 
 function archiveName(title: string, previous: boolean) {
   const base = title
@@ -31,7 +42,9 @@ function download(archive: Blob, title: string, previous: boolean) {
 
 export function mountBackupPanel(
   panel: HTMLDetailsElement,
+  library: BackupFeedback,
   onLibraryChanged?: () => void,
+  onBusyChanged?: () => void,
 ) {
   function element<T extends HTMLElement>(name: string): T {
     const target = panel.querySelector<T>(`#backup-${name}`);
@@ -39,97 +52,82 @@ export function mountBackupPanel(
     return target;
   }
 
-  const books = element<HTMLSelectElement>("book");
   const file = element<HTMLInputElement>("file");
-  const exportButton = element<HTMLButtonElement>("export");
-  const previousButton = element<HTMLButtonElement>("previous");
-  const removeButton = element<HTMLButtonElement>("remove");
   const inspectButton = element<HTMLButtonElement>("inspect");
   const restoreButton = element<HTMLButtonElement>("restore");
-  const cancel = element<HTMLButtonElement>("cancel");
-  const status = element("status");
-  let operation: AbortController | undefined;
+  const settings = {
+    cancel: element<HTMLButtonElement>("cancel"),
+    status: element("status"),
+  };
+  let operation: BackupOperation | undefined;
   let pending = Promise.resolve();
-  let revision = 0;
   let frozen = false;
-  let previousEditions = new Set<string>();
 
-  function updateControls() {
-    const busy = Boolean(operation) || frozen;
-    books.disabled = busy;
-    file.disabled = busy;
-    exportButton.disabled = busy || !books.value;
-    removeButton.disabled = exportButton.disabled;
-    previousButton.hidden = !previousEditions.has(books.value);
-    previousButton.disabled = busy || previousButton.hidden;
-    inspectButton.disabled = busy || !file.files?.length;
-    restoreButton.disabled = inspectButton.disabled;
-    cancel.hidden = !operation;
-    cancel.disabled = operation?.signal.aborted === true;
+  function isBusy() {
+    return Boolean(operation) || frozen;
   }
 
-  async function refreshBooks() {
-    if (!panel.open) return;
-    const current = ++revision;
-    try {
-      const entries = await listBooks();
-      if (current !== revision) return;
-      const selected = books.value;
-      previousEditions = new Set(
-        entries
-          .filter((entry) => entry.hasPreviousEdition)
-          .map((entry) => entry.key),
-      );
-      const options = entries.map(({ key, title }) => new Option(title, key));
-      books.replaceChildren(new Option("Choisir un ouvrage", ""), ...options);
-      if (options.some(({ value }) => value === selected))
-        books.value = selected;
-      updateControls();
-    } catch {
-      if (!operation && current === revision)
-        status.textContent = "Impossible de lire la bibliothèque locale.";
+  function updateControls() {
+    const busy = isBusy();
+    file.disabled = busy;
+    inspectButton.disabled = busy || !file.files?.length;
+    restoreButton.disabled = inspectButton.disabled;
+    for (const feedback of [library, settings]) {
+      feedback.cancel.hidden = operation?.feedback !== feedback;
+      feedback.cancel.disabled = operation?.controller.signal.aborted === true;
     }
   }
 
   async function run(
-    message: string,
-    action: (signal: AbortSignal) => Promise<string>,
+    { controller, feedback }: BackupOperation,
+    action: (signal: AbortSignal) => Promise<BackupOutcome>,
     failure: string,
   ) {
-    const controller = new AbortController();
-    operation = controller;
-    status.textContent = message;
-    updateControls();
+    const { status } = feedback;
     try {
-      status.textContent = await action(controller.signal);
+      const outcome = await action(controller.signal);
+      if (typeof outcome === "string") setStatusMessage(status, outcome);
+      else setStatusMessage(status, outcome.error, true);
     } catch {
-      status.textContent = controller.signal.aborted
-        ? "Opération annulée."
-        : failure;
+      setStatusMessage(
+        status,
+        controller.signal.aborted ? "Opération annulée." : failure,
+        !controller.signal.aborted,
+      );
     } finally {
       operation = undefined;
       updateControls();
+      onBusyChanged?.();
     }
   }
 
-  async function refreshLibrary() {
-    onLibraryChanged?.();
-    await refreshBooks();
+  function start(
+    feedback: BackupFeedback,
+    message: string,
+    action: (signal: AbortSignal) => Promise<BackupOutcome>,
+    failure: string,
+  ) {
+    operation = { controller: new AbortController(), feedback };
+    setStatusMessage(feedback.status, message);
+    pending = run(operation, action, failure);
+    updateControls();
+    onBusyChanged?.();
   }
 
-  function startExport(previous: boolean) {
-    const key = books.value;
-    if (!key || operation || frozen || (previous && !previousEditions.has(key)))
-      return;
-    pending = run(
+  function exportEdition(entry: CatalogEntry, previous = false) {
+    if (isBusy() || (previous && !entry.hasPreviousEdition)) return;
+    start(
+      library,
       "Préparation de la sauvegarde…",
       async (signal) => {
         const { encodeBookArchive } = await import("./book-archive");
+        signal.throwIfAborted();
         const readSnapshot = previous
           ? exportPreviousEdition
           : exportBookBackup;
-        const snapshot = await readSnapshot(key, signal);
-        if (!snapshot) return "Aucune édition précédente à exporter.";
+        const snapshot = await readSnapshot(entry.key, signal);
+        if (!snapshot)
+          return { error: "Aucune édition précédente à exporter." };
         const archive = await encodeBookArchive(snapshot, signal);
         signal.throwIfAborted();
         download(archive, snapshot.book.title, previous);
@@ -139,30 +137,28 @@ export function mountBackupPanel(
     );
   }
 
-  exportButton.addEventListener("click", () => startExport(false));
-  previousButton.addEventListener("click", () => startExport(true));
-  removeButton.addEventListener("click", () => {
-    const key = books.value;
-    if (!key || operation || frozen) return;
-    const title = books.selectedOptions[0]!.label;
+  function remove({ key, title }: CatalogEntry) {
+    if (isBusy()) return;
     const confirmed = window.confirm(
       `Retirer « ${title} » de cet appareil ?\n\nL’ouvrage, sa progression locale et toute sauvegarde locale de l’édition précédente seront retirés. Les données déjà synchronisées restent dans Google Drive.`,
     );
     if (!confirmed) return;
-    pending = run(
+    start(
+      library,
       "Retrait local en cours…",
       async (signal) => {
         await removeLocalEdition(key, signal);
-        await refreshLibrary();
+        onLibraryChanged?.();
         return `Ouvrage « ${title} » retiré de cet appareil.`;
       },
       "Impossible de retirer cet ouvrage de l’appareil.",
     );
-  });
+  }
   inspectButton.addEventListener("click", () => {
     const selected = file.files?.item(0);
-    if (!selected || operation || frozen) return;
-    pending = run(
+    if (!selected || isBusy()) return;
+    start(
+      settings,
       "Vérification de la sauvegarde…",
       async (signal) => {
         const { inspectBookArchive } = await import("./book-archive");
@@ -178,14 +174,15 @@ export function mountBackupPanel(
   });
   restoreButton.addEventListener("click", () => {
     const selected = file.files?.item(0);
-    if (!selected || operation || frozen) return;
-    pending = run(
+    if (!selected || isBusy()) return;
+    start(
+      settings,
       "Vérification avant restauration…",
       async (signal) => {
         const { decodeBookArchive } = await import("./book-archive");
         const snapshot = await decodeBookArchive(selected, signal);
         signal.throwIfAborted();
-        status.textContent = "Restauration locale…";
+        setStatusMessage(settings.status, "Restauration locale…");
         try {
           await restoreBookBackup(snapshot, signal);
         } catch (error) {
@@ -196,34 +193,43 @@ export function mountBackupPanel(
             error instanceof DOMException &&
             error.name === "QuotaExceededError"
           )
-            return "Espace de stockage insuffisant pour restaurer cet ouvrage.";
-          return "Impossible de restaurer cet ouvrage.";
+            return {
+              error:
+                "Espace de stockage insuffisant pour restaurer cet ouvrage.",
+            };
+          return { error: "Impossible de restaurer cet ouvrage." };
         }
-        await refreshLibrary();
+        onLibraryChanged?.();
         return `Ouvrage « ${snapshot.book.title} » restauré.`;
       },
       invalidArchiveMessage,
     );
   });
-  books.addEventListener("change", updateControls);
   file.addEventListener("change", updateControls);
-  panel.addEventListener("toggle", () => void refreshBooks());
-  cancel.addEventListener("click", () => {
-    operation?.abort();
-    updateControls();
-  });
+  for (const feedback of [library, settings])
+    feedback.cancel.addEventListener("click", () => {
+      if (operation?.feedback !== feedback) return;
+      operation.controller.abort();
+      updateControls();
+    });
   updateControls();
 
   return {
-    refreshBooks,
+    exportEdition,
+    remove,
+    get busy() {
+      return isBusy();
+    },
     async settleForUpdate() {
       frozen = true;
-      operation?.abort();
+      operation?.controller.abort();
       updateControls();
+      onBusyChanged?.();
       await pending;
       return () => {
         frozen = false;
         updateControls();
+        onBusyChanged?.();
       };
     },
   };

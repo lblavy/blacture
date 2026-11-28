@@ -5,11 +5,25 @@ import { test } from "node:test";
 import {
   chromium,
   type BrowserContext,
-  type Locator,
   type Page,
   type Route,
 } from "playwright-core";
 import { build, preview } from "vite";
+import {
+  bookActions,
+  bookOpener,
+  chooseImport,
+  chooseReplacement,
+  closeSettings,
+  openSettings,
+  recentBook,
+} from "./library-actions.ts";
+import {
+  expectSectionProgress,
+  markSectionRead as markInOutline,
+  openOutline,
+  sectionCheck,
+} from "./reader-actions.ts";
 
 const bookTitle = "Carnet synthétique Drive";
 const markdown = `# ${bookTitle}
@@ -24,9 +38,15 @@ const consentMock = `window.google={accounts:{oauth2:{initTokenClient(config){
  if(config.scope!=="https://www.googleapis.com/auth/drive.file"||config.include_granted_scopes){
   throw new Error("Unexpected OAuth scope");
  }
- return { requestAccessToken() { config.callback({
-  access_token:"fake-browser-token",expires_in:3600,scope:config.scope
- }) }};
+ return { requestAccessToken() {
+  window.driveAuthorizationRequests = (window.driveAuthorizationRequests ?? 0) + 1;
+  if (window.closeNextDriveAuthorization) {
+   delete window.closeNextDriveAuthorization;
+   config.error_callback({type:"popup_closed"});
+   return;
+  }
+  config.callback({access_token:"fake-browser-token",expires_in:3600,scope:config.scope});
+ }};
 }}}};`;
 
 type Descriptor = { id: string; name: string; appProperties: { kind: string } };
@@ -142,153 +162,238 @@ function googleFixture(origin: string) {
         ({ metadata }) => metadata.appProperties.kind === "edition",
       ).length;
     },
+    hasUnreadChange() {
+      return [...files.values()].some(
+        ({ metadata, body }) =>
+          metadata.appProperties.kind === "progress" &&
+          body.toString("utf8").includes('"mode":"unread"'),
+      );
+    },
   };
 }
 
-async function connect(page: Page) {
-  await page.getByText("Google Drive", { exact: true }).click();
+async function prepareLegacyBinding(page: Page) {
+  await page.evaluate(
+    (account) =>
+      new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open("blacture-library");
+        opening.onerror = () => reject(opening.error);
+        opening.onsuccess = () => {
+          const database = opening.result;
+          const transaction = database.transaction("preferences", "readwrite");
+          transaction
+            .objectStore("preferences")
+            .put(account, "drive-account-binding");
+          transaction.oncomplete = () => {
+            database.close();
+            resolve();
+          };
+          transaction.onabort = () => {
+            database.close();
+            reject(transaction.error);
+          };
+        };
+      }),
+    accountId,
+  );
+  await page.reload();
+  await page.locator("#notifications-toggle").click();
+  await page.locator("#drive-notification-settings").click();
+}
+
+async function connect(page: Page, legacy = false) {
+  if (legacy) await prepareLegacyBinding(page);
+  else {
+    const settings = await openSettings(page);
+    await settings.getByText("Google Drive", { exact: true }).click();
+  }
   await page
     .getByRole("button", { name: "Connecter Google Drive", exact: true })
     .click();
   await page
     .locator("#drive-status")
-    .getByText(/Connecté à Google Drive/)
+    .getByText(/Bibliothèque et progression synchronisées/u)
     .waitFor();
 }
 
 async function markSectionRead(page: Page, next = false) {
-  await page
-    .locator("#catalog")
-    .getByRole("button", { name: bookTitle, exact: true })
-    .click();
-  if (next)
-    await page.getByRole("button", { name: "Fragment suivant" }).click();
-  await page.getByText("Progression de lecture", { exact: true }).click();
-  await page.getByLabel("État de la section").selectOption("read");
-  await page.locator("#reader-section-progress").getByText("Terminé").waitFor();
+  await closeSettings(page);
+  await bookOpener(page, bookTitle).click();
+  if (next) {
+    const outline = await openOutline(page);
+    await outline
+      .getByRole("button", { name: "Deuxième passage", exact: true })
+      .click();
+  }
+  await markInOutline(page, next ? "Deuxième passage" : bookTitle);
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
 }
 
-async function synchronize(page: Page) {
-  await page
-    .getByLabel("Ouvrage sur cet appareil")
-    .selectOption({ label: bookTitle });
-  await page
-    .getByRole("button", { name: "Synchroniser l’ouvrage choisi" })
-    .click();
+async function focus(page: Page) {
+  await page.bringToFront();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
 }
 
-async function respondToReplacement(
-  page: Page,
-  download: Locator,
-  accept: boolean,
+async function waitForEditions(
+  google: ReturnType<typeof googleFixture>,
+  count: number,
 ) {
-  await Promise.all([
-    page.waitForEvent("dialog").then(async (dialog) => {
-      assert.equal(dialog.type(), "confirm");
-      assert.match(
-        dialog.message(),
-        new RegExp(`Remplacer « ${bookTitle} »`, "u"),
-      );
-      if (accept) await dialog.accept();
-      else await dialog.dismiss();
-    }),
-    download.click(),
-  ]);
+  for (let attempt = 0; attempt < 100 && google.editions() < count; attempt++) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.equal(google.editions(), count);
 }
 
+async function publishUnreadSection(
+  page: Page,
+  google: ReturnType<typeof googleFixture>,
+) {
+  await focus(page);
+  await bookOpener(page, bookTitle).click();
+  await openOutline(page);
+  await expectSectionProgress(page, "Deuxième passage", /^Terminé$/u);
+  await sectionCheck(page, "Deuxième passage").click();
+  await expectSectionProgress(page, "Deuxième passage", /^Non commencé$/u);
+  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await focus(page);
+  for (let attempt = 0; attempt < 100 && !google.hasUnreadChange(); attempt++) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.ok(
+    google.hasUnreadChange(),
+    "The simulated Drive received the manual section change",
+  );
+}
+
+async function resumePendingProgress(page: Page) {
+  const button = page.locator("#drive-progress-resume");
+  const notices = page.locator("#notifications");
+  await button.waitFor();
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.reload();
+  await button.waitFor();
+  assert.equal(await notices.getAttribute("open"), null);
+  assert.equal(
+    await page.evaluate(() =>
+      Reflect.get(window, "driveAuthorizationRequests"),
+    ),
+    undefined,
+  );
+  const bounds = await button.boundingBox();
+  assert.ok(
+    bounds &&
+      bounds.x >= 0 &&
+      bounds.x + bounds.width <= 320 &&
+      bounds.height >= 44,
+  );
+
+  await page.locator("#notifications-toggle").click();
+  await notices
+    .getByText(/Progression enregistrée.*synchronisation en attente/iu)
+    .waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    Reflect.set(window, "closeNextDriveAuthorization", true),
+  );
+  await button.click();
+  await page.waitForFunction(() =>
+    document
+      .querySelector("#drive-status")
+      ?.textContent?.includes("interrompue"),
+  );
+  await button.click();
+  await page.waitForFunction(
+    () =>
+      document.querySelector("#drive-status")?.textContent ===
+      "Bibliothèque et progression synchronisées.",
+  );
+  await button.waitFor({ state: "hidden" });
+  assert.equal(
+    await page.evaluate(() =>
+      Reflect.get(window, "driveAuthorizationRequests"),
+    ),
+    2,
+  );
+  if (viewport) await page.setViewportSize(viewport);
+}
 async function adoptRevisedBook(
   publisher: Page,
   reader: Page,
   google: ReturnType<typeof googleFixture>,
 ) {
-  await publisher
-    .getByLabel("Remplacer un ouvrage")
-    .selectOption({ label: bookTitle });
-  await publisher.getByLabel("Fichier Markdown").setInputFiles({
-    name: `${bookTitle}.md`,
-    mimeType: "text/markdown",
-    buffer: Buffer.from(
-      `${markdown}\n\n# Troisième passage\n\nUn ajout inédit.`,
-    ),
-  });
-  await publisher
-    .getByRole("button", { name: "Remplacer l’ouvrage", exact: true })
-    .click();
+  const localBook = bookActions(reader, bookTitle);
+  const previousKey = await localBook.getAttribute("data-book-key");
+  assert.ok(previousKey);
+
+  await focus(publisher);
+  await closeSettings(publisher);
+  await chooseReplacement(
+    publisher,
+    bookTitle,
+    Buffer.from(`${markdown}\n\n# Troisième passage\n\nUn ajout inédit.`),
+    true,
+  );
   await publisher
     .locator("#import-status")
     .getByText(/Ouvrage remplacé/u)
     .waitFor();
-  await synchronize(publisher);
-  await publisher
-    .getByText("Ouvrage et progression synchronisés.", { exact: true })
-    .waitFor();
-  assert.equal(google.editions(), 2);
-
-  await reader.getByRole("button", { name: "Actualiser la liste" }).click();
-  const candidate = reader.getByRole("button", {
-    name: `Télécharger ${bookTitle} · édition mise à jour`,
-    exact: true,
-  });
-  await candidate.waitFor();
-  assert.equal(
-    await reader
-      .getByRole("button", { name: `Télécharger ${bookTitle}`, exact: true })
-      .count(),
-    0,
-  );
-  const localBook = reader
-    .locator("#catalog")
-    .getByRole("button", { name: bookTitle, exact: true });
-  await respondToReplacement(reader, candidate, false);
-  await reader
-    .getByText("Remplacement annulé. L’édition locale est conservée.", {
+  await waitForEditions(google, 2);
+  await focus(reader);
+  try {
+    await reader.waitForFunction(
+      ({ previousKey, bookTitle }) => {
+        const editions = document.querySelectorAll<HTMLElement>(
+          ":is(#catalog, #latest-reading) summary[data-book-key]",
+        );
+        return Array.from(editions).some(
+          (edition) =>
+            edition
+              .getAttribute("aria-label")
+              ?.startsWith(`Actions pour ${bookTitle}`) &&
+            edition.dataset.bookKey !== previousKey,
+        );
+      },
+      { previousKey, bookTitle },
+    );
+    await localBook.click();
+    const previousExport = localBook.locator("..").getByRole("button", {
+      name: "Exporter l’édition précédente",
       exact: true,
-    })
-    .waitFor();
-  assert.equal(await localBook.count(), 1);
-  await reader
-    .locator("#catalog")
-    .getByText("Terminé", { exact: true })
-    .waitFor();
+    });
+    await previousExport.waitFor();
+    await previousExport.press("Escape");
+  } catch (error) {
+    throw new Error(
+      `Adoption: ${await reader.locator("#drive-status").textContent()}`,
+      { cause: error },
+    );
+  }
 
-  await respondToReplacement(reader, candidate, true);
-  await reader
-    .getByText("Ouvrage disponible hors ligne. Progression Drive récupérée.", {
-      exact: true,
-    })
-    .waitFor();
   assert.equal(await localBook.count(), 1);
-  await reader.getByText("Sauvegarde locale", { exact: true }).click();
-  await reader
-    .getByLabel("Ouvrage à sauvegarder")
-    .selectOption({ label: bookTitle });
-  await reader
-    .getByRole("button", { name: "Exporter l’édition précédente" })
-    .waitFor();
-
-  await localBook.click();
-  const progress = reader.getByText("Progression de lecture", { exact: true });
-  if (await progress.evaluate((summary) => !summary.closest("details")?.open))
-    await progress.click();
-  const sectionProgress = reader.locator("#reader-section-progress");
-  await sectionProgress.getByText("Terminé", { exact: true }).waitFor();
-  await reader.getByRole("button", { name: "Fragment suivant" }).click();
+  await bookOpener(reader, bookTitle).click();
+  await (
+    await openOutline(reader)
+  )
+    .getByRole("button", { name: bookTitle, exact: true })
+    .click();
+  await expectSectionProgress(reader, bookTitle, /^Terminé$/u);
+  await reader.getByRole("button", { name: "Passage suivant" }).click();
   await reader
     .locator("#fragment-preview")
     .getByText("Un deuxième passage de test.")
     .waitFor();
-  await sectionProgress.getByText("Terminé", { exact: true }).waitFor();
-  await reader.getByRole("button", { name: "Fragment suivant" }).click();
+  await expectSectionProgress(reader, "Deuxième passage", /^Terminé$/u);
+  await reader.getByRole("button", { name: "Passage suivant" }).click();
   await reader
     .locator("#fragment-preview")
     .getByText("Un ajout inédit.")
     .waitFor();
-  await sectionProgress.getByText("Non commencé", { exact: true }).waitFor();
+  await expectSectionProgress(reader, "Troisième passage", /^Non commencé$/u);
 }
 
 test(
-  "Chrome converges after simulated Drive token expiry and adopts a revised book with confirmation",
+  "Chrome synchronizes its library and offline progression across two profiles",
   { timeout: 60_000 },
   async () => {
     const root = resolve("work/b06-e2e");
@@ -341,55 +446,69 @@ test(
         a.setDefaultTimeout(10_000);
         b.setDefaultTimeout(10_000);
         await Promise.all([a.goto(origin), b.goto(origin)]);
-        await a.getByLabel("Fichier Markdown").setInputFiles({
+        await chooseImport(a, {
           name: `${bookTitle}.md`,
           mimeType: "text/markdown",
           buffer: Buffer.from(markdown),
         });
-        await a.getByRole("button", { name: "Importer", exact: true }).click();
         await markSectionRead(a);
-        await connect(a);
-        assert.equal(google.editions(), 0);
-        await synchronize(a);
-        await a
-          .getByText("Ouvrage et progression synchronisés.", { exact: true })
-          .waitFor();
+        await connect(a, true);
         assert.equal(google.editions(), 1);
         await connect(b);
-        await b.getByRole("button", { name: "Actualiser la liste" }).click();
-        await b
-          .getByRole("button", { name: `Télécharger ${bookTitle}` })
-          .click();
-        await b
-          .getByText(
-            "Ouvrage disponible hors ligne. Progression Drive récupérée.",
-            { exact: true },
-          )
-          .waitFor();
+        await closeSettings(b);
+        await second.setOffline(true);
         await markSectionRead(b, true);
         google.expireNextProgressUpload();
-        await synchronize(b);
-        await b
-          .getByRole("button", { name: "Reprendre la connexion Google Drive" })
-          .click();
-        await b
-          .locator("#drive-status")
-          .getByText(/Connecté à Google Drive/)
-          .waitFor();
-        await synchronize(b);
-        await b
-          .getByText("Ouvrage et progression synchronisés.", { exact: true })
-          .waitFor();
-        await synchronize(a);
-        await a
-          .getByText("Ouvrage et progression synchronisés.", { exact: true })
-          .waitFor();
-        await a
-          .locator("#catalog")
+        await second.setOffline(false);
+        await focus(b);
+        await resumePendingProgress(b);
+        await closeSettings(a);
+        await focus(a);
+        await recentBook(a, bookTitle)
           .getByText("Terminé", { exact: true })
           .waitFor();
         assert.equal(google.editions(), 1);
         await adoptRevisedBook(a, b, google);
+        await recentBook(a, bookTitle)
+          .getByText(/^En cours/u)
+          .waitFor();
+        await b
+          .getByRole("button", { name: "Retour à la bibliothèque" })
+          .click();
+        const previousProgress = await recentBook(b, bookTitle)
+          .locator(".recent-reading-progress")
+          .textContent();
+        assert.match(previousProgress ?? "", /^En cours · \d+ %$/u);
+        const actions = bookActions(b, bookTitle);
+        await actions.click();
+        const markComplete = actions
+          .locator("..")
+          .getByRole("button", { name: "Marquer comme lu", exact: true });
+        await markComplete.focus();
+        await publishUnreadSection(a, google);
+        await focus(b);
+        await b.waitForFunction((previous) => {
+          const status = document.querySelector(
+            ".recent-reading-progress",
+          )?.textContent;
+          return status?.startsWith("En cours") && status !== previous;
+        }, previousProgress);
+        assert.ok(await markComplete.isVisible());
+        assert.equal(
+          await markComplete.evaluate(
+            (node) => node === document.activeElement,
+          ),
+          true,
+        );
+        await markComplete.click();
+        await recentBook(b, bookTitle)
+          .getByText("Terminé", { exact: true })
+          .waitFor();
+        await focus(a);
+        await recentBook(a, bookTitle)
+          .getByText("Terminé", { exact: true })
+          .waitFor();
+        assert.equal(google.editions(), 2);
       } finally {
         await browser.close();
         await server.close();
