@@ -1,4 +1,26 @@
 import {
+  bookmarkExcerptLength,
+  bookmarkLocation,
+  bookmarkTitleLength,
+  canMoveBookmark,
+  encodeBookmarkSnapshot,
+  maxBookmarkClock,
+  mergeBookmarkRecords,
+  readBookmarkTarget,
+  type BookmarkRecord,
+  type BookmarkTarget,
+} from "./domain/bookmarks";
+import {
+  archiveContributions,
+  mergeArchivedSnapshot,
+} from "./domain/backup-recovery";
+import {
+  mergeLibraryChanges,
+  nextLibraryVisitAt,
+  sameLibraryChange,
+  type LibraryChange,
+} from "./domain/library-state";
+import {
   EMPTY_PROGRESS,
   summarizeProgress,
   type ProgressState,
@@ -39,6 +61,7 @@ export interface CatalogEntry {
   firstFragmentId: string | undefined;
   resourceBytes: number;
   progress?: CatalogProgress;
+  consultedAt?: number;
   localConsultationOrder?: number;
   sourceEditionId?: string;
   hasPreviousEdition?: boolean;
@@ -58,6 +81,7 @@ const previousEditions = "previous-editions";
 const restoredDevices = "restored-progress-devices";
 // Leave ample local counter space even when Drive contains an aberrant clock.
 const maxRemoteProgressClock = 2 ** 48;
+const maxArchiveProgressClock = maxRemoteProgressClock / 2;
 const driveTickets = "drive-transfer-tickets";
 const driveProgress = "drive-progress-cursors";
 const driveSelections = "drive-edition-selections";
@@ -66,6 +90,9 @@ const driveBindingPreference = "drive-account-binding";
 const driveEnabledPreference = "drive-sync-enabled";
 const removedDriveCopiesPreference = "drive-removed-copies";
 const consultationOrderPreference = "local-consultation-order";
+const sharedLibraryPreference = "shared-library";
+const libraryDriveDigestsKey = "shared-library-verified-digests-v1";
+const bookmarkDevicePreference = "bookmark-device";
 const editionLocalStores = [
   ...stores,
   "progress",
@@ -197,10 +224,11 @@ export async function saveEdition(
     "readwrite",
     (tx, capture, fail) => {
       const catalog = tx.objectStore("catalog");
+      const state = libraryChangeRequest(tx);
       const existing = catalog.getAll();
       withRemovedDriveCopies(tx, (removed, preferences) => {
-        if (automaticDriveDownload && removed.has(book.workId)) {
-          fail(new LocalCopyRemovedError());
+        if (hasWorkDeletion(state.result, book.workId)) {
+          fail(new WorkDeletedError());
           return;
         }
         const entries: CatalogEntry[] = existing.result;
@@ -248,7 +276,26 @@ function read<T>(
 }
 
 export function listBooks(): Promise<CatalogEntry[]> {
-  return read("catalog", (store) => store.getAll());
+  return transact(["catalog", "preferences"], "readonly", (tx, capture) => {
+    const state = libraryChangeRequest(tx);
+    const catalog = tx.objectStore("catalog").getAll();
+    catalog.onsuccess = () => {
+      const works = new Map(
+        state.result?.records.map((record) => [record.workId, record]),
+      );
+      capture(
+        (catalog.result as CatalogEntry[]).flatMap((entry) => {
+          const record = works.get(workIdentity(entry.key));
+          if (record?.kind === "delete") return [];
+          return [record ? { ...entry, consultedAt: record.at } : entry];
+        }),
+      );
+    };
+  });
+}
+
+function workIdentity(key: string) {
+  return (JSON.parse(key) as [string, string])[0];
 }
 
 function editionRange(key: string) {
@@ -262,14 +309,19 @@ function matchesBook(
   matchWork = false,
 ) {
   const [workId, editionId] = JSON.parse(entry.key) as [string, string];
-  const sameWork = workId === book.workId;
-  if (!entry.sourceEditionId && !book.sourceEditionId)
-    return sameWork && (matchWork || editionId === book.editionId);
+  const hasSource = Boolean(entry.sourceEditionId || book.sourceEditionId);
+  if (workId === book.workId)
+    return hasSource || matchWork || editionId === book.editionId;
   return (
-    sameWork ||
+    hasSource &&
+    canMatchSourceAcrossWorks(workId, book.workId) &&
     (entry.sourceEditionId ?? editionId) ===
       (book.sourceEditionId ?? book.editionId)
   );
+}
+
+function canMatchSourceAcrossWorks(first: string, second: string) {
+  return ![first, second].some((id) => id.startsWith("copy-"));
 }
 
 function orderEditionFragments(
@@ -316,10 +368,10 @@ function readEditionResources(
   if (ids.size === 0) capture(resources);
 }
 
-function readEditionSnapshot(
+function readEditionContent(
   tx: IDBTransaction,
   key: string,
-  capture: (value: ImportedBook) => void,
+  capture: (value: Omit<ImportedBook, "resources">) => void,
   fail: (error: unknown) => void,
 ) {
   const catalog = tx.objectStore("catalog").getKey(key);
@@ -340,17 +392,32 @@ function readEditionSnapshot(
         manifest,
         fragmentsRequest.result,
       );
-      readEditionResources(
-        tx,
-        key,
-        fragments,
-        (resources) => capture({ ...manifest, fragments, resources }),
-        fail,
-      );
+      capture({ ...manifest, fragments });
     } catch (error) {
       fail(error);
     }
   };
+}
+
+function readEditionSnapshot(
+  tx: IDBTransaction,
+  key: string,
+  capture: (value: ImportedBook) => void,
+  fail: (error: unknown) => void,
+) {
+  readEditionContent(
+    tx,
+    key,
+    (book) =>
+      readEditionResources(
+        tx,
+        key,
+        book.fragments,
+        (resources) => capture({ ...book, resources }),
+        fail,
+      ),
+    fail,
+  );
 }
 
 export function exportEdition(
@@ -369,6 +436,7 @@ export interface BookBackupSnapshot {
   book: ImportedBook;
   progress: ProgressState;
   events: ProgressEvent[];
+  bookmarks?: BookmarkRecord[];
 }
 
 export class BackupAlreadyPresentError extends Error {
@@ -379,12 +447,20 @@ export class BackupAlreadyPresentError extends Error {
   }
 }
 
+export class BackupDifferentEditionError extends Error {
+  override name = "BackupDifferentEditionError";
+
+  constructor() {
+    super("La sauvegarde correspond à une autre édition de l’ouvrage.");
+  }
+}
+
 export function exportBookBackup(
   key: string,
   signal?: AbortSignal,
 ): Promise<BookBackupSnapshot> {
   return transact(
-    [...stores, "progress", journalEvents, remoteEvents],
+    [...stores, "progress", journalEvents, remoteEvents, "preferences"],
     "readonly",
     (tx, capture, fail) => readBackupSnapshot(tx, key, capture, fail),
     signal,
@@ -404,11 +480,19 @@ function readBackupSnapshot(
     tx,
     key,
     (book) => {
-      capture({
-        book,
-        progress: progress.result ?? initialProgress(),
-        events: [...local.result, ...remote.result],
-      });
+      const request = tx
+        .objectStore("preferences")
+        .get(bookmarkStateKey(book.workId));
+      request.onsuccess = () => {
+        const bookmarks = (request.result as BookmarkSyncState | undefined)
+          ?.records;
+        capture({
+          book,
+          progress: progress.result ?? initialProgress(),
+          events: [...local.result, ...remote.result],
+          ...(bookmarks?.length ? { bookmarks } : {}),
+        });
+      };
     },
     fail,
   );
@@ -422,25 +506,228 @@ export function exportPreviousEdition(
 }
 
 function removeEdition(transaction: IDBTransaction, key: string) {
-  clearEditionDriveState(transaction, key);
-  for (const store of [
-    "catalog",
-    "manifests",
-    "progress",
-    "reading-indexes",
-    journalHeads,
-    previousEditions,
-    restoredDevices,
-  ])
-    transaction.objectStore(store).delete(key);
-  for (const store of ["fragments", "resources", journalEvents, remoteEvents])
-    transaction.objectStore(store).delete(editionRange(key));
+  removeEditions(transaction, [key]);
+}
+
+function removeEditions(transaction: IDBTransaction, keys: readonly string[]) {
+  if (!keys.length) return;
+  clearEditionDriveState(transaction, keys);
+  for (const key of keys) {
+    for (const store of [
+      "catalog",
+      "manifests",
+      "progress",
+      "reading-indexes",
+      journalHeads,
+      previousEditions,
+      restoredDevices,
+    ])
+      transaction.objectStore(store).delete(key);
+    for (const store of ["fragments", "resources", journalEvents, remoteEvents])
+      transaction.objectStore(store).delete(editionRange(key));
+  }
 }
 
 export class LocalCopyRemovedError extends Error {
   constructor() {
     super("L’ouvrage a été retiré de cet appareil.");
   }
+}
+
+export class WorkDeletedError extends Error {
+  constructor() {
+    super("Cet ouvrage a été supprimé de la bibliothèque commune.");
+  }
+}
+
+interface LibraryState {
+  records: LibraryChange[];
+  pending: LibraryChange[];
+}
+
+function libraryChangeRequest(
+  tx: IDBTransaction,
+): IDBRequest<LibraryState | undefined> {
+  return tx.objectStore("preferences").get(sharedLibraryPreference);
+}
+
+function hasWorkDeletion(state: LibraryState | undefined, workId: string) {
+  return (
+    state?.records.some(
+      (record) => record.workId === workId && record.kind === "delete",
+    ) ?? false
+  );
+}
+
+function readLibraryState(
+  request: IDBRequest<LibraryState | undefined>,
+): LibraryState {
+  return request.result ?? { records: [], pending: [] };
+}
+
+export async function readLibraryChanges(
+  signal?: AbortSignal,
+): Promise<LibraryState> {
+  return (
+    (await read<LibraryState | undefined>(
+      "preferences",
+      (preferences) => preferences.get(sharedLibraryPreference),
+      signal,
+    )) ?? { records: [], pending: [] }
+  );
+}
+
+function writeLibraryState(tx: IDBTransaction, state: LibraryState) {
+  tx.objectStore("preferences").put(state, sharedLibraryPreference);
+}
+
+function recordLibraryChange(
+  tx: IDBTransaction,
+  state: LibraryState,
+  change: LibraryChange,
+) {
+  writeLibraryState(tx, {
+    records: mergeLibraryChanges(state.records, [change]),
+    pending: mergeLibraryChanges(state.pending, [change]),
+  });
+}
+
+function removeWork(
+  tx: IDBTransaction,
+  keys: readonly string[],
+  workIds: ReadonlySet<string>,
+) {
+  const removed = keys.filter((key) => workIds.has(workIdentity(key)));
+  removeEditions(tx, removed);
+  const store = tx.objectStore("preferences");
+  for (const workId of workIds) store.delete(bookmarkStateKey(workId));
+  return removed.length > 0;
+}
+
+export function deleteBookEverywhere(
+  key: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const workId = workIdentity(key);
+  return transact(
+    [...editionLocalStores, ...editionDriveStores],
+    "readwrite",
+    (tx, capture, fail) => {
+      const state = libraryChangeRequest(tx);
+      const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      const keys = tx.objectStore("catalog").getAllKeys() as IDBRequest<
+        string[]
+      >;
+      keys.onsuccess = () => {
+        const shared = binding.result !== undefined;
+        capture(shared);
+        if (hasWorkDeletion(state.result, workId)) return;
+        if (!keys.result.includes(key)) {
+          fail(new Error("L’ouvrage a changé depuis l’ouverture de son menu."));
+          return;
+        }
+        const library = readLibraryState(state);
+        if (shared)
+          recordLibraryChange(tx, library, { kind: "delete", workId });
+        else forgetLibraryConsultation(tx, library, workId);
+        removeWork(tx, keys.result, new Set([workId]));
+      };
+    },
+    signal,
+  );
+}
+
+function forgetLibraryConsultation(
+  tx: IDBTransaction,
+  state: LibraryState,
+  workId: string,
+) {
+  const records = state.records.filter((record) => record.workId !== workId);
+  if (records.length === state.records.length) return;
+  const pending = state.pending.filter((record) => record.workId !== workId);
+  writeLibraryState(tx, { records, pending });
+}
+
+function unconfirmedLibraryChanges(
+  pending: readonly LibraryChange[],
+  confirmed: ReadonlyMap<string, LibraryChange>,
+) {
+  return pending.filter((change) => {
+    const sent = confirmed.get(change.workId);
+    return !sent || !sameLibraryChange(change, sent);
+  });
+}
+
+export function acknowledgeLibraryChanges(
+  sent: readonly LibraryChange[],
+  signal?: AbortSignal,
+): Promise<void> {
+  const confirmed = new Map(sent.map((change) => [change.workId, change]));
+  return transact(
+    ["preferences"],
+    "readwrite",
+    (tx) => {
+      const request = libraryChangeRequest(tx);
+      request.onsuccess = () => {
+        const state = readLibraryState(request);
+        const pending = unconfirmedLibraryChanges(state.pending, confirmed);
+        if (pending.length !== state.pending.length)
+          writeLibraryState(tx, { ...state, pending });
+      };
+    },
+    signal,
+  );
+}
+
+export function mergeRemoteLibraryChanges(
+  incoming: readonly LibraryChange[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return transact(
+    [...editionLocalStores, ...editionDriveStores],
+    "readwrite",
+    (tx, capture) => {
+      const state = libraryChangeRequest(tx);
+      state.onsuccess = () => {
+        const previous = readLibraryState(state);
+        const records = mergeLibraryChanges(previous.records, incoming);
+        const winners = new Map(
+          records.map((record) => [record.workId, record]),
+        );
+        const pending = unconfirmedLibraryChanges(
+          previous.pending,
+          new Map(incoming.map((record) => [record.workId, record])),
+        ).filter((record) =>
+          sameLibraryChange(record, winners.get(record.workId)!),
+        );
+        const changed =
+          records.length !== previous.records.length ||
+          records.some((record, i) => record !== previous.records[i]);
+        if (changed || pending.length !== previous.pending.length)
+          writeLibraryState(tx, { records, pending });
+        purgeDeletedLibraryWorks(tx, records, (purged) =>
+          capture(changed || purged),
+        );
+      };
+    },
+    signal,
+  );
+}
+
+function purgeDeletedLibraryWorks(
+  tx: IDBTransaction,
+  records: readonly LibraryChange[],
+  complete: (purged: boolean) => void,
+) {
+  const removed = new Set(
+    records.filter(({ kind }) => kind === "delete").map(({ workId }) => workId),
+  );
+  if (!removed.size) {
+    complete(false);
+    return;
+  }
+  const keys = tx.objectStore("catalog").getAllKeys() as IDBRequest<string[]>;
+  keys.onsuccess = () => complete(removeWork(tx, keys.result, removed));
 }
 
 function withRemovedDriveCopies(
@@ -470,31 +757,59 @@ export async function readRemovedDriveCopies(): Promise<
   );
 }
 
-function restoredCursorKey(key: string, deviceId: string) {
-  return JSON.stringify(["restored", key, deviceId]);
+type RestoredClocks = number[] | { clocks: number[]; generation: string };
+type RestoredJournals = Map<string, RestoredClocks>;
+
+function restoredCursorKey(
+  key: string,
+  deviceId: string,
+  clocks?: RestoredClocks,
+) {
+  return JSON.stringify(
+    clocks && !Array.isArray(clocks)
+      ? ["restored", key, deviceId, clocks.generation]
+      : ["restored", key, deviceId],
+  );
 }
 
-function clearEditionDriveState(tx: IDBTransaction, key: string) {
+function clocksFrom(entry: RestoredClocks) {
+  return Array.isArray(entry) ? entry : entry.clocks;
+}
+
+function clearEditionDriveState(tx: IDBTransaction, keys: readonly string[]) {
   const account = tx.objectStore("preferences").get(driveBindingPreference);
-  const devices = tx.objectStore(restoredDevices).get(key);
-  devices.onsuccess = () => {
-    if (!account.result) return;
-    const cursors = tx.objectStore(driveProgress);
-    cursors.delete([account.result, key]);
-    const restored: Map<string, number[]> | undefined = devices.result;
-    for (const deviceId of restored?.keys() ?? [])
-      cursors.delete([account.result, restoredCursorKey(key, deviceId)]);
-    const store = tx.objectStore(driveSelections);
-    const selectionKey = [account.result, selectedEditions];
-    const selection = store.get(selectionKey);
-    selection.onsuccess = () => {
-      const selected: string[] | undefined = selection.result;
-      if (selected?.includes(key))
-        store.put(
-          selected.filter((value) => value !== key),
-          selectionKey,
-        );
+  for (const key of keys) {
+    const devices = tx.objectStore(restoredDevices).get(key);
+    devices.onsuccess = () => {
+      if (!account.result) return;
+      const cursors = tx.objectStore(driveProgress);
+      cursors.delete([account.result, key]);
+      const restored: RestoredJournals | undefined = devices.result;
+      for (const [deviceId, clocks] of restored ?? [])
+        cursors.delete([
+          account.result,
+          restoredCursorKey(key, deviceId, clocks),
+        ]);
     };
+  }
+  account.onsuccess = () => {
+    if (account.result) clearDriveSelections(tx, account.result, keys);
+  };
+}
+
+function clearDriveSelections(
+  tx: IDBTransaction,
+  accountId: string,
+  keys: readonly string[],
+) {
+  const removed = new Set(keys);
+  const store = tx.objectStore(driveSelections);
+  const selectionKey = [accountId, selectedEditions];
+  const selection = store.get(selectionKey);
+  selection.onsuccess = () => {
+    const selected: string[] = selection.result ?? [];
+    const kept = selected.filter((value) => !removed.has(value));
+    if (kept.length < selected.length) store.put(kept, selectionKey);
   };
 }
 
@@ -512,6 +827,7 @@ export function removeLocalEdition(
           const [workId] = JSON.parse(key) as [string, string];
           removed.set(workId, key);
           preferences.put(removed, removedDriveCopiesPreference);
+          preferences.delete(bookmarkStateKey(workId));
         }
         removeEdition(tx, key);
       });
@@ -520,7 +836,7 @@ export function removeLocalEdition(
   );
 }
 
-function editionRender(book: ImportedBook) {
+function editionRender(book: Omit<ImportedBook, "resources">) {
   const fragments = book.fragments.map(
     ({ id, html, blockIds, resourceIds }) => [
       id,
@@ -551,6 +867,23 @@ export async function replaceEdition(
   incoming: ImportedBook,
   signal?: AbortSignal,
 ) {
+  return prepareReplacement(key, incoming, signal);
+}
+
+export async function replaceWithBookBackup(
+  key: string,
+  snapshot: BookBackupSnapshot,
+  signal?: AbortSignal,
+) {
+  return prepareReplacement(key, snapshot.book, signal, snapshot);
+}
+
+async function prepareReplacement(
+  key: string,
+  incoming: ImportedBook,
+  signal?: AbortSignal,
+  backup?: BookBackupSnapshot,
+) {
   signal?.throwIfAborted();
   if (incoming.diagnostics.some(({ severity }) => severity === "error"))
     throw new Error("L’édition présente une perte de contenu.");
@@ -566,10 +899,15 @@ export async function replaceEdition(
     workId,
     title,
     editionId,
-    sourceEditionId: incoming.editionId,
+    sourceEditionId: incoming.sourceEditionId ?? incoming.editionId,
     replacesEditionId: replacedId,
   };
-  return publishReplacement(key, book, indexFromBook(book), [], signal, render);
+  const index = indexFromBook(book);
+  if (backup) verifyReadingProjection(index, backup);
+  return publishReplacement(key, book, index, [], signal, {
+    render,
+    ...(backup ? { backup } : {}),
+  });
 }
 
 export function adoptDriveEdition(
@@ -607,9 +945,9 @@ function publishReplacement(
   nextIndex: ReadingIndex,
   received: readonly ProgressEvent[],
   signal?: AbortSignal,
-  render?: string,
+  source?: ReplacementSource,
 ) {
-  return transact<{ key: string; omitted: number; replaced: boolean }>(
+  return transact<ReplacementResult>(
     [...editionLocalStores, ...editionDriveStores],
     "readwrite",
     (tx, capture, fail) => {
@@ -617,66 +955,161 @@ function publishReplacement(
       const archivedIndex = indexes.get(key);
       const catalog = tx.objectStore("catalog");
       const otherBooks = catalog.getAll();
-      readBackupSnapshot(
-        tx,
-        key,
-        (previous) => {
-          try {
-            const entry = catalogEntry(book);
-            if (
-              render !== undefined &&
-              editionRender(previous.book) === render
-            ) {
-              capture({ key, omitted: 0, replaced: false });
-              return;
-            }
-            if (
-              (otherBooks.result as CatalogEntry[]).some(
-                (other) => other.key !== key && matchesBook(other, book),
-              )
-            )
-              throw new Error(
-                "Ce Markdown correspond déjà à un autre ouvrage de la bibliothèque.",
+      const library = libraryChangeRequest(tx);
+      library.onsuccess = () => {
+        if (hasWorkDeletion(library.result, book.workId)) {
+          fail(new WorkDeletedError());
+          return;
+        }
+        readBackupSnapshot(
+          tx,
+          key,
+          (previous) => {
+            try {
+              if (source && sameReplacementContent(previous.book, source)) {
+                mergeReplacingIdenticalContent(
+                  tx,
+                  key,
+                  previous.book,
+                  nextIndex,
+                  source.backup,
+                  capture,
+                  fail,
+                );
+                return;
+              }
+              capture(
+                writeReplacement(
+                  tx,
+                  {
+                    key,
+                    book,
+                    nextIndex,
+                    received,
+                    previous,
+                    previousIndex: archivedIndex.result,
+                    entries: otherBooks.result,
+                    ...(source?.backup ? { backup: source.backup } : {}),
+                  },
+                  fail,
+                ),
               );
-            const previousIndex: ReadingIndex =
-              archivedIndex.result ?? indexFromBook(previous.book);
-            const { progress, omitted } = migrateEditionProgress(
-              previousIndex,
-              nextIndex,
-              previous.progress,
-            );
-            tx.objectStore(previousEditions).add(previous, entry.key);
-            removeEdition(tx, key);
-            writeEdition(tx, entry.key, book);
-            indexes.add(nextIndex, entry.key);
-            const merged = importReplacementProgress(
-              tx,
-              entry.key,
-              book,
-              nextIndex,
-              progress,
-              received,
-            );
-            tx.objectStore("progress").add(merged, entry.key);
-            catalog.add(
-              {
-                ...entry,
-                hasPreviousEdition: true,
-                progress: readingCatalogProgress(nextIndex, merged),
-                ...keepLocalConsultation(otherBooks.result, key, progress),
-              },
-              entry.key,
-            );
-            capture({ key: entry.key, omitted, replaced: true });
-          } catch (error) {
-            fail(signal?.aborted ? signal.reason : error);
-          }
-        },
-        fail,
-      );
+            } catch (error) {
+              fail(signal?.aborted ? signal.reason : error);
+            }
+          },
+          fail,
+        );
+      };
     },
     signal,
   );
+}
+
+interface ReplacementSource {
+  render: string;
+  backup?: BookBackupSnapshot;
+}
+
+interface ReplacementResult {
+  key: string;
+  omitted: number;
+  replaced: boolean;
+  backupMerged?: boolean;
+}
+
+function sameReplacementContent(book: ImportedBook, source: ReplacementSource) {
+  return source.backup
+    ? sameBackupRender(book, source.backup.book)
+    : editionRender(book) === source.render;
+}
+
+function mergeReplacingIdenticalContent(
+  tx: IDBTransaction,
+  key: string,
+  book: ImportedBook,
+  index: ReadingIndex,
+  backup: BookBackupSnapshot | undefined,
+  capture: (result: ReplacementResult) => void,
+  fail: (error: unknown) => void,
+) {
+  const result = { key, omitted: 0, replaced: false };
+  if (!backup) {
+    capture(result);
+    return;
+  }
+  mergeBackupData(
+    tx,
+    key,
+    book,
+    index,
+    backup,
+    (backupMerged) => capture({ ...result, backupMerged }),
+    fail,
+  );
+}
+
+interface EditionReplacement {
+  key: string;
+  book: ImportedBook;
+  nextIndex: ReadingIndex;
+  previous: BookBackupSnapshot;
+  previousIndex: ReadingIndex | undefined;
+  entries: readonly CatalogEntry[];
+  received: readonly ProgressEvent[];
+  backup?: BookBackupSnapshot;
+}
+
+function writeReplacement(
+  tx: IDBTransaction,
+  {
+    key,
+    book,
+    nextIndex,
+    previous,
+    previousIndex,
+    entries,
+    received,
+    backup,
+  }: EditionReplacement,
+  fail: (error: unknown) => void,
+): ReplacementResult {
+  if (entries.some((other) => other.key !== key && matchesBook(other, book)))
+    throw new Error(
+      "Cette édition correspond déjà à un autre ouvrage de la bibliothèque.",
+    );
+  const { progress, omitted } = migrateEditionProgress(
+    previousIndex ?? indexFromBook(previous.book),
+    nextIndex,
+    previous.progress,
+  );
+  const entry = catalogEntry(book);
+  tx.objectStore(previousEditions).add(previous, entry.key);
+  removeEdition(tx, key);
+  writeEdition(tx, entry.key, book);
+  tx.objectStore("reading-indexes").add(nextIndex, entry.key);
+  const merged = importReplacementProgress(
+    tx,
+    entry.key,
+    book,
+    nextIndex,
+    backup
+      ? mergeArchivedSnapshot(nextIndex, progress, backup.progress)
+      : progress,
+    received,
+  );
+  if (backup?.bookmarks?.length) mergeImportedBookmarks(tx, book, backup, fail);
+  tx.objectStore("progress").add(merged, entry.key);
+  tx.objectStore("catalog").add(
+    {
+      ...entry,
+      hasPreviousEdition: true,
+      progress: readingCatalogProgress(nextIndex, merged),
+      ...keepLocalConsultation(entries, key, progress),
+    },
+    entry.key,
+  );
+  return { key: entry.key, omitted, replaced: true };
 }
 
 function importReplacementProgress(
@@ -736,6 +1169,8 @@ function verifyReadingProjection(
   { events, progress }: BookBackupSnapshot,
 ) {
   if (events.length === 0) return;
+  if (events.some(({ clock }) => clock > maxArchiveProgressClock))
+    throw new Error("Horloge de progression sauvegardée hors limites.");
   const projected = mergeProgressEvents(index, events);
   if (
     positionFields(projected.last) !== positionFields(progress.last) ||
@@ -757,12 +1192,272 @@ function verifyReadingProjection(
     );
 }
 
+export function mergeBookBackup(
+  key: string,
+  snapshot: BookBackupSnapshot,
+  signal?: AbortSignal,
+): Promise<{ changed: boolean }> {
+  return transact(
+    [...editionLocalStores, ...editionDriveStores],
+    "readwrite",
+    (tx, capture, fail) => {
+      const library = libraryChangeRequest(tx);
+      readEditionContent(
+        tx,
+        key,
+        (book) => {
+          if (hasWorkDeletion(library.result, book.workId)) {
+            fail(new WorkDeletedError());
+            return;
+          }
+          if (
+            book.workId !== snapshot.book.workId ||
+            !sameBackupRender(book, snapshot.book)
+          ) {
+            fail(new BackupDifferentEditionError());
+            return;
+          }
+          const index = indexFromBook(snapshot.book);
+          verifyReadingProjection(index, snapshot);
+          mergeBackupData(
+            tx,
+            key,
+            book,
+            index,
+            snapshot,
+            (changed) => capture({ changed }),
+            fail,
+          );
+        },
+        fail,
+      );
+    },
+    signal,
+  );
+}
+
+function sameBackupRender(
+  current: Omit<ImportedBook, "resources">,
+  incoming: ImportedBook,
+) {
+  if (backupRenderReferences(current) !== backupRenderReferences(incoming))
+    return false;
+  return current.fragments.every(
+    ({ html }, index) => html === incoming.fragments[index]?.html,
+  );
+}
+
+function backupRenderReferences(book: Omit<ImportedBook, "resources">) {
+  const sections = book.sections.map(
+    ({ id, parentId, title, level, fragmentIds }) => [
+      id,
+      parentId,
+      title,
+      level,
+      fragmentIds,
+    ],
+  );
+  const anchors = Object.entries(book.destinations)
+    .sort(([a], [b]) => (a === b ? 0 : a < b ? -1 : 1))
+    .map(([name, { fragmentId, elementId }]) => [name, fragmentId, elementId]);
+  const fragments = book.fragments.map(
+    ({ id, sectionId, blockIds, resourceIds }) => [
+      id,
+      sectionId,
+      blockIds,
+      resourceIds,
+    ],
+  );
+  return JSON.stringify([
+    book.sourceEditionId ?? book.editionId,
+    sections,
+    anchors,
+    fragments,
+  ]);
+}
+
+function mergeBackupData(
+  tx: IDBTransaction,
+  key: string,
+  book: Manifest,
+  index: ReadingIndex,
+  snapshot: BookBackupSnapshot,
+  done: (changed: boolean) => void,
+  fail: (error: unknown) => void,
+) {
+  const head = tx.objectStore(journalHeads).get(key);
+  const local = readLocalEvents(tx, key);
+  const remote = readRemoteEvents(tx, key);
+  const current = tx.objectStore("progress").get(key);
+  const catalog = tx.objectStore("catalog");
+  const entry = catalog.get(key);
+  entry.onsuccess = () => {
+    try {
+      const prior: ProgressState = current.result ?? initialProgress();
+      const stored: CatalogEntry = entry.result;
+      const next = importBackupHistory(
+        tx,
+        key,
+        book,
+        index,
+        snapshot,
+        prior,
+        head.result,
+        local.result,
+        remote.result,
+      );
+      if (next) {
+        tx.objectStore("progress").put(next, key);
+        catalog.put(
+          { ...stored, progress: readingCatalogProgress(index, next) },
+          key,
+        );
+      }
+      mergeImportedBookmarks(tx, book, snapshot, fail, (changed) =>
+        done(Boolean(next) || changed),
+      );
+    } catch (error) {
+      fail(error);
+    }
+  };
+}
+
+function isReadingEvidence(event: ProgressEvent) {
+  return (
+    event.kind === "observe" ||
+    event.kind === "migrate" ||
+    event.kind === "recover"
+  );
+}
+
+function archiveRecoveryChanges(
+  index: ReadingIndex,
+  current: ProgressState,
+  snapshot: BookBackupSnapshot,
+): ProgressChange[] {
+  const gained = archiveContributions(
+    index,
+    current,
+    snapshot.progress,
+    snapshot.events.length === 0,
+  );
+  return recoveryBaselineChanges(gained, index.sections);
+}
+
+function recoveryBaselineChanges(
+  progress: ProgressState,
+  sections: readonly { id: string }[],
+): ProgressChange[] {
+  return initialProgressChanges(progress, sections, true).map((change) =>
+    change.kind === "migrate" ? { ...change, kind: "recover" } : change,
+  );
+}
+
+function importBackupHistory(
+  tx: IDBTransaction,
+  key: string,
+  book: Manifest,
+  index: ReadingIndex,
+  snapshot: BookBackupSnapshot,
+  prior: ProgressState,
+  previousHead: JournalHead | undefined,
+  local: readonly ProgressEvent[],
+  remote: readonly ProgressEvent[],
+) {
+  const incoming = snapshot.events.filter(isReadingEvidence);
+  const known = new Set([...local, ...remote].map(progressEventIdentity));
+  const added = incoming.filter(
+    (event) => !known.has(progressEventIdentity(event)),
+  );
+  const changes = archiveRecoveryChanges(index, prior, snapshot);
+  if (!added.length && !changes.length) {
+    if (incoming.length)
+      mergeProgressEvents(index, [...local, ...remote, ...incoming]);
+    return;
+  }
+  const head = previousHead ?? { deviceId: crypto.randomUUID(), clock: 0 };
+  const baseline = previousHead
+    ? []
+    : recoveryBaselineChanges(prior, book.sections);
+  const clock = [...local, ...added].reduce(
+    (latest, event) => Math.max(latest, event.clock),
+    head.clock,
+  );
+  appendRemoteEvents(tx, key, { ...head, clock }, added, local, remote);
+  // A journal-less installation cannot tell which archived reads it already counted.
+  const written = writeProgressEvents(tx, key, { ...head, clock }, [
+    ...baseline,
+    ...changes,
+  ]);
+  trackImportedReadingEvidence(tx, key, added);
+  return mergeProgressEvents(index, [
+    ...local,
+    ...remote,
+    ...incoming,
+    ...written,
+  ]);
+}
+
+function progressEventIdentity({ deviceId, clock }: ProgressEvent) {
+  return JSON.stringify([deviceId, clock]);
+}
+
+function trackImportedReadingEvidence(
+  tx: IDBTransaction,
+  key: string,
+  events: readonly ProgressEvent[],
+) {
+  if (!events.length) return;
+  const store = tx.objectStore(restoredDevices);
+  const request = store.get(key);
+  const binding = tx.objectStore("preferences").get(driveBindingPreference);
+  binding.onsuccess = () => {
+    const restored: RestoredJournals = request.result ?? new Map();
+    const grouped = new Map<string, number[]>();
+    for (const { deviceId, clock } of events) {
+      const clocks = grouped.get(deviceId) ?? [];
+      clocks.push(clock);
+      grouped.set(deviceId, clocks);
+    }
+    for (const [deviceId, imported] of grouped) {
+      const existing = restored.get(deviceId);
+      if (existing && binding.result)
+        tx.objectStore(driveProgress).delete([
+          binding.result,
+          restoredCursorKey(key, deviceId, existing),
+        ]);
+      restored.set(
+        deviceId,
+        existing
+          ? {
+              clocks: [...clocksFrom(existing), ...imported],
+              generation: crypto.randomUUID(),
+            }
+          : imported,
+      );
+    }
+    store.put(restored, key);
+  };
+}
+
+function restoreBookPreferences(
+  tx: IDBTransaction,
+  workId: string,
+  bookmarks: readonly BookmarkRecord[] | undefined,
+  fail: (error: unknown) => void,
+) {
+  withRemovedDriveCopies(tx, (removed, preferences) =>
+    forgetRemovedCopy(removed, preferences, workId),
+  );
+  if (bookmarks?.length) restoreBookmarks(tx, workId, bookmarks, fail);
+}
+
 export async function restoreBookBackup(
   snapshot: BookBackupSnapshot,
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted();
-  const { book, events, progress } = snapshot;
+  const { book, events, progress, bookmarks } = snapshot;
   const entry = catalogEntry(book);
   const { key } = entry;
   const index = indexFromBook(book);
@@ -780,19 +1475,20 @@ export async function restoreBookBackup(
     "readwrite",
     (tx, _capture, fail) => {
       const catalog = tx.objectStore("catalog");
+      const library = libraryChangeRequest(tx);
       const existing = catalog.getAll();
       existing.onsuccess = () => {
         try {
+          if (hasWorkDeletion(library.result, book.workId))
+            throw new WorkDeletedError();
           if (
             (existing.result as CatalogEntry[]).some((candidate) =>
               matchesBook(candidate, book, true),
             )
           )
             throw new BackupAlreadyPresentError();
-          clearEditionDriveState(tx, key);
-          withRemovedDriveCopies(tx, (removed, preferences) =>
-            forgetRemovedCopy(removed, preferences, book.workId),
-          );
+          clearEditionDriveState(tx, [key]);
+          restoreBookPreferences(tx, book.workId, bookmarks, fail);
           writeEdition(tx, key, book);
           tx.objectStore("reading-indexes").put(index, key);
           tx.objectStore("progress").add(progress, key);
@@ -801,10 +1497,6 @@ export async function restoreBookBackup(
             const devices = new Map<string, number[]>();
             let clock = 0;
             for (const event of events) {
-              if (event.clock > maxRemoteProgressClock)
-                throw new Error(
-                  "Horloge de progression sauvegardée hors limites.",
-                );
               store.add(event, [key, event.deviceId, event.clock]);
               const clocks = devices.get(event.deviceId) ?? [];
               clocks.push(event.clock);
@@ -842,7 +1534,23 @@ export function readManifest(
   key: string,
   signal?: AbortSignal,
 ): Promise<Manifest | undefined> {
-  return read("manifests", (store) => store.get(key), signal);
+  return transact(
+    ["manifests", "preferences"],
+    "readonly",
+    (tx, capture) => {
+      const state = libraryChangeRequest(tx);
+      const request = tx.objectStore("manifests").get(key);
+      request.onsuccess = () => {
+        const manifest: Manifest | undefined = request.result;
+        capture(
+          manifest && !hasWorkDeletion(state.result, manifest.workId)
+            ? manifest
+            : undefined,
+        );
+      };
+    },
+    signal,
+  );
 }
 
 export function readResources(
@@ -913,6 +1621,7 @@ export function readDriveBinding(): Promise<string | undefined> {
 interface DriveEnablement {
   enabled: boolean;
   generation: number;
+  automaticReconnect?: true;
 }
 
 const notEnabled: DriveEnablement = { enabled: false, generation: 0 };
@@ -927,6 +1636,41 @@ export async function readDriveEnablement() {
 
 export function setDriveEnabled(
   enabled: boolean,
+  signal?: AbortSignal,
+  expectedGeneration?: number,
+): Promise<DriveEnablement> {
+  return updateDriveEnablement(
+    (previous) => ({
+      enabled,
+      generation: previous.generation + Number(!enabled),
+      ...(enabled && previous.automaticReconnect
+        ? { automaticReconnect: true }
+        : {}),
+    }),
+    signal,
+    expectedGeneration,
+  );
+}
+
+export function setDriveAutomaticReconnect(
+  automaticReconnect: boolean,
+  expectedGeneration: number,
+): Promise<DriveEnablement> {
+  return updateDriveEnablement(
+    (previous) => ({
+      enabled: previous.enabled,
+      generation: previous.generation,
+      ...(previous.enabled && automaticReconnect
+        ? { automaticReconnect: true }
+        : {}),
+    }),
+    undefined,
+    expectedGeneration,
+  );
+}
+
+function updateDriveEnablement(
+  update: (previous: DriveEnablement) => DriveEnablement,
   signal?: AbortSignal,
   expectedGeneration?: number,
 ): Promise<DriveEnablement> {
@@ -947,10 +1691,7 @@ export function setDriveEnabled(
           );
           return;
         }
-        const next = {
-          enabled,
-          generation: previous.generation + Number(!enabled),
-        };
+        const next = update(previous);
         store.put(next, driveEnabledPreference);
         capture(next);
       };
@@ -993,6 +1734,7 @@ function driveValue<T>(
   key: string,
   update?: (previous: T | undefined) => T,
   owner?: JournalOwner,
+  signal?: AbortSignal,
 ): Promise<T | undefined> {
   const stores = ["preferences", storeName];
   if (owner) stores.push(journalHeads);
@@ -1034,6 +1776,38 @@ function driveValue<T>(
         };
       };
     },
+    signal,
+  );
+}
+
+export async function readLibraryDriveDigests(
+  accountId: string,
+  signal?: AbortSignal,
+): Promise<readonly string[]> {
+  return (
+    (await driveValue<readonly string[]>(
+      accountId,
+      driveSelections,
+      libraryDriveDigestsKey,
+      undefined,
+      undefined,
+      signal,
+    )) ?? []
+  );
+}
+
+export async function writeLibraryDriveDigests(
+  accountId: string,
+  digests: readonly string[],
+  signal?: AbortSignal,
+): Promise<void> {
+  await driveValue(
+    accountId,
+    driveSelections,
+    libraryDriveDigestsKey,
+    () => digests,
+    undefined,
+    signal,
   );
 }
 
@@ -1086,15 +1860,37 @@ export function hasPendingDriveProgress(accountId: string): Promise<boolean> {
           return;
         }
         capture(false);
+        const library = libraryChangeRequest(tx);
+        library.onsuccess = () => {
+          if (library.result?.pending.length) capture(true);
+        };
         const editions = tx.objectStore("catalog").getAllKeys();
         editions.onsuccess = () => {
           const found = () => capture(true);
-          for (const key of editions.result as string[])
+          for (const key of editions.result as string[]) {
+            checkPendingBookmarks(tx, key, found);
             checkPendingEditionProgress(tx, accountId, key, found);
+          }
         };
       };
     },
   );
+}
+
+function checkPendingBookmarks(
+  tx: IDBTransaction,
+  editionKey: string,
+  found: () => void,
+) {
+  const [workId] = JSON.parse(editionKey) as [string, string];
+  const request = tx.objectStore("preferences").get(bookmarkStateKey(workId));
+  request.onsuccess = () => {
+    if (
+      (request.result as BookmarkSyncState | undefined)?.pendingClock !==
+      undefined
+    )
+      found();
+  };
 }
 
 function checkPendingEditionProgress(
@@ -1117,16 +1913,16 @@ function checkPendingEditionProgress(
   };
   const devices = tx.objectStore(restoredDevices).get(key);
   devices.onsuccess = () => {
-    const restored = devices.result as Map<string, number[]> | undefined;
+    const restored: RestoredJournals | undefined = devices.result;
     for (const [deviceId, clocks] of restored ?? []) {
       const receipt = cursors.get([
         accountId,
-        restoredCursorKey(key, deviceId),
+        restoredCursorKey(key, deviceId, clocks),
       ]);
       receipt.onsuccess = () => {
         const sentThrough =
           (receipt.result as DriveProgressCursor | undefined)?.sentThrough ?? 0;
-        if (clocks.some((clock) => clock > sentThrough)) found();
+        if (clocksFrom(clocks).some((clock) => clock > sentThrough)) found();
       };
     }
   };
@@ -1199,6 +1995,343 @@ export async function trackDriveEdition(
     selectedEditions,
     (previous) =>
       previous?.includes(key) ? previous : [...(previous ?? []), key],
+  );
+}
+
+interface BookmarkSyncState {
+  records: BookmarkRecord[];
+  pendingClock?: number;
+}
+
+function bookmarkStateKey(workId: string) {
+  return ["bookmarks", workId];
+}
+
+export async function readBookmarkSyncState(
+  workId: string,
+  signal?: AbortSignal,
+): Promise<BookmarkSyncState> {
+  const saved = await read<BookmarkSyncState | undefined>(
+    "preferences",
+    (store) => store.get(bookmarkStateKey(workId)),
+    signal,
+  );
+  return saved ?? { records: [] };
+}
+
+export async function readBookmarks(workId: string, signal?: AbortSignal) {
+  return (await readBookmarkSyncState(workId, signal)).records;
+}
+
+function withBookmarks(
+  tx: IDBTransaction,
+  workId: string,
+  visit: (previous: BookmarkSyncState, store: IDBObjectStore) => void,
+) {
+  const store = tx.objectStore("preferences");
+  const found = store.get(bookmarkStateKey(workId));
+  found.onsuccess = () => visit(found.result ?? { records: [] }, store);
+}
+
+function withBookmarkGeneration(
+  store: IDBObjectStore,
+  visit: (deviceId: string, generation: number) => void,
+  fail: (error: unknown) => void,
+) {
+  const request = store.get(bookmarkDevicePreference);
+  request.onsuccess = () => {
+    try {
+      const previous: { deviceId: string; generation: number } =
+        request.result ?? {
+          deviceId: crypto.randomUUID(),
+          generation: 0,
+        };
+      const { deviceId } = previous;
+      const generation = previous.generation + 1;
+      if (!Number.isSafeInteger(generation))
+        throw new Error("Compteur de synchronisation des signets épuisé.");
+      visit(deviceId, generation);
+      store.put({ deviceId, generation }, bookmarkDevicePreference);
+    } catch (error) {
+      fail(error);
+    }
+  };
+}
+
+function saveLocalBookmarks(
+  store: IDBObjectStore,
+  workId: string,
+  records: BookmarkRecord[],
+  pendingClock: number,
+) {
+  encodeBookmarkSnapshot(workId, records);
+  store.put({ records, pendingClock }, bookmarkStateKey(workId));
+}
+
+function restoreBookmarks(
+  tx: IDBTransaction,
+  workId: string,
+  fromArchive: readonly BookmarkRecord[],
+  fail: (error: unknown) => void,
+) {
+  withBookmarks(tx, workId, (previous, store) => {
+    const merged = mergeBookmarkRecords(previous.records, fromArchive);
+    withBookmarkGeneration(
+      store,
+      (_deviceId, generation) =>
+        saveLocalBookmarks(store, workId, merged, generation),
+      fail,
+    );
+  });
+}
+
+function mergeImportedBookmarks(
+  tx: IDBTransaction,
+  book: Manifest,
+  snapshot: BookBackupSnapshot,
+  fail: (error: unknown) => void,
+  done: (changed: boolean) => void = () => {},
+) {
+  const incoming = snapshot.bookmarks;
+  if (!incoming?.length) {
+    done(false);
+    return;
+  }
+  withBookmarks(tx, book.workId, ({ records }, store) => {
+    try {
+      const { added, remapped } = planImportedBookmarks(
+        records,
+        incoming,
+        book,
+        snapshot.book,
+      );
+      const merged = mergeBookmarkRecords(records, added);
+      if (
+        merged.length === records.length &&
+        merged.every((record, index) => record === records[index])
+      ) {
+        done(false);
+        return;
+      }
+      withBookmarkGeneration(
+        store,
+        (deviceId, generation) => {
+          const stamped = merged.map((record) =>
+            remapped.has(record.id) ? { ...record, deviceId } : record,
+          );
+          saveLocalBookmarks(store, book.workId, stamped, generation);
+          done(true);
+        },
+        fail,
+      );
+    } catch (error) {
+      fail(error);
+    }
+  });
+}
+
+function planImportedBookmarks(
+  records: readonly BookmarkRecord[],
+  incoming: readonly BookmarkRecord[],
+  target: Manifest,
+  source: Manifest,
+) {
+  const priorById = new Map(records.map((record) => [record.id, record]));
+  const added: BookmarkRecord[] = [];
+  const remapped = new Set<string>();
+  for (const record of incoming) {
+    if (record.deleted && target.workId !== source.workId) continue;
+    const candidate = importedBookmark(
+      record,
+      priorById.get(record.id),
+      target,
+      source,
+    );
+    if (!candidate) continue;
+    if (candidate !== record) remapped.add(candidate.id);
+    added.push(candidate);
+  }
+  return { added, remapped };
+}
+
+function importedBookmark(
+  record: BookmarkRecord,
+  previous: BookmarkRecord | undefined,
+  target: Manifest,
+  source: Manifest,
+): BookmarkRecord | undefined {
+  if (record.deleted) return record;
+  if (previous?.deleted) return;
+  if (
+    record.editionId !== source.editionId ||
+    record.editionId === target.editionId
+  )
+    return record;
+  if (previous?.editionId === target.editionId) return;
+  const newest = previous && previous.clock > record.clock ? previous : record;
+  return {
+    ...record,
+    editionId: target.editionId,
+    clock: nextBookmarkClock(record, newest),
+  };
+}
+
+type LocalBookmarkUpdate =
+  | Omit<Extract<BookmarkRecord, { deleted: false }>, "clock" | "deviceId">
+  | { id: string; deleted: true };
+
+function nextBookmarkClock(
+  update: LocalBookmarkUpdate,
+  previous?: BookmarkRecord,
+) {
+  const clock = (previous?.clock ?? 0) + 1;
+  if (clock <= maxBookmarkClock) return clock;
+  // A removal wins a tie, so a remote value at the limit cannot prevent deletion.
+  if (update.deleted) return maxBookmarkClock;
+  throw new Error("Horloge de ce signet épuisée.");
+}
+
+function changeLocalBookmark(
+  workId: string,
+  update: LocalBookmarkUpdate,
+  signal?: AbortSignal,
+  editionKey?: string,
+) {
+  return transact<BookmarkRecord[]>(
+    editionKey ? ["preferences", "manifests"] : ["preferences"],
+    "readwrite",
+    (tx, capture, fail) => {
+      function changeBookmark() {
+        withBookmarks(tx, workId, ({ records }, store) => {
+          const previous = records.find(({ id }) => id === update.id);
+          if ((previous?.deleted ?? true) === update.deleted) {
+            capture(records);
+            return;
+          }
+          withBookmarkGeneration(
+            store,
+            (deviceId, generation) => {
+              const clock = nextBookmarkClock(update, previous);
+              const changed = mergeBookmarkRecords(records, [
+                { ...update, deviceId, clock },
+              ]);
+              saveLocalBookmarks(store, workId, changed, generation);
+              capture(changed);
+            },
+            fail,
+          );
+        });
+      }
+      if (!editionKey) {
+        changeBookmark();
+        return;
+      }
+      const available = tx.objectStore("manifests").getKey(editionKey);
+      available.onsuccess = () => {
+        if (available.result === undefined)
+          fail(new Error("Édition indisponible sur cet appareil."));
+        else changeBookmark();
+      };
+    },
+    signal,
+  );
+}
+
+export async function addBookmark(
+  workId: string,
+  target: BookmarkTarget,
+  signal?: AbortSignal,
+) {
+  const clean = readBookmarkTarget({
+    ...target,
+    title: target.title.trim().slice(0, bookmarkTitleLength),
+    excerpt: target.excerpt.trim().slice(0, bookmarkExcerptLength),
+  });
+  const key = JSON.stringify([workId, clean.editionId]);
+  const manifest = await readManifest(key, signal);
+  if (!manifest) throw new Error("Édition indisponible sur cet appareil.");
+  const index = await readReadingIndex(key, manifest, signal);
+  if (!bookmarkLocation(clean, index))
+    throw new Error("Passage du signet introuvable.");
+  const portable = canMoveBookmark(clean, index);
+  const identity = portable
+    ? [workId, clean.sectionId, clean.position.blockId]
+    : [
+        workId,
+        clean.editionId,
+        clean.sectionId,
+        clean.position.fragmentId,
+        clean.position.blockId,
+      ];
+  const id = await sha256(new TextEncoder().encode(JSON.stringify(identity)));
+  return changeLocalBookmark(
+    workId,
+    { id, ...clean, deleted: false, ...(portable ? { portable: true } : {}) },
+    signal,
+    key,
+  );
+}
+
+export function removeBookmark(
+  workId: string,
+  id: string,
+  signal?: AbortSignal,
+) {
+  return changeLocalBookmark(workId, { id, deleted: true }, signal);
+}
+
+export async function mergeRemoteBookmarks(
+  workId: string,
+  incoming: readonly BookmarkRecord[],
+  signal?: AbortSignal,
+) {
+  return transact<BookmarkRecord[]>(
+    ["preferences"],
+    "readwrite",
+    (tx, capture, fail) => {
+      const library = libraryChangeRequest(tx);
+      withRemovedDriveCopies(tx, (removed) => {
+        if (removed.has(workId) || hasWorkDeletion(library.result, workId)) {
+          capture([]);
+          return;
+        }
+        withBookmarks(tx, workId, (previous, store) => {
+          try {
+            const records = mergeBookmarkRecords(previous.records, incoming);
+            // Canonical validation also bounds the result of combining snapshots from replicas.
+            if (
+              records.length !== previous.records.length ||
+              records.some((entry, i) => entry !== previous.records[i])
+            ) {
+              encodeBookmarkSnapshot(workId, records);
+              store.put({ ...previous, records }, bookmarkStateKey(workId));
+            }
+            capture(records);
+          } catch (error) {
+            fail(error);
+          }
+        });
+      });
+    },
+    signal,
+  );
+}
+
+export async function acknowledgeBookmarkSync(
+  workId: string,
+  pendingClock: number,
+  signal?: AbortSignal,
+) {
+  await transact<void>(
+    ["preferences"],
+    "readwrite",
+    (tx) => {
+      withBookmarks(tx, workId, (previous, store) => {
+        if (previous.pendingClock === pendingClock)
+          store.put({ records: previous.records }, bookmarkStateKey(workId));
+      });
+    },
+    signal,
   );
 }
 
@@ -1354,9 +2487,9 @@ export function readRestoredProgressJournals(
       capture(journals);
       devices.onsuccess = () => {
         const store = tx.objectStore(remoteEvents);
-        const restored: Map<string, number[]> | undefined = devices.result;
+        const restored: RestoredJournals | undefined = devices.result;
         for (const [deviceId, clocks] of restored ?? []) {
-          const pending = new Set(clocks);
+          const pending = new Set(clocksFrom(clocks));
           const entries = store.getAll(
             IDBKeyRange.bound(
               [key, deviceId, 1],
@@ -1373,7 +2506,7 @@ export function readRestoredProgressJournals(
                   ({ clock }) => pending.has(clock),
                 ),
               },
-              cursorKey: restoredCursorKey(key, deviceId),
+              cursorKey: restoredCursorKey(key, deviceId, clocks),
             });
         }
       };
@@ -1500,6 +2633,15 @@ function writeCatalogProgress(
     return;
   }
   const preferences = tx.objectStore("preferences");
+  const library = libraryChangeRequest(tx);
+  library.onsuccess = () => {
+    const state = readLibraryState(library);
+    recordLibraryChange(tx, state, {
+      kind: "visit",
+      workId: workIdentity(book.key),
+      at: nextLibraryVisitAt(state.records),
+    });
+  };
   const clock = preferences.get(consultationOrderPreference);
   clock.onsuccess = () => {
     const previous: number | undefined = clock.result;

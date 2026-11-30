@@ -42,7 +42,10 @@ function fixture(overrides: Partial<DrivePanelActions> = {}) {
   return { panel, actions, mounted, button, status, notice, open, connect };
 }
 
-afterEach(() => document.body.replaceChildren());
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
 
 it("prépare la connexion seulement à l’ouverture et attend un geste pour autoriser", async () => {
   const { actions, open, panel, button, mounted } = fixture();
@@ -126,6 +129,30 @@ it("propose une reconnexion unique depuis le bandeau, sans transfert manuel", as
   await mounted.settled();
   expect(notice).toHaveBeenLastCalledWith();
   expect(status.textContent).toBe("Connecté à Google Drive.");
+});
+
+it("libère la reprise manuelle après le délai d’une tentative automatique", async () => {
+  vi.useFakeTimers();
+  const { button, mounted, notice } = fixture();
+  mounted.report({ state: "reconnect" });
+  await mounted.prepare();
+  let attemptedSignal: AbortSignal | undefined;
+  const started = mounted.attemptAutomatic((signal) => {
+    attemptedSignal = signal;
+    return new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve(connected), {
+        once: true,
+      });
+    });
+  });
+  expect(started).toBe(true);
+  expect(button("connect").disabled).toBe(true);
+  await vi.advanceTimersByTimeAsync(12_000);
+  await mounted.settled();
+  expect(attemptedSignal?.aborted).toBe(true);
+  expect(button("connect").disabled).toBe(false);
+  expect(notice.mock.lastCall?.[0]?.resume).toBeTypeOf("function");
+  mounted.dispose();
 });
 
 it("présente l’état hors ligne et les exceptions en texte, sans injonction de transfert", async () => {

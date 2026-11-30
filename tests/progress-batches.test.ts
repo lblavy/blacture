@@ -117,6 +117,46 @@ describe("lots de progression sérialisés", () => {
     ).resolves.toMatchObject({ modes: { premier: "read" } });
   });
 
+  it("encode une récupération en v3, préserve la lecture suivante et reste idempotent après rejeu", async () => {
+    const restored = {
+      ...event,
+      kind: "recover" as const,
+      clock: 2,
+      samples: [{ unitId: "passage", elapsedMs: 3_000, coverage: 4 }],
+    };
+    const continued = {
+      ...event,
+      clock: 3,
+      samples: [{ unitId: "passage", elapsedMs: 500, coverage: 8 }],
+    };
+    const encoded = nextProgressBatch(
+      edition,
+      indexFingerprint,
+      { deviceId: event.deviceId, events: [restored] },
+      { sentThrough: 0 },
+    );
+    const payload = new TextDecoder().decode(encoded?.bytes);
+    expect(JSON.parse(payload)).toMatchObject({
+      schemaVersion: 3,
+      events: [restored],
+    });
+    await expect(
+      projectProgressBatches(index, edition, [
+        batch([continued]),
+        payload,
+        batch(),
+        payload,
+      ]),
+    ).resolves.toMatchObject({
+      observations: { passage: { elapsedMs: 3_500, coverage: 15 } },
+    });
+    await expect(
+      projectProgressBatches(index, edition, [
+        batch([restored], { schemaVersion: 2 }),
+      ]),
+    ).rejects.toThrow("Lot de progression invalide.");
+  });
+
   it("isole les éditions et refuse un événement attribué à un autre appareil", async () => {
     await expect(
       projectProgressBatches(index, edition, [

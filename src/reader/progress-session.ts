@@ -27,6 +27,7 @@ import { watchReading, type ReadingSample } from "./reading-observer";
 
 export interface ProgressControls {
   toolbar: HTMLElement;
+  header?: HTMLElement;
   contents: HTMLElement;
   error: HTMLElement;
 }
@@ -51,8 +52,6 @@ interface BookProgress {
   state: ProgressState;
   summary: Summary;
 }
-
-export type ResumeKind = "last" | "progress";
 
 const labels = {
   empty: "Aucun passage à suivre",
@@ -122,7 +121,7 @@ function catalogSummary(
 export function createProgressSession(
   controls: ProgressControls,
   publish: (summary: Summary, modes: ProgressState["modes"]) => void,
-  journalChanged: () => void = () => {},
+  journalChanged: (consulted?: boolean) => void = () => {},
 ) {
   let current: Passage | undefined;
   let ready: BookProgress | undefined;
@@ -147,7 +146,8 @@ export function createProgressSession(
       },
       { markConsulted },
     );
-    if (recorded) journalChanged();
+    if (markConsulted && state.last) journalChanged(true);
+    else if (recorded) journalChanged();
     return state;
   }
 
@@ -246,6 +246,7 @@ export function createProgressSession(
         units,
         (sample) => observe(session, passage, sample),
         usesWindow ? unitsFor : undefined,
+        controls.header,
       );
     }
   }
@@ -389,23 +390,29 @@ export function createProgressSession(
     return operation;
   }
 
-  async function resume(
-    entry: CatalogEntry,
-    kind: ResumeKind,
-    signal?: AbortSignal,
-  ): Promise<ReadingPosition> {
+  async function lastPosition(key: string, signal?: AbortSignal) {
     await writes;
-    const state = await readProgress(entry.key, signal);
-    if (kind === "last") {
-      if (!state.last) throw new Error("Aucune consultation enregistrée.");
-      return state.last;
-    }
-    const manifest = await readManifest(entry.key, signal);
-    if (!manifest) throw new Error("Ouvrage indisponible sur cet appareil.");
-    const index = await readReadingIndex(entry.key, manifest, signal);
-    const position = summarizeProgress(index, state).firstUnread;
-    if (!position) throw new Error("Aucun passage restant à lire.");
-    return position;
+    return (await readProgress(key, signal)).last;
+  }
+
+  async function bookmarkReading(
+    key: string,
+    manifest: Manifest,
+    signal?: AbortSignal,
+  ) {
+    await writes;
+    const [index, state] = await Promise.all([
+      ready?.key === key
+        ? ready.index
+        : readReadingIndex(key, manifest, signal),
+      readProgress(key, signal),
+    ]);
+    const { firstUnread, book } = summarizeProgress(index, state);
+    return {
+      index,
+      firstUnread,
+      complete: book.status === "complete",
+    };
   }
 
   return {
@@ -426,7 +433,8 @@ export function createProgressSession(
       };
     },
     close,
-    resume,
+    lastPosition,
+    bookmarkReading,
     settled: () => writes,
     get failedWrites() {
       return failedWrites;

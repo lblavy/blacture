@@ -14,18 +14,20 @@ class Viewport extends EventTarget {
 
 function controls() {
   document.body.innerHTML = `
-    <div id="toolbar">
-      <button id="reader-back" type="button">Bibliothèque</button>
-      <details id="settings"><summary>Réglages</summary><div id="options"><p>Taille du texte</p></div></details>
-    </div>
-    <div id="layout">
+    <header>
+      <div id="toolbar">
+        <button id="reader-back" type="button">Bibliothèque</button>
+        <details id="settings"><summary>Réglages</summary><div id="options"><p>Taille du texte</p></div></details>
+      </div>
+    </header>
+    <main id="layout">
       <details id="outline" open>
         <summary>Sommaire</summary>
         <nav><div class="outline-entry"><button class="outline-navigation" type="button">Chapitre</button></div></nav>
       </details>
       <div id="splitter" role="separator" tabindex="0"></div>
       <article id="contents">Passage <a href="#note">Voir la note</a></article>
-    </div>`;
+    </main>`;
   return {
     toolbar: document.querySelector<HTMLElement>("#toolbar")!,
     layout: document.querySelector<HTMLElement>("#layout")!,

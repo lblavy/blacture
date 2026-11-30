@@ -149,7 +149,8 @@ it("notifie les changements à synchroniser après l’enregistrement effectif d
 it("puts a reopened book first locally even when reopening the same passage", async () => {
   const first = await edition("Les dunes du matin");
   const second = await edition("Mer calme");
-  const session = createProgressSession(controls(), vi.fn());
+  const notify = vi.fn();
+  const session = createProgressSession(controls(), vi.fn(), notify);
   async function consult({ entry, manifest }: typeof first) {
     session.show({
       key: entry.key,
@@ -173,6 +174,7 @@ it("puts a reopened book first locally even when reopening the same passage", as
     expect(await progressEvents(first.entry.key)).toMatchObject([
       { kind: "visit", position: { fragmentId: "a" } },
     ]);
+    expect(notify).toHaveBeenCalledTimes(3);
   } finally {
     session.dispose();
   }
@@ -375,9 +377,7 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
   const publish = vi.fn();
   const session = createProgressSession(view, publish);
   try {
-    await expect(session.resume(entry, "last")).rejects.toThrow(
-      "Aucune consultation",
-    );
+    await expect(session.lastPosition(entry.key)).resolves.toBeUndefined();
     session.show({
       key: entry.key,
       manifest,
@@ -400,9 +400,9 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
       }),
       { [BOOK_SCOPE]: "read" },
     );
-    await expect(session.resume(entry, "progress")).rejects.toThrow(
-      "Aucun passage",
-    );
+    const completed = await session.bookmarkReading(entry.key, manifest);
+    expect(completed.complete).toBe(true);
+    expect(completed.firstUnread).toBeUndefined();
     session.setMode("first", "unread");
     await session.settled();
     expect(publish).toHaveBeenLastCalledWith(
@@ -417,13 +417,15 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
       position: { fragmentId: "b", blockId: "b1" },
     });
     await session.settled();
-    await expect(session.resume(entry, "last")).resolves.toEqual({
+    await expect(session.lastPosition(entry.key)).resolves.toEqual({
       fragmentId: "b",
       blockId: "b1",
     });
-    await expect(session.resume(entry, "progress")).resolves.toEqual({
-      fragmentId: "a",
-      blockId: "a1",
+    await expect(
+      session.bookmarkReading(entry.key, manifest),
+    ).resolves.toMatchObject({
+      complete: false,
+      firstUnread: { fragmentId: "a", blockId: "a1" },
     });
     expect(
       (await storage.listBooks()).find(({ key }) => key === entry.key)
@@ -462,7 +464,7 @@ it("preserves the last consultation if the reader is closed before preparation c
     await session.settled();
     expect(publish).not.toHaveBeenCalled();
     expect(indexRead.mock.calls[0]?.[2]?.aborted).toBe(true);
-    await expect(session.resume(entry, "last")).resolves.toEqual({
+    await expect(session.lastPosition(entry.key)).resolves.toEqual({
       fragmentId: "a",
       blockId: "a1",
     });

@@ -11,6 +11,65 @@
   <body>
     <header id="site-header" class="site-header">
       <h1><span class="brand-mark" aria-hidden="true"></span>Blacture</h1>
+      <div id="reader-toolbar" class="reader-toolbar">
+        <button
+          type="button"
+          id="reader-back"
+          aria-label="Retour à la bibliothèque"
+        >
+          <span class="reader-back-wide" aria-hidden="true"
+            >Retour à la bibliothèque</span
+          >
+          <span class="reader-back-narrow" aria-hidden="true">←</span>
+        </button>
+        <button
+          type="button"
+          id="reader-return"
+          aria-label="Retour au passage"
+          hidden
+        >
+          <span class="reader-back-wide" aria-hidden="true"
+            >Retour au passage</span
+          >
+          <span class="reader-back-narrow" aria-hidden="true">↶</span>
+        </button>
+        <details id="reader-settings" class="reader-settings">
+          <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
+          <div id="reader-settings-panel" class="reader-settings-panel">
+            <div class="reader-size">
+              <label for="reader-font-size">Taille du texte</label>
+              <input
+                id="reader-font-size"
+                type="range"
+                min="14"
+                max="30"
+                step="2"
+                value="20"
+              />
+            </div>
+          </div>
+        </details>
+        <details id="reader-bookmarks">
+          <summary title="Signets">Signets</summary>
+          <div id="reader-bookmarks-panel" class="reader-bookmarks-panel">
+            <button type="button" id="reader-continue" hidden>
+              Continuer ma lecture
+            </button>
+            <p id="reader-bookmark-status" role="status"></p>
+            <button
+              type="button"
+              id="reader-bookmark-here"
+              aria-labelledby="reader-bookmark-here-label"
+              aria-describedby="reader-bookmark-target"
+              disabled
+            >
+              <span id="reader-bookmark-here-label">Ajouter un signet ici</span>
+              <span id="reader-bookmark-target"></span>
+            </button>
+            <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
+          </div>
+        </details>
+      </div>
       <div class="site-status">
         <button type="button" id="install-app" hidden>
           Installer Blacture
@@ -24,7 +83,7 @@
           aria-label="Reprendre Google Drive et synchroniser"
           hidden
         >
-          Synchroniser<span class="drive-progress-label"> la progression</span>
+          Synchroniser<span class="drive-progress-label"> la bibliothèque</span>
         </button>
         <details id="notifications" class="site-notifications" hidden>
           <summary id="notifications-toggle" aria-label="Notifications">
@@ -58,12 +117,25 @@
           <form id="import-form" class="library-actions">
             <input
               hidden
-              aria-label="Fichier Markdown"
+              aria-label="Fichier à importer"
               type="file"
               id="markdown-file"
-              accept=".md,.markdown,text/markdown"
+              accept=".md,.markdown,.blacture,text/markdown,application/octet-stream"
             />
             <button type="button" id="import-submit">Importer</button>
+            <button
+              type="button"
+              id="import-edition"
+              aria-label="Choisir un ouvrage à remplacer"
+              hidden
+            >
+              <span class="import-edition-wide" aria-hidden="true"
+                >Choisir un ouvrage à remplacer</span
+              >
+              <span class="import-edition-compact" aria-hidden="true"
+                >Remplacer…</span
+              >
+            </button>
           </form>
         </div>
         <div class="import-feedback">
@@ -87,7 +159,7 @@
         ></section>
         <div id="catalog-empty" hidden>
           <p>Aucun ouvrage dans la bibliothèque.</p>
-          <p>Importez un fichier Markdown pour commencer.</p>
+          <p>Importez un Markdown ou une sauvegarde Blacture.</p>
         </div>
         <div class="book-backup-feedback">
           <p id="book-backup-status" role="status"></p>
@@ -98,6 +170,24 @@
           <ul id="catalog" aria-labelledby="catalog-title"></ul>
         </div>
       </section>
+      <dialog id="import-choice-dialog" aria-labelledby="import-choice-heading">
+        <form method="dialog">
+          <h2 id="import-choice-heading">Importer une autre édition</h2>
+          <p id="import-choice-source"></p>
+          <label for="import-choice-target">Ouvrage à remplacer</label>
+          <select id="import-choice-target" required></select>
+          <p id="import-choice-previous" hidden>
+            Le remplacement conserve l’édition actuelle et prend la place de sa
+            sauvegarde précédente. Pour garder celle-ci, annulez et exportez-la
+            depuis le menu de l’ouvrage.
+          </p>
+          <div class="actions">
+            <button value="cancel" formnovalidate autofocus>Annuler</button>
+            <button value="copy" formnovalidate>Créer une copie</button>
+            <button value="replace">Remplacer l’édition</button>
+          </div>
+        </form>
+      </dialog>
       <dialog
         id="settings-dialog"
         aria-labelledby="settings-title"
@@ -112,29 +202,31 @@
           </form>
         </header>
         <div class="library-tools">
-          <details id="backup-panel" class="storage-settings">
-            <summary>Restaurer une sauvegarde</summary>
-            <div class="actions">
-              <label for="backup-file">Fichier de sauvegarde</label>
-              <input type="file" id="backup-file" accept=".blacture" />
-              <button type="button" id="backup-inspect" disabled>
-                Vérifier la sauvegarde
-              </button>
-              <button type="button" id="backup-restore" disabled>
-                Restaurer l’ouvrage
-              </button>
-              <button type="button" id="backup-cancel" hidden>Annuler</button>
-            </div>
-            <p id="backup-status" role="status"></p>
-          </details>
           <details id="drive-panel" class="storage-settings" hidden>
             <summary>Google Drive</summary>
             <p>
-              Connecter Google Drive synchronise automatiquement la bibliothèque
-              et la progression avec ce compte. Vos ouvrages enregistrés restent
-              disponibles hors ligne.
+              Connecter Google Drive synchronise automatiquement la
+              bibliothèque, la progression et les signets avec ce compte. Vos
+              ouvrages enregistrés restent disponibles hors ligne.
             </p>
             <p id="drive-status" role="status">Google Drive déconnecté.</p>
+            <div id="drive-auto-reconnect-setting" hidden>
+              <label for="drive-auto-reconnect">
+                <input
+                  type="checkbox"
+                  id="drive-auto-reconnect"
+                  aria-describedby="drive-auto-reconnect-help"
+                />
+                Tenter automatiquement la reconnexion à l’ouverture
+              </label>
+              <p id="drive-auto-reconnect-help">
+                En cochant cette case, vous demandez à Blacture de tenter la
+                reconnexion au démarrage. Google prévoit une action de votre
+                part pour renouveler la connexion. Le navigateur peut bloquer la
+                fenêtre lancée automatiquement. Si cela arrive, utilisez
+                <strong>Reprendre Google Drive</strong>.
+              </p>
+            </div>
             <div class="actions">
               <button type="button" id="drive-load" hidden>
                 Réessayer la connexion
@@ -155,45 +247,6 @@
         <p id="persistence-status" role="status"></p>
       </dialog>
       <section id="reader" class="reader" aria-labelledby="reader-title" hidden>
-        <div id="reader-toolbar" class="reader-toolbar">
-          <button
-            type="button"
-            id="reader-back"
-            aria-label="Retour à la bibliothèque"
-          >
-            <span class="reader-back-wide" aria-hidden="true"
-              >Retour à la bibliothèque</span
-            >
-            <span class="reader-back-narrow" aria-hidden="true">←</span>
-          </button>
-          <button
-            type="button"
-            id="reader-return"
-            aria-label="Retour au passage"
-            hidden
-          >
-            <span class="reader-back-wide" aria-hidden="true"
-              >Retour au passage</span
-            >
-            <span class="reader-back-narrow" aria-hidden="true">↶</span>
-          </button>
-          <details id="reader-settings" class="reader-settings">
-            <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
-            <div id="reader-settings-panel" class="reader-settings-panel">
-              <div class="reader-size">
-                <label for="reader-font-size">Taille du texte</label>
-                <input
-                  id="reader-font-size"
-                  type="range"
-                  min="14"
-                  max="30"
-                  step="2"
-                  value="20"
-                />
-              </div>
-            </div>
-          </details>
-        </div>
         <div id="reader-layout" class="reader-layout">
           <details id="reader-toc-panel" class="reader-outline">
             <summary aria-label="Sommaire" data-reader-icon="☰">

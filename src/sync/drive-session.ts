@@ -1,8 +1,9 @@
 const driveFileScope = "https://www.googleapis.com/auth/drive.file";
 const gisScriptUrl = "https://accounts.google.com/gsi/client";
 const gisTimeoutMs = 15_000;
+const automaticRequestTimeoutMs = 8_000;
 
-type AuthorizationPrompt = "" | "select_account" | "consent";
+type AuthorizationPrompt = "" | "select_account" | "consent" | "none";
 type AuthorizationResult = {
   kind: "authorized" | "cancelled" | "denied" | "popup-unavailable" | "busy";
 };
@@ -121,12 +122,20 @@ export function createDriveSession(clientId: string, now = Date.now) {
       function finish(kind: AuthorizationResult["kind"]) {
         if (cancel !== dismiss) return;
         cancel = undefined;
+        clearTimeout(timer);
         resolve({ kind });
       }
       function dismiss() {
         finish("cancelled");
       }
       cancel = dismiss;
+      const timer =
+        prompt === "none"
+          ? setTimeout(
+              () => finish("popup-unavailable"),
+              automaticRequestTimeoutMs,
+            )
+          : undefined;
 
       try {
         const client = gis.initTokenClient({
@@ -141,7 +150,7 @@ export function createDriveSession(clientId: string, now = Date.now) {
           error_callback: ({ type }) =>
             finish(type === "popup_closed" ? "cancelled" : "popup-unavailable"),
         });
-        // This call stays in the user's gesture, after explicit preparation.
+        // Manual requests keep the caller's user gesture.
         client.requestAccessToken({ prompt });
       } catch {
         finish("popup-unavailable");

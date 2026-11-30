@@ -6,6 +6,7 @@ import { mountNotifications } from "./notifications";
 import { startReader } from "./reader";
 import { mountReaderChrome } from "./reader/chrome";
 import { mountReaderSplit } from "./reader/split-pane";
+import { setStatusMessage } from "./status-message";
 import { startStoragePersistence } from "./storage-persistence";
 import type { startDriveController } from "./sync/drive-controller";
 import { resumeProgressLabel, type DrivePanelNotice } from "./sync/drive-panel";
@@ -43,8 +44,8 @@ notifications.watchErrors([
   [element("import-status"), "Import et bibliothèque"],
   [element("reader-status"), "Lecture"],
   [element("reader-progress-error"), "Progression de lecture"],
-  [element("backup-status"), "Sauvegarde locale"],
-  [element("book-backup-status"), "Copie locale de l’ouvrage"],
+  [element("reader-bookmark-status"), "Signets"],
+  [element("book-backup-status"), "Gestion de l’ouvrage"],
 ]);
 
 const persistence = import.meta.env.PROD
@@ -68,13 +69,19 @@ const persistence = import.meta.env.PROD
   : undefined;
 
 let drive: ReturnType<typeof startDriveController> | undefined;
+const libraryUpdates =
+  typeof BroadcastChannel === "function"
+    ? new BroadcastChannel("blacture-library-updates")
+    : undefined;
 const backup = mountBackupPanel(
-  element<HTMLDetailsElement>("backup-panel"),
   {
     status: element("book-backup-status"),
     cancel: element<HTMLButtonElement>("book-backup-cancel"),
   },
-  () => catalog.refresh(),
+  () => {
+    catalog.refresh();
+    announceLibraryChange();
+  },
   () => catalog.refreshControls(),
 );
 let driveLoading:
@@ -94,9 +101,9 @@ const catalog = startImportScreen(
   },
   {
     open: (entry) => reader.open(entry),
-    resume: (entry, kind) => reader.resume(entry, kind),
     setBookMode: (entry, mode) => reader.setBookMode(entry, mode),
     backup,
+    imported: announceLibraryChange,
     changed: (hasBooks) => {
       void drive?.refreshLocal();
       persistence?.libraryChanged(hasBooks);
@@ -107,23 +114,25 @@ const catalog = startImportScreen(
 const contents = element("fragment-preview");
 const readerPanel = element("reader");
 const readerToolbar = element("reader-toolbar");
+const siteHeader = element("site-header");
 const readerLayout = element("reader-layout");
 const splitter = element("reader-split");
 const outlinePanel = element<HTMLDetailsElement>("reader-toc-panel");
+const bookmarkPanel = element<HTMLDetailsElement>("reader-bookmarks");
 mountReaderChrome({
   toolbar: readerToolbar,
   layout: readerLayout,
   outline: outlinePanel,
   settings: element<HTMLDetailsElement>("reader-settings"),
+  bookmarks: bookmarkPanel,
   splitter,
   notifications: notificationPanel,
 });
 mountReaderSplit({
-  reader: readerPanel,
-  toolbar: readerToolbar,
+  viewport: document.body,
   layout: readerLayout,
   handle: splitter,
-  siteHeader: element("site-header"),
+  siteHeader,
 });
 const reader = startReader(
   {
@@ -141,13 +150,45 @@ const reader = startReader(
     status: element("reader-status"),
     progress: {
       toolbar: readerToolbar,
+      header: siteHeader,
       contents,
       error: element("reader-progress-error"),
     },
+    bookmarks: {
+      panel: bookmarkPanel,
+      resume: element<HTMLButtonElement>("reader-continue"),
+      here: element<HTMLButtonElement>("reader-bookmark-here"),
+      hereLabel: element("reader-bookmark-here-label"),
+      target: element("reader-bookmark-target"),
+      status: element("reader-bookmark-status"),
+      list: element<HTMLUListElement>("reader-bookmark-list"),
+    },
   },
   catalog.refresh,
-  () => drive?.progressChanged(),
+  (consulted) => {
+    if (consulted) announceLibraryChange();
+    drive?.progressChanged();
+  },
 );
+
+function announceLibraryChange() {
+  libraryUpdates?.postMessage("changed");
+}
+
+function refreshLibraryViews() {
+  catalog.refresh();
+  void reader.refreshAfterSync().then((removed) => {
+    if (removed)
+      setStatusMessage(
+        element("book-backup-status"),
+        "La bibliothèque a changé depuis l’ouverture de cet ouvrage.",
+      );
+  });
+}
+
+libraryUpdates?.addEventListener("message", ({ data }) => {
+  if (data === "changed") refreshLibraryViews();
+});
 
 if (import.meta.env.PROD) {
   const driveClient = import.meta.env.VITE_DRIVE_CLIENT_ID as
@@ -211,7 +252,10 @@ if (import.meta.env.PROD) {
           drive = startDriveController(
             panel,
             clientId,
-            catalog.refresh,
+            () => {
+              refreshLibraryViews();
+              announceLibraryChange();
+            },
             publishDriveNotice,
           );
           return drive;

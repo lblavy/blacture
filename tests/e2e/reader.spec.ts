@@ -84,17 +84,37 @@ async function checkImageLoaded(page: Page, altText: string) {
 }
 
 async function expectOutlineFillsHeight(page: Page) {
-  await page.waitForFunction(() => {
-    const toc = document.querySelector("#reader-toc");
-    const toolbar = document.querySelector("#reader-toolbar");
-    if (!toc || !toolbar) return false;
-    const bounds = toc.getBoundingClientRect();
-    return (
-      bounds.top >= toolbar.getBoundingClientRect().bottom - 1 &&
-      Math.abs(innerHeight - bounds.bottom) < 2 &&
-      bounds.height > 0
-    );
-  });
+  try {
+    await page.waitForFunction(() => {
+      const toc = document.querySelector("#reader-toc");
+      const toolbar = document.querySelector("#reader-toolbar");
+      const header = document.querySelector("#site-header");
+      if (!toc || !toolbar || !header) return false;
+      const bounds = toc.getBoundingClientRect();
+      const top = Math.max(
+        header.getBoundingClientRect().bottom,
+        toolbar.getBoundingClientRect().bottom,
+      );
+      return (
+        bounds.top >= top - 1 &&
+        Math.abs(innerHeight - bounds.bottom) < 2 &&
+        bounds.height > 0
+      );
+    });
+  } catch (cause) {
+    const bounds = await page.evaluate(() => {
+      const rect = (id: string) =>
+        document.getElementById(id)?.getBoundingClientRect();
+      return {
+        top: rect("reader-toc")?.top,
+        bottom: rect("reader-toc")?.bottom,
+        toolbarBottom: rect("reader-toolbar")?.bottom,
+        headerBottom: rect("site-header")?.bottom,
+        viewport: innerHeight,
+      };
+    });
+    throw new Error(`Outline bounds: ${JSON.stringify(bounds)}`, { cause });
+  }
 }
 
 test("Chrome fills and resizes the outline and keeps the preference after reloading", async (t) => {
@@ -119,6 +139,25 @@ test("Chrome fills and resizes the outline and keeps the preference after reload
   assert.ok(
     rowBounds.height <= 26 && Math.abs(rowBounds.y - branchBounds.y) < 2,
   );
+  const branchCheck = outline.getByRole("checkbox", {
+    name: `Lecture de ${east}`,
+    exact: true,
+  });
+  const leafCheck = outline.getByRole("checkbox", {
+    name: "Lecture de Notes",
+    exact: true,
+  });
+  const branchMark = (await branchCheck.boundingBox())!;
+  const leafMark = (await leafCheck.boundingBox())!;
+  assert.ok(branchBounds.x + branchBounds.width <= branchMark.x + 1);
+  assert.ok(Math.abs(branchMark.x - leafMark.x) < 2);
+  const position = page.url();
+  const checked = await branchCheck.getAttribute("aria-checked");
+  await branch.click();
+  assert.equal(await branch.getAttribute("aria-expanded"), "true");
+  assert.equal(await branchCheck.getAttribute("aria-checked"), checked);
+  assert.equal(page.url(), position);
+  await branch.click();
 
   const divider = page.getByRole("separator", { name: "Largeur du sommaire" });
   const initial = (await outline.boundingBox())!.width;
@@ -138,9 +177,11 @@ test("Chrome fills and resizes the outline and keeps the preference after reload
 
   await page.setViewportSize({ width: 320, height: 640 });
   await divider.waitFor({ state: "hidden" });
+  await page.locator("#reader-toolbar > #reader-toc-panel").waitFor();
   await openOutline(page);
   await expectOutlineFillsHeight(page);
   await page.setViewportSize({ width: 1120, height: 730 });
+  await page.locator("#reader-layout > #reader-toc-panel").waitFor();
   await divider.waitFor();
   assert.ok(Math.abs((await outline.boundingBox())!.width - preferred) < 2);
 });
@@ -150,8 +191,12 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
     viewport: { width: 1100, height: 850 },
   });
   t.after(() => context.close());
+  await context.addInitScript(() => {
+    StorageManager.prototype.persisted = async () => true;
+  });
   const page = await context.newPage();
   await loadShell(page);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
   const title = "Carnet de la passerelle";
   await importBook(
     page,
@@ -164,7 +209,27 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
 
   const wide = page.locator("#reader-layout > #reader-toc-panel[open]");
   await wide.getByRole("button", { name: "Passerelle", exact: true }).waitFor();
+  const header = page.locator("#site-header");
+  const brand = header.getByRole("heading", { name: "Blacture", exact: true });
+  const wideControls = [
+    page.locator("#reader-back"),
+    page.locator("#reader-settings > summary"),
+    page.locator("#reader-bookmarks > summary"),
+  ];
+  const mark = (await brand.boundingBox())!;
+  for (const control of wideControls) {
+    const bounds = (await control.boundingBox())!;
+    assert.ok(bounds.x >= mark.x + mark.width - 1);
+    assert.ok(
+      Math.abs(bounds.y + bounds.height / 2 - (mark.y + mark.height / 2)) <= 2,
+    );
+  }
+  assert.equal(
+    await header.getByText("Disponible hors ligne", { exact: true }).count(),
+    0,
+  );
   await page.setViewportSize({ width: 320, height: 844 });
+  assert.equal(await brand.isVisible(), false);
   const toolbar = page.locator("#reader-toolbar");
   const narrow = page.locator("#reader-toolbar > #reader-toc-panel");
   const narrowToggle = narrow.locator(":scope > summary");
@@ -178,10 +243,21 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
     (await toolbar.boundingBox())!.height <= 48,
     "The toolbar fits in a single compact row",
   );
-  for (const control of [library, narrowToggle, settingsToggle]) {
+  for (const control of [
+    library,
+    narrowToggle,
+    settingsToggle,
+    wideControls[2]!,
+  ]) {
     const bounds = (await control.boundingBox())!;
     assert.ok(bounds.height >= 44 && bounds.width >= 44);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
   }
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  );
   const target = narrow.getByRole("button", {
     name: "Passerelle",
     exact: true,
@@ -223,6 +299,85 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
   assert.equal(await wide.isVisible(), true);
 });
 
+test("Chrome keeps an offline preparation error reachable in the compact reader header", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 660 },
+    hasTouch: true,
+  });
+  t.after(() => context.close());
+  await context.addInitScript(() => {
+    StorageManager.prototype.persisted = async () => true;
+    ServiceWorkerContainer.prototype.register = () =>
+      new Promise((_resolve, reject) => {
+        window.addEventListener(
+          "fixture-offline-failure",
+          () => reject(new Error("Échec simulé")),
+          { once: true },
+        );
+      });
+  });
+  const page = await context.newPage();
+  await loadShell(page);
+  const status = page.locator("#offline-status");
+  await status.getByText(/Préparation du mode hors ligne/u).waitFor();
+  await importBook(page, atlas, atlasSource);
+  await book(page, atlas).tap();
+  await reading(page).getByText("Préface du carnet des belvédères.").waitFor();
+  const fontToggle = page.locator("#reader-settings > summary");
+  await fontToggle.tap();
+  const fontSize = page.getByLabel("Taille du texte");
+  await fontSize.waitFor();
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("fixture-offline-failure")),
+  );
+  const notification = page.locator("#notifications-toggle");
+  await notification.waitFor();
+  const header = page.locator("#site-header");
+  for (const control of [
+    notification,
+    fontToggle,
+    page.locator("#reader-back"),
+    page.locator("#reader-bookmarks > summary"),
+  ]) {
+    const bounds = (await control.boundingBox())!;
+    assert.ok(bounds.width >= 44 && bounds.height >= 44);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+  }
+  await notification.tap();
+  await page
+    .locator("#notification-list")
+    .getByText(/^Impossible de préparer le mode hors ligne\.$/u)
+    .waitFor();
+  await fontSize.waitFor({ state: "hidden" });
+  await notification.press("Escape");
+  assert.equal(
+    await notification.evaluate((node) => node === document.activeElement),
+    true,
+  );
+  assert.equal(await page.locator("#notifications").getAttribute("open"), null);
+
+  const outline = await openOutline(page);
+  await outline.getByRole("button", { name: east, exact: true }).tap();
+  const call = reading(page).getByRole("link", { name: "Note du balcon" });
+  await call.tap();
+  await page.waitForFunction(() =>
+    document.activeElement?.textContent?.includes(
+      "Le balcon était autrefois un observatoire",
+    ),
+  );
+  const headerBounds = (await header.boundingBox())!;
+  assert.ok(
+    await page.evaluate(
+      (edge) => document.activeElement!.getBoundingClientRect().top >= edge - 1,
+      headerBounds.y + headerBounds.height,
+    ),
+  );
+  await page.getByRole("button", { name: "Retour au passage" }).tap();
+  await page.waitForFunction(
+    () => document.activeElement?.textContent === "Note du balcon",
+  );
+});
+
 test("Chrome selects independent books and navigates a nested outline in canonical order", async (t) => {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 1600 },
@@ -256,8 +411,8 @@ test("Chrome selects independent books and navigates a nested outline in canonic
   const westChildren = outline.getByLabel(`Sous-sections de ${west}`, {
     exact: true,
   });
-  const eastBranch = eastChildren.locator("xpath=..");
-  const westBranch = westChildren.locator("xpath=..");
+  const eastBranch = eastChildren.locator("xpath=../..");
+  const westBranch = westChildren.locator("xpath=../..");
   const eastPassage = eastBranch.getByRole("button", {
     name: "Passage",
     exact: true,
@@ -274,7 +429,7 @@ test("Chrome selects independent books and navigates a nested outline in canonic
   await selected(east).waitFor();
   await eastChildren.click();
   await eastPassage.waitFor({ state: "hidden" });
-  assert.equal(await westBranch.locator("ul").count(), 0);
+  assert.equal(await westBranch.locator("ul li").count(), 0);
   await westChildren.click();
   const westPassage = westBranch.getByRole("button", {
     name: "Passage",

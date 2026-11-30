@@ -176,18 +176,27 @@ export function isUnitComplete(observation?: ReadingObservation): boolean {
   );
 }
 
+function elapsedAfterSample(
+  prior: number,
+  duration: number,
+  absolute: boolean,
+) {
+  return absolute
+    ? Math.max(prior, duration)
+    : Math.min(READING_TIME_MS, prior + duration);
+}
+
 function addSample(
   previous: ReadingObservation | undefined,
   sample: ReadingSample,
+  absolute: boolean,
 ): ReadingObservation | undefined {
   const duration = elapsed(sample.elapsedMs);
   const mask = coverageMask(sample.coverage);
   if (duration === 0 || mask === 0) return previous;
+  const prior = elapsed(previous?.elapsedMs ?? 0);
   const next = {
-    elapsedMs: Math.min(
-      READING_TIME_MS,
-      elapsed(previous?.elapsedMs ?? 0) + duration,
-    ),
+    elapsedMs: elapsedAfterSample(prior, duration, absolute),
     coverage: coverageMask(previous?.coverage ?? 0) | mask,
   };
   return previous?.elapsedMs === next.elapsedMs &&
@@ -200,6 +209,7 @@ export function observeReadings(
   index: ReadingIndex,
   state: ProgressState,
   samples: readonly ReadingSample[],
+  absolute = false,
 ): ProgressState {
   const { units } = prepare(index);
   const updates = new Map<string, ReadingObservation>();
@@ -207,7 +217,7 @@ export function observeReadings(
     if (!units.has(sample.unitId)) continue;
     const previous =
       updates.get(sample.unitId) ?? ownValue(state.observations, sample.unitId);
-    const next = addSample(previous, sample);
+    const next = addSample(previous, sample, absolute);
     if (next && next !== previous) updates.set(sample.unitId, next);
   }
   if (updates.size === 0) return state;

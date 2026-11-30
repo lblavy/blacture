@@ -1,3 +1,4 @@
+import { bookmarkSnapshot, type BookmarkRecord } from "../domain/bookmarks";
 import type { ProgressState } from "../domain/progress";
 import type { ProgressEvent } from "../domain/progress-sync";
 import { sha256 } from "../import/identity";
@@ -23,6 +24,7 @@ const sectionLimit = 128 * 1024 * 1024;
 interface ReadingSnapshot {
   progress: ProgressState;
   events: readonly ProgressEvent[];
+  bookmarks?: readonly BookmarkRecord[];
 }
 
 function invalidArchive(): never {
@@ -52,12 +54,25 @@ function compareResourceIds(
 }
 
 export async function encodeBookArchive(
-  { book, progress, events }: ReadingSnapshot & { book: ImportedBook },
+  {
+    book,
+    progress,
+    events,
+    bookmarks,
+  }: ReadingSnapshot & { book: ImportedBook },
   signal?: AbortSignal,
 ): Promise<Blob> {
   signal?.throwIfAborted();
   const edition = jsonBytes(encodeEditionPackage(book));
-  const reading = jsonBytes(JSON.stringify({ progress, events }));
+  const reading = jsonBytes(
+    JSON.stringify({
+      progress,
+      events,
+      ...(bookmarks?.length
+        ? { bookmarks: bookmarkSnapshot(book.workId, bookmarks) }
+        : {}),
+    }),
+  );
   const [editionHash, readingHash] = await Promise.all([
     sha256(edition),
     sha256(reading),

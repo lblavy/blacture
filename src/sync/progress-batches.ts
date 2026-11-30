@@ -115,6 +115,7 @@ export function readProgressEvent(
   switch (event.kind) {
     case "observe":
     case "migrate":
+    case "recover":
       if (event.inherited !== undefined) invalidBatch();
       return {
         ...stamp,
@@ -141,8 +142,9 @@ export function readProgressEvent(
   }
 }
 
-function requiresVersionTwo(event: ProgressEvent): boolean {
-  return event.kind === "migrate" || isInheritedProgressEvent(event);
+function requiredVersion(event: ProgressEvent): number {
+  if (event.kind === "recover") return 3;
+  return event.kind === "migrate" || isInheritedProgressEvent(event) ? 2 : 1;
 }
 
 function parseJson(json: string): unknown {
@@ -161,7 +163,8 @@ export function decodeProgressBatch(
   indexFingerprint: string,
 ): ProgressEvent[] {
   const batch = record(parseJson(json));
-  if (batch.schemaVersion !== 1 && batch.schemaVersion !== 2) invalidBatch();
+  const version = batch.schemaVersion;
+  if (version !== 1 && version !== 2 && version !== 3) invalidBatch();
   if (identifier(batch.editionKey) !== editionKey)
     throw new Error("Le lot de progression concerne une autre édition.");
   if (batch.indexFingerprint !== indexFingerprint)
@@ -172,8 +175,8 @@ export function decodeProgressBatch(
   const events = boundedItems(batch.events, maxEvents).map((event) =>
     readProgressEvent(event, deviceId),
   );
-  if (batch.schemaVersion === 1 && events.some(requiresVersionTwo))
-    invalidBatch();
+  const required = Math.max(...events.map(requiredVersion));
+  if (required > version || (version === 3 && required !== 3)) invalidBatch();
   return events;
 }
 
@@ -230,7 +233,7 @@ export function nextProgressBatch(
       );
     return undefined;
   }
-  const schemaVersion = events.some(requiresVersionTwo) ? 2 : 1;
+  const schemaVersion = Math.max(...events.map(requiredVersion));
   const body = JSON.stringify({ ...header, schemaVersion, events });
   return { through, bytes: new TextEncoder().encode(body) };
 }

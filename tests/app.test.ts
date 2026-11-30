@@ -6,7 +6,7 @@ const {
   start,
   startReader,
   openBook,
-  resumeBook,
+  refreshAfterSync,
   refreshCatalog,
   startDrive,
   register,
@@ -16,7 +16,7 @@ const {
   start: vi.fn(),
   startReader: vi.fn(),
   openBook: vi.fn(),
-  resumeBook: vi.fn(),
+  refreshAfterSync: vi.fn().mockResolvedValue(false),
   refreshCatalog: vi.fn(),
   startDrive: vi.fn(),
   register: vi.fn(),
@@ -38,6 +38,7 @@ vi.mock("../src/sync/drive-controller", () => ({
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.resetModules();
   vi.clearAllMocks();
 });
@@ -49,7 +50,7 @@ it("mounts the import screen and registers offline support in production", async
   ).body.innerHTML;
   vi.stubEnv("PROD", true);
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   expect(startReader).toHaveBeenCalledWith(
     expect.objectContaining({
@@ -61,10 +62,9 @@ it("mounts the import screen and registers offline support in production", async
     expect.any(Function),
   );
   expect(start).toHaveBeenCalledWith(
-    expect.objectContaining({ file: document.querySelector("input") }),
+    expect.objectContaining({ file: document.querySelector("#markdown-file") }),
     expect.objectContaining({
       open: expect.any(Function),
-      resume: expect.any(Function),
     }),
   );
   expect(register).toHaveBeenCalledWith(
@@ -94,7 +94,7 @@ it("forwards catalogue availability and exposes persistence retry in notificatio
   const libraryChanged = vi.fn();
   startPersistence.mockReturnValueOnce({ libraryChanged, dispose: vi.fn() });
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   const catalogueChanged = start.mock.calls[0]?.[1]?.changed as (
     hasBooks: boolean,
@@ -131,7 +131,7 @@ it("forwards changes to the reading journal to the Drive controller", async () =
   vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
   const progressChanged = vi.fn();
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   startDrive.mockReturnValue({ progressChanged });
   await import("../src/main");
   await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
@@ -140,13 +140,49 @@ it("forwards changes to the reading journal to the Drive controller", async () =
   expect(progressChanged).toHaveBeenCalledOnce();
 });
 
+it("updates the other open view after a library change without echoing the signal", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  const channel = new EventTarget();
+  const sent = vi.fn();
+  vi.stubGlobal(
+    "BroadcastChannel",
+    class {
+      postMessage = sent;
+      addEventListener = channel.addEventListener.bind(channel);
+    },
+  );
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
+  refreshAfterSync.mockResolvedValueOnce(true);
+  await import("../src/main");
+  channel.dispatchEvent(new MessageEvent("message", { data: "changed" }));
+  expect(refreshCatalog).toHaveBeenCalledOnce();
+  expect(refreshAfterSync).toHaveBeenCalledOnce();
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector("#book-backup-status")?.textContent,
+    ).toContain("La bibliothèque a changé"),
+  );
+  expect(sent).not.toHaveBeenCalled();
+  const onJournalChange = startReader.mock.calls[0]?.[2] as (
+    consulted?: boolean,
+  ) => void;
+  onJournalChange();
+  expect(sent).not.toHaveBeenCalled();
+  onJournalChange(true);
+  expect(sent).toHaveBeenCalledExactlyOnceWith("changed");
+});
+
 it("surfaces only explicit errors in the common banner", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(
     html,
     "text/html",
   ).body.innerHTML;
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   const notifications =
     document.querySelector<HTMLDetailsElement>("#notifications")!;
@@ -200,7 +236,7 @@ it("offers settings for Drive activation and preserves the direct renewal action
   vi.stubEnv("PROD", true);
   vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
   const publish = startDrive.mock.calls[0]?.[3] as (
@@ -250,7 +286,7 @@ it("offers pending progress synchronization directly in the banner using the rea
   vi.stubEnv("PROD", true);
   vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
   const publish = startDrive.mock.calls[0]?.[3] as (
@@ -265,7 +301,7 @@ it("offers pending progress synchronization directly in the banner using the rea
   expect(button?.hidden).toBe(true);
 
   const message =
-    "Progression enregistrée sur cet appareil. Synchronisation en attente.";
+    "Modifications enregistrées sur cet appareil. Synchronisation en attente.";
   publish({ message, progressPending: true, resume });
   expect(button?.hidden).toBe(false);
   expect(expand.open).toBe(false);
@@ -352,7 +388,7 @@ it("mounts without installing a service worker in development", async () => {
     "text/html",
   ).body.innerHTML;
   start.mockReturnValue({ refresh: refreshCatalog });
-  startReader.mockReturnValue({ open: openBook, resume: resumeBook });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
   await import("../src/main");
   expect(start).toHaveBeenCalledOnce();
   expect(register).not.toHaveBeenCalled();

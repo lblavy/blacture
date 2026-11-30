@@ -1,5 +1,4 @@
 const unavailable = "Impossible de préparer le mode hors ligne.";
-const ready = "Disponible hors ligne";
 const updateFailed = "Impossible de terminer la mise à jour. Réessaie.";
 
 type PrepareUpdate = () => Promise<void | (() => void)>;
@@ -107,7 +106,7 @@ export async function registerOfflineWorker(
       reloadPending = true;
       prepare();
     } else {
-      setStatus(ready);
+      setStatus("");
     }
     showUpdate();
   }
@@ -121,7 +120,7 @@ export async function registerOfflineWorker(
     });
   }
 
-  setStatus(controller ? ready : "Préparation du mode hors ligne…");
+  setStatus(controller ? "" : "Préparation du mode hors ligne…");
   update.addEventListener("click", prepare);
   container.addEventListener("controllerchange", controllerChanged);
   try {

@@ -40,7 +40,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-it("attend un contrôleur avant d’annoncer le mode hors ligne", async () => {
+it("affiche la préparation et les échecs, puis efface le message au premier contrôle", async () => {
   const { worker, container, status, button, reload, prepare } = setup();
   await registerOfflineWorker(
     status,
@@ -59,7 +59,7 @@ it("attend un contrôleur avant d’annoncer le mode hors ligne", async () => {
 
   container.controller = worker;
   container.dispatchEvent(new Event("controllerchange"));
-  expect(status.textContent).toBe("Disponible hors ligne");
+  expect(status.textContent).toBe("");
   expect(status.hasAttribute("data-error")).toBe(false);
   expect(reload).not.toHaveBeenCalled();
   expect(prepare).not.toHaveBeenCalled();
@@ -79,7 +79,7 @@ it("reconnaît un premier contrôleur même avant la résolution de l’enregist
   );
   container.controller = worker;
   container.dispatchEvent(new Event("controllerchange"));
-  expect(status.textContent).toBe("Disponible hors ligne");
+  expect(status.textContent).toBe("");
   wait.resolve();
   await started;
   expect(prepare).not.toHaveBeenCalled();
@@ -110,7 +110,7 @@ it("attend les écritures avant l’activation explicite et de nouveau avant le 
     container as unknown as ServiceWorkerContainer,
     reload,
   );
-  expect(status.textContent).toBe("Disponible hors ligne");
+  expect(status.textContent).toBe("");
   expect(button.hidden).toBe(true);
   registration.waiting = worker;
   worker.state = "installed";

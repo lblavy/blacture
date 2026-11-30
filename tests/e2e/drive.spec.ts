@@ -10,8 +10,14 @@ import {
 } from "playwright-core";
 import { build, preview } from "vite";
 import {
+  addBookmarkHere,
+  bookmarkRows,
+  openBookmarks,
+} from "./bookmark-actions.ts";
+import {
   bookActions,
   bookOpener,
+  chooseBookAction,
   chooseImport,
   chooseReplacement,
   closeSettings,
@@ -38,18 +44,41 @@ const consentMock = `window.google={accounts:{oauth2:{initTokenClient(config){
  if(config.scope!=="https://www.googleapis.com/auth/drive.file"||config.include_granted_scopes){
   throw new Error("Unexpected OAuth scope");
  }
- return { requestAccessToken() {
+ return { requestAccessToken({prompt} = {}) {
   window.driveAuthorizationRequests = (window.driveAuthorizationRequests ?? 0) + 1;
+  (window.driveAuthorizationPrompts ??= []).push(prompt);
   if (window.closeNextDriveAuthorization) {
    delete window.closeNextDriveAuthorization;
    config.error_callback({type:"popup_closed"});
    return;
   }
+  if (prompt === "none") {
+   const failure = sessionStorage.getItem("fixtureDriveAutoFailure");
+   if (failure === "popup_failed_to_open") {
+    config.error_callback({type:failure});
+    return;
+   }
+   if (failure === "interaction_required") {
+    config.callback({error:failure});
+    return;
+   }
+  }
   config.callback({access_token:"fake-browser-token",expires_in:3600,scope:config.scope});
  }};
 }}}};`;
 
-type Descriptor = { id: string; name: string; appProperties: { kind: string } };
+type Descriptor = {
+  id: string;
+  name: string;
+  appProperties: { kind: string; edition?: string };
+};
+
+function isReadingBatch(metadata: Descriptor, body: Buffer) {
+  return (
+    metadata.appProperties.kind === "progress" &&
+    body.includes('"indexFingerprint":')
+  );
+}
 
 function googleFixture(origin: string) {
   const files = new Map<string, { metadata: Descriptor; body: Buffer }>();
@@ -91,12 +120,12 @@ function googleFixture(origin: string) {
     const range = route.request().headers()["content-range"] ?? "";
     if (range.startsWith("bytes */"))
       return route.fulfill({ headers, status: 308 });
-    if (expire && metadata.appProperties.kind === "progress") {
+    const body = route.request().postDataBuffer();
+    assert.ok(body);
+    if (expire && isReadingBatch(metadata, body)) {
       expire = false;
       return route.fulfill({ headers, status: 401 });
     }
-    const body = route.request().postDataBuffer();
-    assert.ok(body);
     assert.equal(range, `bytes 0-${body.length - 1}/${body.length}`);
     files.set(id, { metadata, body });
     pending.delete(id);
@@ -169,6 +198,26 @@ function googleFixture(origin: string) {
           body.toString("utf8").includes('"mode":"unread"'),
       );
     },
+    bookmarkUploads() {
+      const published = Array.from(files.values());
+      const editionScopes = new Set(
+        published
+          .filter(({ metadata }) => metadata.appProperties.kind === "edition")
+          .map(({ metadata }) => metadata.appProperties.edition),
+      );
+      return published.filter(({ metadata, body }) => {
+        if (metadata.appProperties.kind !== "progress") return false;
+        const document = JSON.parse(body.toString("utf8")) as object;
+        const snapshot =
+          Object.hasOwn(document, "workId") &&
+          Object.hasOwn(document, "records");
+        if (snapshot) {
+          assert.ok(metadata.appProperties.edition);
+          assert.ok(!editionScopes.has(metadata.appProperties.edition));
+        }
+        return snapshot;
+      }).length;
+    },
   };
 }
 
@@ -201,19 +250,29 @@ async function prepareLegacyBinding(page: Page) {
   await page.locator("#drive-notification-settings").click();
 }
 
-async function connect(page: Page, legacy = false) {
-  if (legacy) await prepareLegacyBinding(page);
-  else {
-    const settings = await openSettings(page);
-    await settings.getByText("Google Drive", { exact: true }).click();
-  }
-  await page
-    .getByRole("button", { name: "Connecter Google Drive", exact: true })
-    .click();
+async function openDriveSettings(page: Page) {
+  const settings = await openSettings(page);
+  const drive = settings.locator("#drive-panel");
+  await drive.waitFor();
+  if ((await drive.getAttribute("open")) === null)
+    await drive.getByText("Google Drive", { exact: true }).click();
+  return drive;
+}
+
+async function waitForDriveSync(page: Page) {
   await page
     .locator("#drive-status")
     .getByText(/Bibliothèque et progression synchronisées/u)
-    .waitFor();
+    .waitFor({ state: "attached" });
+}
+
+async function connect(page: Page, legacy = false) {
+  if (legacy) await prepareLegacyBinding(page);
+  else await openDriveSettings(page);
+  await page
+    .getByRole("button", { name: "Connecter Google Drive", exact: true })
+    .click();
+  await waitForDriveSync(page);
 }
 
 async function markSectionRead(page: Page, next = false) {
@@ -290,7 +349,7 @@ async function resumePendingProgress(page: Page) {
 
   await page.locator("#notifications-toggle").click();
   await notices
-    .getByText(/Progression enregistrée.*synchronisation en attente/iu)
+    .getByText(/Modifications enregistrées.*synchronisation en attente/iu)
     .waitFor();
   await page.keyboard.press("Escape");
   await page.evaluate(() =>
@@ -392,132 +451,488 @@ async function adoptRevisedBook(
   await expectSectionProgress(reader, "Troisième passage", /^Non commencé$/u);
 }
 
+async function waitForBookmarkUpload(
+  google: ReturnType<typeof googleFixture>,
+  before: number,
+) {
+  for (
+    let attempt = 0;
+    attempt < 100 && google.bookmarkUploads() <= before;
+    attempt++
+  ) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.ok(
+    google.bookmarkUploads() > before,
+    "The simulated Drive received the bookmark change",
+  );
+}
+
+async function checkSyncedBookmarks(
+  a: Page,
+  b: Page,
+  google: ReturnType<typeof googleFixture>,
+) {
+  const excerpt = "Un ajout inédit.";
+  const editions = google.editions();
+  await focus(b);
+  await bookOpener(b, bookTitle).click();
+  await (
+    await openOutline(b)
+  )
+    .getByRole("button", { name: "Troisième passage", exact: true })
+    .click();
+  await b
+    .locator("#fragment-preview")
+    .getByText(excerpt, { exact: true })
+    .waitFor();
+  await b.context().setOffline(true);
+  await b.waitForFunction(() => !navigator.onLine);
+  const beforeAdding = google.bookmarkUploads();
+  const originalBookmark = await addBookmarkHere(b, excerpt);
+  assert.equal(google.bookmarkUploads(), beforeAdding);
+  await b.context().setOffline(false);
+  await focus(b);
+  await waitForBookmarkUpload(google, beforeAdding);
+
+  await focus(a);
+  await bookOpener(a, bookTitle).click();
+  await openBookmarks(a);
+  const receivedBookmark = bookmarkRows(a).filter({ hasText: excerpt });
+  await receivedBookmark.waitFor();
+  await a.context().setOffline(true);
+  await a.waitForFunction(() => !navigator.onLine);
+  const beforeRemoving = google.bookmarkUploads();
+  await receivedBookmark
+    .getByRole("button", { name: /^Supprimer le signet/u })
+    .click();
+  await receivedBookmark.waitFor({ state: "detached" });
+  assert.equal(google.bookmarkUploads(), beforeRemoving);
+  await a.context().setOffline(false);
+  await focus(a);
+  await waitForBookmarkUpload(google, beforeRemoving);
+
+  await focus(b);
+  await originalBookmark.waitFor({ state: "detached" });
+  await b.reload();
+  await b.locator("#fragment-preview p").first().waitFor();
+  const reloadedPanel = await openBookmarks(b);
+  await reloadedPanel
+    .getByRole("button", { name: "Ajouter un signet ici", exact: true })
+    .and(reloadedPanel.locator("button:enabled"))
+    .waitFor();
+  assert.equal(await bookmarkRows(b).count(), 0);
+  assert.equal(google.editions(), editions);
+}
+
+async function withDriveFixture(
+  scenario: (
+    browser: Awaited<ReturnType<typeof chromium.launch>>,
+    origin: string,
+    google: ReturnType<typeof googleFixture>,
+  ) => Promise<void>,
+) {
+  const root = resolve("work/b06-e2e");
+  await mkdir(root, { recursive: true });
+  const directory = await mkdtemp(join(root, "drive-browser-"));
+  try {
+    const previous = process.env.VITE_DRIVE_CLIENT_ID;
+    process.env.VITE_DRIVE_CLIENT_ID =
+      "blacture-synthetic.apps.googleusercontent.com";
+    try {
+      await build({ build: { outDir: directory }, logLevel: "error" });
+    } finally {
+      if (previous === undefined) delete process.env.VITE_DRIVE_CLIENT_ID;
+      else process.env.VITE_DRIVE_CLIENT_ID = previous;
+    }
+    const headers = await readFile(join(directory, "_headers"), "utf8");
+    const policy = /^ {2}Content-Security-Policy: (.+)$/m.exec(headers)?.[1];
+    assert.ok(policy);
+    const server = await preview({
+      build: { outDir: directory },
+      preview: { host: "127.0.0.1", port: 0, strictPort: true },
+      plugins: [
+        {
+          name: "qa-public-headers",
+          configurePreviewServer(server) {
+            server.middlewares.use((_req, res, next) => {
+              res.setHeader("Content-Security-Policy", policy.trim());
+              res.setHeader(
+                "Cross-Origin-Opener-Policy",
+                "same-origin-allow-popups",
+              );
+              next();
+            });
+          },
+        },
+      ],
+    });
+    const browser = await chromium.launch({ channel: "chrome" });
+    try {
+      const address = server.httpServer.address();
+      assert.ok(address && typeof address !== "string");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const google = googleFixture(origin);
+      await scenario(browser, origin, google);
+    } finally {
+      await browser.close();
+      await server.close();
+    }
+  } finally {
+    const scratch = await realpath(directory);
+    assert.equal(dirname(scratch), await realpath(root));
+    assert.ok(basename(scratch).startsWith("drive-browser-"));
+    await rm(scratch, { recursive: true, maxRetries: 3 });
+  }
+}
+
 test(
-  "Chrome synchronizes its library and offline progression across two profiles",
+  "Chrome synchronizes its library, offline progression and bookmark deletions across two profiles",
   { timeout: 60_000 },
   async () => {
-    const root = resolve("work/b06-e2e");
-    await mkdir(root, { recursive: true });
-    const directory = await mkdtemp(join(root, "drive-browser-"));
-    try {
-      const previous = process.env.VITE_DRIVE_CLIENT_ID;
-      process.env.VITE_DRIVE_CLIENT_ID =
-        "blacture-synthetic.apps.googleusercontent.com";
-      try {
-        await build({ build: { outDir: directory }, logLevel: "error" });
-      } finally {
-        if (previous === undefined) delete process.env.VITE_DRIVE_CLIENT_ID;
-        else process.env.VITE_DRIVE_CLIENT_ID = previous;
-      }
-      const headers = await readFile(join(directory, "_headers"), "utf8");
-      const policy = /^ {2}Content-Security-Policy: (.+)$/m.exec(headers)?.[1];
-      assert.ok(policy);
-      const server = await preview({
-        build: { outDir: directory },
-        preview: { host: "127.0.0.1", port: 0, strictPort: true },
-        plugins: [
-          {
-            name: "qa-public-headers",
-            configurePreviewServer(server) {
-              server.middlewares.use((_req, res, next) => {
-                res.setHeader("Content-Security-Policy", policy.trim());
-                res.setHeader(
-                  "Cross-Origin-Opener-Policy",
-                  "same-origin-allow-popups",
-                );
-                next();
-              });
-            },
-          },
-        ],
+    await withDriveFixture(async (browser, origin, google) => {
+      const first = await browser.newContext({ serviceWorkers: "block" });
+      const second = await browser.newContext({ serviceWorkers: "block" });
+      await google.attach(first);
+      await google.attach(second);
+      const a = await first.newPage();
+      const b = await second.newPage();
+      a.setDefaultTimeout(10_000);
+      b.setDefaultTimeout(10_000);
+      await Promise.all([a.goto(origin), b.goto(origin)]);
+      await chooseImport(a, {
+        name: `${bookTitle}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from(markdown),
       });
-      const browser = await chromium.launch({ channel: "chrome" });
-      try {
-        const address = server.httpServer.address();
-        assert.ok(address && typeof address !== "string");
-        const origin = `http://127.0.0.1:${address.port}`;
-        const google = googleFixture(origin);
-        const first = await browser.newContext({ serviceWorkers: "block" });
-        const second = await browser.newContext({ serviceWorkers: "block" });
-        await google.attach(first);
-        await google.attach(second);
-        const a = await first.newPage();
-        const b = await second.newPage();
-        a.setDefaultTimeout(10_000);
-        b.setDefaultTimeout(10_000);
-        await Promise.all([a.goto(origin), b.goto(origin)]);
-        await chooseImport(a, {
-          name: `${bookTitle}.md`,
-          mimeType: "text/markdown",
-          buffer: Buffer.from(markdown),
-        });
-        await markSectionRead(a);
-        await connect(a, true);
-        assert.equal(google.editions(), 1);
-        await connect(b);
-        await closeSettings(b);
-        await second.setOffline(true);
-        await markSectionRead(b, true);
-        google.expireNextProgressUpload();
-        await second.setOffline(false);
-        await focus(b);
-        await resumePendingProgress(b);
-        await closeSettings(a);
-        await focus(a);
-        await recentBook(a, bookTitle)
-          .getByText("Terminé", { exact: true })
-          .waitFor();
-        assert.equal(google.editions(), 1);
-        await adoptRevisedBook(a, b, google);
-        await recentBook(a, bookTitle)
-          .getByText(/^En cours/u)
-          .waitFor();
-        await b
-          .getByRole("button", { name: "Retour à la bibliothèque" })
-          .click();
-        const previousProgress = await recentBook(b, bookTitle)
-          .locator(".recent-reading-progress")
-          .textContent();
-        assert.match(previousProgress ?? "", /^En cours · \d+ %$/u);
-        const actions = bookActions(b, bookTitle);
-        await actions.click();
-        const markComplete = actions
-          .locator("..")
-          .getByRole("button", { name: "Marquer comme lu", exact: true });
-        await markComplete.focus();
-        await publishUnreadSection(a, google);
-        await focus(b);
-        await b.waitForFunction((previous) => {
-          const status = document.querySelector(
-            ".recent-reading-progress",
-          )?.textContent;
-          return status?.startsWith("En cours") && status !== previous;
-        }, previousProgress);
-        assert.ok(await markComplete.isVisible());
-        assert.equal(
-          await markComplete.evaluate(
-            (node) => node === document.activeElement,
-          ),
-          true,
-        );
-        await markComplete.click();
-        await recentBook(b, bookTitle)
-          .getByText("Terminé", { exact: true })
-          .waitFor();
-        await focus(a);
-        await recentBook(a, bookTitle)
-          .getByText("Terminé", { exact: true })
-          .waitFor();
-        assert.equal(google.editions(), 2);
-      } finally {
-        await browser.close();
-        await server.close();
+      await markSectionRead(a);
+      await connect(a, true);
+      assert.equal(google.editions(), 1);
+      await connect(b);
+      await closeSettings(b);
+      await second.setOffline(true);
+      await markSectionRead(b, true);
+      google.expireNextProgressUpload();
+      await second.setOffline(false);
+      await focus(b);
+      await resumePendingProgress(b);
+      await closeSettings(a);
+      await focus(a);
+      await recentBook(a, bookTitle)
+        .getByText("Terminé", { exact: true })
+        .waitFor();
+      assert.equal(google.editions(), 1);
+      await adoptRevisedBook(a, b, google);
+      await recentBook(a, bookTitle)
+        .getByText(/^En cours/u)
+        .waitFor();
+      await b.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+      const previousProgress = await recentBook(b, bookTitle)
+        .locator(".recent-reading-progress")
+        .textContent();
+      assert.match(previousProgress ?? "", /^En cours · \d+ %$/u);
+      const actions = bookActions(b, bookTitle);
+      await actions.click();
+      const markComplete = actions
+        .locator("..")
+        .getByRole("button", { name: "Marquer comme lu", exact: true });
+      await markComplete.focus();
+      await publishUnreadSection(a, google);
+      await focus(b);
+      await b.waitForFunction((previous) => {
+        const status = document.querySelector(
+          ".recent-reading-progress",
+        )?.textContent;
+        return status?.startsWith("En cours") && status !== previous;
+      }, previousProgress);
+      assert.ok(await markComplete.isVisible());
+      assert.equal(
+        await markComplete.evaluate((node) => node === document.activeElement),
+        true,
+      );
+      await markComplete.click();
+      await recentBook(b, bookTitle)
+        .getByText("Terminé", { exact: true })
+        .waitFor();
+      await focus(a);
+      await recentBook(a, bookTitle)
+        .getByText("Terminé", { exact: true })
+        .waitFor();
+      assert.equal(google.editions(), 2);
+      await checkSyncedBookmarks(a, b, google);
+    });
+  },
+);
+
+async function authorizationPrompts(page: Page): Promise<string[]> {
+  return page.evaluate(
+    () =>
+      (Reflect.get(window, "driveAuthorizationPrompts") as
+        string[] | undefined) ?? [],
+  );
+}
+
+async function waitForResumeAction(page: Page) {
+  const settings = await openDriveSettings(page);
+  const button = settings.getByRole("button", {
+    name: /^Reprendre .*Google Drive/u,
+  });
+  await button.and(settings.locator("button:enabled")).waitFor();
+  return button;
+}
+
+async function autoReconnectCheckbox(page: Page) {
+  return (await openDriveSettings(page)).getByRole("checkbox", {
+    name: /reconnexion.*ouverture/iu,
+  });
+}
+
+async function saveAutoReconnect(page: Page, enabled: boolean) {
+  const checkbox = await autoReconnectCheckbox(page);
+  await checkbox.setChecked(enabled);
+  await checkbox.and(page.locator("input:enabled")).waitFor();
+}
+
+async function assertManualRecoveryAfterAutoFailure(
+  page: Page,
+  failure: string,
+) {
+  await page.evaluate(
+    (value) => sessionStorage.setItem("fixtureDriveAutoFailure", value),
+    failure,
+  );
+  await page.reload();
+  const manual = await waitForResumeAction(page);
+  await page.waitForFunction(() =>
+    (
+      Reflect.get(window, "driveAuthorizationPrompts") as string[] | undefined
+    )?.includes("none"),
+  );
+  await focus(page);
+  await focus(page);
+  assert.deepEqual(await authorizationPrompts(page), ["none"]);
+  assert.equal(await (await autoReconnectCheckbox(page)).isChecked(), true);
+  await manual.click();
+  await waitForDriveSync(page);
+  const prompts = await authorizationPrompts(page);
+  assert.equal(prompts.length, 2);
+  assert.notEqual(prompts[1], "none");
+}
+
+test(
+  "Chrome attempts Google Drive reconnection only after the stored opt-in, with manual recovery",
+  { timeout: 60_000 },
+  async () => {
+    await withDriveFixture(async (browser, origin, google) => {
+      const context = await browser.newContext({ serviceWorkers: "block" });
+      await google.attach(context);
+      const page = await context.newPage();
+      page.setDefaultTimeout(10_000);
+      await page.goto(origin);
+      const initial = await openDriveSettings(page);
+      await initial
+        .getByRole("button", { name: "Connecter Google Drive", exact: true })
+        .and(initial.locator("button:enabled"))
+        .waitFor();
+      assert.deepEqual(await authorizationPrompts(page), []);
+      assert.equal(
+        await (await autoReconnectCheckbox(page)).isVisible(),
+        false,
+      );
+
+      await connect(page);
+      const checkbox = await autoReconnectCheckbox(page);
+      await checkbox.waitFor();
+      assert.equal(await checkbox.isChecked(), false);
+      const explanation = await checkbox.evaluate((input) => {
+        const ids =
+          input.getAttribute("aria-describedby")?.trim().split(/\s+/u) ?? [];
+        return ids
+          .map((id) => document.getElementById(id)?.textContent ?? "")
+          .join(" ");
+      });
+      assert.match(explanation, /en cochant|vous choisissez/iu);
+      assert.match(explanation, /Google/u);
+      assert.match(explanation, /geste|clic|action/iu);
+      assert.match(explanation, /Reprendre/iu);
+
+      await page.reload();
+      await waitForResumeAction(page);
+      assert.deepEqual(await authorizationPrompts(page), []);
+      await saveAutoReconnect(page, true);
+      assert.deepEqual(await authorizationPrompts(page), []);
+      await closeSettings(page);
+      await chooseImport(page, {
+        name: `${bookTitle}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from(markdown),
+      });
+      await bookOpener(page, bookTitle).waitFor();
+      assert.equal(google.editions(), 0);
+
+      await page.reload();
+      await waitForDriveSync(page);
+      assert.deepEqual(await authorizationPrompts(page), ["none"]);
+      assert.equal(google.editions(), 1);
+      assert.equal(await (await autoReconnectCheckbox(page)).isChecked(), true);
+
+      for (const failure of ["popup_failed_to_open", "interaction_required"])
+        await assertManualRecoveryAfterAutoFailure(page, failure);
+
+      await saveAutoReconnect(page, false);
+      await page.reload();
+      await waitForResumeAction(page);
+      assert.deepEqual(await authorizationPrompts(page), []);
+      assert.equal(
+        await (await autoReconnectCheckbox(page)).isChecked(),
+        false,
+      );
+
+      await saveAutoReconnect(page, true);
+      const drive = await openDriveSettings(page);
+      await drive
+        .getByRole("button", { name: "Déconnecter Google Drive", exact: true })
+        .click();
+      await drive
+        .getByRole("button", { name: "Connecter Google Drive", exact: true })
+        .waitFor();
+      await page.reload();
+      await connect(page);
+      assert.equal(
+        await (await autoReconnectCheckbox(page)).isChecked(),
+        false,
+      );
+      assert.ok(
+        (await authorizationPrompts(page)).every((prompt) => prompt !== "none"),
+      );
+      assert.equal(google.editions(), 1);
+    });
+  },
+);
+
+async function openAndReturn(page: Page, title: string) {
+  await focus(page);
+  await bookOpener(page, title).click();
+  await page
+    .locator("#reader-title")
+    .getByText(title, { exact: true })
+    .waitFor();
+  await page.locator("#fragment-preview p").first().waitFor();
+  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await recentBook(page, title).waitFor();
+}
+
+test(
+  "Chrome shares the last consulted book and an offline deletion survives stale reading and reloads",
+  { timeout: 60_000 },
+  async () => {
+    await withDriveFixture(async (browser, origin, google) => {
+      const keptTitle = "Un autre carnet Drive";
+      const first = await browser.newContext({ serviceWorkers: "block" });
+      const second = await browser.newContext({ serviceWorkers: "block" });
+      await Promise.all([google.attach(first), google.attach(second)]);
+      const a = await first.newPage();
+      const b = await second.newPage();
+      a.setDefaultTimeout(10_000);
+      b.setDefaultTimeout(10_000);
+      await Promise.all([a.goto(origin), b.goto(origin)]);
+      await focus(a);
+      await chooseImport(a, {
+        name: `${bookTitle}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from(markdown),
+      });
+      await bookOpener(a, bookTitle).waitFor();
+      await chooseImport(a, {
+        name: `${keptTitle}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from(`# ${keptTitle}\n\nUne autre lecture.`),
+      });
+      await bookOpener(a, keptTitle).waitFor();
+      await openAndReturn(a, bookTitle);
+      await connect(a);
+      await closeSettings(a);
+
+      await focus(b);
+      await connect(b);
+      await closeSettings(b);
+      await openAndReturn(b, keptTitle);
+      await focus(a);
+      await recentBook(a, keptTitle).waitFor();
+
+      await openAndReturn(a, bookTitle);
+      await focus(b);
+      await recentBook(b, bookTitle).waitFor();
+      assert.equal(await recentBook(b, keptTitle).count(), 0);
+
+      await bookOpener(b, bookTitle).click();
+      await b.locator("#fragment-preview p").first().waitFor();
+      const anotherWindow = await first.newPage();
+      await anotherWindow.goto(origin);
+      await bookOpener(anotherWindow, bookTitle).click();
+      await anotherWindow.locator("#fragment-preview p").first().waitFor();
+      await Promise.all([first.setOffline(true), second.setOffline(true)]);
+      await Promise.all([
+        a.waitForFunction(() => !navigator.onLine),
+        b.waitForFunction(() => !navigator.onLine),
+      ]);
+      await focus(a);
+      const [confirmed] = await Promise.all([
+        a.waitForEvent("dialog").then(async (dialog) => {
+          const confirmation = {
+            type: dialog.type(),
+            message: dialog.message(),
+          };
+          await dialog.accept();
+          return confirmation;
+        }),
+        chooseBookAction(a, bookTitle, "Supprimer sur tous mes appareils"),
+      ]);
+      assert.equal(confirmed.type, "confirm");
+      assert.ok(confirmed.message.includes(bookTitle));
+      await bookOpener(a, bookTitle).waitFor({ state: "detached" });
+      await recentBook(a, keptTitle).waitFor();
+      await anotherWindow.locator("#library").waitFor();
+      await bookOpener(anotherWindow, bookTitle).waitFor({ state: "detached" });
+      await anotherWindow.close();
+
+      await focus(b);
+      await openOutline(b);
+      await markInOutline(b, bookTitle);
+      await expectSectionProgress(b, bookTitle, /^Terminé$/u);
+
+      await first.setOffline(false);
+      await focus(a);
+      await waitForDriveSync(a);
+      await second.setOffline(false);
+      await focus(b);
+      await b.locator("#library").waitFor();
+      await bookOpener(b, bookTitle).waitFor({ state: "detached" });
+      await recentBook(b, keptTitle).waitFor();
+      await waitForDriveSync(b);
+
+      for (const page of [a, b]) {
+        await focus(page);
+        await page.reload();
+        await recentBook(page, keptTitle).waitFor();
+        assert.equal(await bookOpener(page, bookTitle).count(), 0);
+        await (await waitForResumeAction(page)).click();
+        await waitForDriveSync(page);
+        await closeSettings(page);
+        assert.equal(await bookOpener(page, bookTitle).count(), 0);
+        await recentBook(page, keptTitle).waitFor();
       }
-    } finally {
-      const scratch = await realpath(directory);
-      assert.equal(dirname(scratch), await realpath(root));
-      assert.ok(basename(scratch).startsWith("drive-browser-"));
-      await rm(scratch, { recursive: true, maxRetries: 3 });
-    }
+
+      const newProfile = await browser.newContext({ serviceWorkers: "block" });
+      await google.attach(newProfile);
+      const newDevice = await newProfile.newPage();
+      newDevice.setDefaultTimeout(10_000);
+      await newDevice.goto(origin);
+      await focus(newDevice);
+      await connect(newDevice);
+      await closeSettings(newDevice);
+      await recentBook(newDevice, keptTitle).waitFor();
+      assert.equal(await bookOpener(newDevice, bookTitle).count(), 0);
+    });
   },
 );

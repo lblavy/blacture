@@ -1,6 +1,5 @@
 interface ReaderSplitControls {
-  reader: HTMLElement;
-  toolbar: HTMLElement;
+  viewport: HTMLElement;
   layout: HTMLElement;
   handle: HTMLElement;
   siteHeader: HTMLElement;
@@ -49,8 +48,7 @@ function setAriaNumber(handle: HTMLElement, attribute: string, value: number) {
 }
 
 export function mountReaderSplit({
-  reader,
-  toolbar,
+  viewport,
   layout,
   handle,
   siteHeader,
@@ -71,9 +69,9 @@ export function mountReaderSplit({
   }
 
   function measure() {
-    const { height, bottom } = toolbar.getBoundingClientRect();
-    setPixels(reader, "--reader-toolbar-height", height);
-    setPixels(reader, "--reader-toolbar-bottom", Math.max(0, bottom));
+    const { height, bottom } = siteHeader.getBoundingClientRect();
+    setPixels(viewport, "--reader-header-height", height);
+    setPixels(viewport, "--reader-header-bottom", Math.max(0, bottom));
     const available = layout.clientWidth;
     if (!available) return;
     limit = Math.max(
@@ -175,7 +173,6 @@ export function mountReaderSplit({
     typeof ResizeObserver === "function"
       ? new ResizeObserver(scheduleMeasurement)
       : undefined;
-  observer?.observe(toolbar);
   observer?.observe(layout);
   observer?.observe(siteHeader);
   window.addEventListener("resize", scheduleMeasurement, options);

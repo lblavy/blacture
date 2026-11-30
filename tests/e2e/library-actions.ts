@@ -19,6 +19,17 @@ export async function chooseImport(page: Page, file: TestFile) {
   await chooser.setFiles(file);
 }
 
+export async function chooseRenamedEditionImport(page: Page, file: TestFile) {
+  const chooser = await openFilePicker(
+    page,
+    page.getByRole("button", {
+      name: "Choisir un ouvrage à remplacer",
+      exact: true,
+    }),
+  );
+  await chooser.setFiles(file);
+}
+
 export function catalogueBook(page: Page, title: string) {
   return page
     .locator("#catalog")
@@ -34,7 +45,7 @@ export function recentBook(page: Page, title: string) {
 export function bookOpener(page: Page, title: string) {
   return catalogueBook(page, title).or(
     recentBook(page, title).getByRole("button", {
-      name: "Reprendre la dernière consultation",
+      name: title,
       exact: true,
     }),
   );
@@ -67,29 +78,32 @@ export async function chooseReplacement(
   buffer: Buffer,
   accept: boolean,
 ) {
-  const actions = bookActions(page, title);
-  await actions.click();
-  const chooser = await openFilePicker(
-    page,
-    actions
-      .locator("..")
-      .getByRole("button", { name: "Remplacer l’édition", exact: true }),
+  await chooseImport(page, {
+    name: `${title}.md`,
+    mimeType: "text/markdown",
+    buffer,
+  });
+  const choice = importChoice(page);
+  await choice.waitFor();
+  assert.ok(
+    (await choice.getByLabel("Ouvrage à remplacer").innerText()).includes(
+      title,
+    ),
   );
-  const [confirmation] = await Promise.all([
-    page.waitForEvent("dialog").then(async (dialog) => {
-      const response = { type: dialog.type(), message: dialog.message() };
-      if (accept) await dialog.accept();
-      else await dialog.dismiss();
-      return response;
-    }),
-    chooser.setFiles({
-      name: `${title}.md`,
-      mimeType: "text/markdown",
-      buffer,
-    }),
-  ]);
-  assert.equal(confirmation.type, "confirm");
-  assert.ok(confirmation.message.includes(title));
+  await chooseImportAction(page, accept ? "Remplacer l’édition" : "Annuler");
+}
+
+export function importChoice(page: Page) {
+  return page.getByRole("dialog", { name: "Importer une autre édition" });
+}
+
+export async function chooseImportAction(
+  page: Page,
+  action: "Remplacer l’édition" | "Créer une copie" | "Annuler",
+) {
+  const choice = importChoice(page);
+  await choice.getByRole("button", { name: action, exact: true }).click();
+  await choice.waitFor({ state: "hidden" });
 }
 
 export async function openSettings(page: Page) {

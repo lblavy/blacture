@@ -28,6 +28,24 @@ function makeControls() {
     toolbar: document.createElement("header"),
     error: document.createElement("output"),
   };
+  const bookmarks = {
+    panel: document.createElement("details"),
+    resume: document.createElement("button"),
+    here: document.createElement("button"),
+    hereLabel: document.createElement("span"),
+    target: document.createElement("p"),
+    status: document.createElement("p"),
+    list: document.createElement("ul"),
+  };
+  bookmarks.panel.append(
+    document.createElement("summary"),
+    bookmarks.resume,
+    bookmarks.here,
+    bookmarks.target,
+    bookmarks.status,
+    bookmarks.list,
+  );
+  progress.toolbar.append(bookmarks.panel);
   outlinePanel.append(outline);
   panel.append(
     heading,
@@ -56,6 +74,7 @@ function makeControls() {
     returnToReference,
     status,
     progress,
+    bookmarks,
   };
 }
 
@@ -163,7 +182,22 @@ describe("lecteur local", () => {
     vi.unstubAllGlobals();
   });
 
-  it("rend le focus à la reprise en tête après un rafraîchissement de la bibliothèque", async () => {
+  it("returns from an open book to the library when a sync removes its edition", async () => {
+    stubBlobUrls();
+    const entry = await saveEdition(sample());
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    expect(controls.panel.hidden).toBe(false);
+    expect(await reader.refreshAfterSync()).toBe(false);
+    await storage.removeLocalEdition(entry.key);
+    expect(await reader.refreshAfterSync()).toBe(true);
+    expect(controls.panel.hidden).toBe(true);
+    expect(controls.library.hidden).toBe(false);
+    expect(location.hash).toBe("");
+  });
+
+  it("rend le focus au titre en tête après un rafraîchissement de la bibliothèque", async () => {
     stubBlobUrls();
     const entry = await saveEdition(sample());
     const controls = makeControls();
@@ -176,7 +210,6 @@ describe("lecteur local", () => {
     await reader.open(entry);
 
     const updatedResume = resume.cloneNode() as HTMLButtonElement;
-    updatedResume.dataset.bookAction = "last";
     resume.replaceWith(updatedResume);
     controls.returnToLibrary.focus();
     controls.returnToLibrary.click();
@@ -196,7 +229,7 @@ describe("lecteur local", () => {
     });
     const read = vi.spyOn(storage, "readProgress").mockReturnValueOnce(pending);
     try {
-      const obsolete = reader.resume(older, "last");
+      const obsolete = reader.open(older);
       await vi.waitFor(() => expect(read.mock.calls[0]?.[0]).toBe(older.key));
       await reader.open(newer);
       finishReading({
@@ -209,6 +242,20 @@ describe("lecteur local", () => {
     } finally {
       read.mockRestore();
     }
+  });
+
+  it("opens a previously consulted book at the saved position when its title is clicked", async () => {
+    stubBlobUrls();
+    const entry = await saveEdition(sample());
+    await storage.updateProgress(entry.key, (state) => ({
+      state: { ...state, last: { fragmentId: "parent-b" } },
+    }));
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+
+    expect(controls.contents.textContent).toContain("Suite du parent.");
+    expect(controls.contents.textContent).not.toContain("Contenu propre.");
   });
 
   it("charge un fragment, affiche le sommaire paresseusement et suit l’ordre canonique", async () => {
@@ -224,10 +271,11 @@ describe("lecteur local", () => {
     expect(urls.create).toHaveBeenCalledTimes(1);
     expect(controls.previous.disabled).toBe(true);
     expect(controls.next.disabled).toBe(false);
-    const branch = controls.outline.querySelector("details")!;
+    const branch = controls.outline.querySelector(".outline-subsections")!;
     expect(branch.querySelectorAll("button")).toHaveLength(0);
-    branch.open = true;
-    branch.dispatchEvent(new Event("toggle"));
+    controls.outline
+      .querySelector<HTMLButtonElement>(".outline-disclosure")!
+      .click();
     expect(branch.querySelector(".outline-navigation")?.textContent).toBe(
       "Même titre",
     );
@@ -329,8 +377,10 @@ describe("lecteur local", () => {
     expect(controls.outline.querySelector("[aria-current]")).toBeNull();
     controls.outlinePanel.open = true;
     controls.outlinePanel.dispatchEvent(new Event("toggle"));
-    const branch = controls.outline.querySelector("details")!;
-    expect(branch.open).toBe(true);
+    const branch = controls.outline.querySelector<HTMLElement>(
+      ".outline-subsections",
+    )!;
+    expect(branch.hidden).toBe(false);
     expect(
       branch.querySelector(".outline-navigation")?.getAttribute("aria-current"),
     ).toBe("location");
@@ -545,9 +595,11 @@ describe("lecteur local", () => {
     controls.fontSize.dispatchEvent(new Event("change"));
     const release = await reader.prepareUpdate();
     expect(controls.panel.inert).toBe(true);
+    expect(controls.progress.toolbar.inert).toBe(true);
     expect(await readFontSize()).toBe(24);
     release();
     expect(controls.panel.inert).toBe(false);
+    expect(controls.progress.toolbar.inert).toBe(false);
     await marked;
     expect((await storage.readProgress(entry.key)).modes).toMatchObject({
       "@book": "read",

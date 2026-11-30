@@ -15,20 +15,21 @@ afterEach(() => {
 
 function mount(width = 1000) {
   document.body.innerHTML = `
-    <header id="site"></header>
+    <header id="site"><div id="toolbar"></div></header>
     <section id="reader">
-      <div id="toolbar"></div>
       <div id="layout"><div id="handle" tabindex="0" role="separator"></div></div>
     </section>`;
   const get = (id: string) => document.getElementById(id)!;
-  const reader = get("reader");
   const toolbar = get("toolbar");
   const layout = get("layout");
   const handle = get("handle");
   const siteHeader = get("site");
+  vi.spyOn(toolbar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 5, 600, 44),
+  );
   const rect = vi
-    .spyOn(toolbar, "getBoundingClientRect")
-    .mockReturnValue(new DOMRect(0, 50, 1000, 45));
+    .spyOn(siteHeader, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 0, 1000, 95));
   Object.defineProperty(layout, "clientWidth", { get: () => width });
   const capture = vi.fn<(id: number) => void>();
   const release = vi.fn<(id: number) => void>();
@@ -53,12 +54,12 @@ function mount(width = 1000) {
       disconnect = disconnect;
     },
   );
-  dispose = mountReaderSplit({ reader, toolbar, layout, handle, siteHeader });
+  const viewport = document.body;
+  dispose = mountReaderSplit({ viewport, layout, handle, siteHeader });
   const rendered = () =>
     layout.style.getPropertyValue("--reader-outline-width");
   return {
-    reader,
-    toolbar,
+    viewport,
     layout,
     handle,
     siteHeader,
@@ -75,7 +76,7 @@ function mount(width = 1000) {
       frame = undefined;
       next?.(0);
     },
-    setToolbarRect(value: DOMRect) {
+    setHeaderRect(value: DOMRect) {
       rect.mockReturnValue(value);
     },
   };
@@ -175,21 +176,21 @@ it.each(["pointercancel", "lostpointercapture"])(
   },
 );
 
-it("measures the toolbar position and height after scrolling and resizing", () => {
+it("mesure la hauteur du bandeau complet, y compris une éventuelle rangée d’alertes", () => {
   const ui = mount();
   expect(ui.observe.mock.calls.map(([element]) => element)).toEqual(
-    expect.arrayContaining([ui.siteHeader, ui.toolbar, ui.layout]),
+    expect.arrayContaining([ui.siteHeader, ui.layout]),
   );
-  const metric = (name: string) => ui.reader.style.getPropertyValue(name);
-  expect(metric("--reader-toolbar-height")).toBe("45px");
-  expect(metric("--reader-toolbar-bottom")).toBe("95px");
-  ui.setToolbarRect(new DOMRect(0, 28, 1000, 56));
+  const metric = (name: string) => ui.viewport.style.getPropertyValue(name);
+  expect(metric("--reader-header-height")).toBe("95px");
+  expect(metric("--reader-header-bottom")).toBe("95px");
+  ui.setHeaderRect(new DOMRect(0, 28, 1000, 56));
   window.dispatchEvent(new Event("scroll"));
   window.dispatchEvent(new Event("resize"));
   expect(window.requestAnimationFrame).toHaveBeenCalledTimes(1);
   ui.frame();
-  expect(metric("--reader-toolbar-height")).toBe("56px");
-  expect(metric("--reader-toolbar-bottom")).toBe("84px");
+  expect(metric("--reader-header-height")).toBe("56px");
+  expect(metric("--reader-header-bottom")).toBe("84px");
 });
 
 it("still resizes when browser storage access is denied", () => {

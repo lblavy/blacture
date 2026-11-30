@@ -11,6 +11,11 @@ import {
 } from "playwright-core";
 import { preview } from "vite";
 import {
+  addBookmarkHere,
+  bookmarkRows,
+  openBookmarks,
+} from "./bookmark-actions.ts";
+import {
   bookOpener,
   catalogueBook,
   chooseBookAction,
@@ -123,6 +128,7 @@ async function addReadingState(app: Page) {
   await settings.click();
   await app.getByRole("button", { name: "Passage suivant" }).click();
   await app.getByText(ending, { exact: true }).waitFor();
+  await addBookmarkHere(app, ending);
   await app.getByRole("button", { name: "Retour à la bibliothèque" }).click();
   await chooseBookAction(app, title, "Marquer comme lu");
   await recentBook(app, title).getByText("Terminé", { exact: true }).waitFor();
@@ -135,6 +141,8 @@ async function checkReadingState(app: Page) {
   assert.equal(await app.getByLabel("Taille du texte").inputValue(), "30");
   await expectSectionProgress(app, "Premier passage", /^Terminé$/u);
   await expectSectionProgress(app, "Deuxième passage", /^Terminé$/u);
+  await openBookmarks(app);
+  await bookmarkRows(app).filter({ hasText: ending }).waitFor();
 }
 
 test(

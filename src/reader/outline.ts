@@ -3,11 +3,6 @@ import type { ImportedSection } from "../import";
 import type { CatalogProgress } from "../storage";
 import { progressLabel } from "./progress-session";
 
-interface Branch {
-  disclosure: HTMLDetailsElement;
-  fill: () => void;
-}
-
 interface ProgressIndicators {
   check: HTMLButtonElement;
   mark: HTMLElement;
@@ -26,7 +21,7 @@ export function createOutline(
   const byId = new Map<string, ImportedSection>();
   const buttons = new Map<string, HTMLButtonElement>();
   const indicators = new Map<string, ProgressIndicators>();
-  const branches = new Map<string, Branch>();
+  const branches = new Map<string, () => void>();
   let current: string | undefined;
   let statuses: Readonly<
     Record<string, Pick<CatalogProgress, "status" | "percent">>
@@ -53,8 +48,10 @@ export function createOutline(
     children.set(section.parentId, group);
   }
 
-  function renderList(sections: ImportedSection[]) {
-    const list = document.createElement("ul");
+  function renderList(
+    sections: ImportedSection[],
+    list = document.createElement("ul"),
+  ) {
     for (const section of sections) list.append(renderSection(section));
     return list;
   }
@@ -70,10 +67,14 @@ export function createOutline(
     if (fragment) button.addEventListener("click", () => goTo(fragment));
     if (section.id === current) button.setAttribute("aria-current", "location");
     buttons.set(section.id, button);
-    item.append(renderEntry(section.id, title, button));
+    const entry = renderEntry(section.id, title, button);
+    item.append(entry);
     const subsections = children.get(section.id);
-    if (subsections?.length)
-      item.append(makeBranch(section.id, title, subsections));
+    if (subsections?.length) {
+      const { toggle, list } = makeBranch(section.id, title, subsections);
+      entry.prepend(toggle);
+      item.append(list);
+    }
     return item;
   }
 
@@ -131,22 +132,24 @@ export function createOutline(
     title: string,
     subsections: ImportedSection[],
   ) {
-    const disclosure = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Sous-sections";
-    summary.setAttribute("aria-label", `Sous-sections de ${title}`);
-    disclosure.append(summary);
-    let rendered = false;
-    function fill() {
-      if (rendered) return;
-      rendered = true;
-      disclosure.append(renderList(subsections));
+    const list = document.createElement("ul");
+    list.id = `outline-subsections-${branches.size}`;
+    list.className = "outline-subsections";
+    list.hidden = true;
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "outline-disclosure";
+    toggle.setAttribute("aria-label", `Sous-sections de ${title}`);
+    toggle.setAttribute("aria-controls", list.id);
+    toggle.setAttribute("aria-expanded", "false");
+    function setExpanded(expanded: boolean) {
+      if (expanded && !list.childElementCount) renderList(subsections, list);
+      list.hidden = !expanded;
+      toggle.setAttribute("aria-expanded", String(expanded));
     }
-    disclosure.addEventListener("toggle", () => {
-      if (disclosure.open) fill();
-    });
-    branches.set(id, { disclosure, fill });
-    return disclosure;
+    toggle.addEventListener("click", () => setExpanded(list.hidden === true));
+    branches.set(id, () => setExpanded(true));
+    return { toggle, list };
   }
 
   function revealCurrent() {
@@ -158,13 +161,7 @@ export function createOutline(
       id = byId.get(id)?.parentId
     )
       ancestors.add(id);
-    for (const id of Array.from(ancestors).reverse()) {
-      const branch = branches.get(id);
-      if (branch) {
-        branch.disclosure.open = true;
-        branch.fill();
-      }
-    }
+    for (const id of Array.from(ancestors).reverse()) branches.get(id)?.();
     const button = buttons.get(current);
     if (button) scrollEntryIntoView(container, button);
   }

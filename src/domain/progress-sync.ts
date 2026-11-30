@@ -21,6 +21,7 @@ export type ProgressEvent = EventIdentity &
   (
     | { readonly kind: "observe"; readonly samples: readonly ReadingSample[] }
     | { readonly kind: "migrate"; readonly samples: readonly ReadingSample[] }
+    | { readonly kind: "recover"; readonly samples: readonly ReadingSample[] }
     | {
         readonly kind: "mode";
         readonly scopeId: string;
@@ -91,18 +92,41 @@ export function mergeProgressEvents(
   index: ReadingIndex,
   events: readonly ProgressEvent[],
 ): ProgressState {
-  const samples: ReadingSample[] = [];
-  const migrations = new Map<string, ReadingSample>();
   const journal = uniqueEvents(events).sort(compareEvents);
-  let state = inheritedState(index, journal);
+  const migrations = new Map<string, ReadingSample>();
+  for (const event of journal)
+    if (event.kind === "migrate")
+      for (const sample of event.samples)
+        mergeMigratedSample(migrations, sample);
+  return applyReadingHistory(
+    index,
+    observeReadings(index, inheritedState(index, journal), [
+      ...migrations.values(),
+    ]),
+    journal,
+  );
+}
+
+function applyReadingHistory(
+  index: ReadingIndex,
+  initial: ProgressState,
+  journal: readonly ProgressEvent[],
+) {
+  let state = initial;
+  let samples: ReadingSample[] = [];
   for (const event of journal) {
     switch (event.kind) {
       case "observe":
         for (const sample of event.samples) samples.push(sample);
         break;
-      case "migrate":
-        for (const sample of event.samples)
-          mergeMigratedSample(migrations, sample);
+      case "recover":
+        state = observeReadings(
+          index,
+          observeReadings(index, state, samples),
+          event.samples,
+          true,
+        );
+        samples = [];
         break;
       case "mode":
         if (!event.inherited)
@@ -113,8 +137,7 @@ export function mergeProgressEvents(
         break;
     }
   }
-  // Inherited durations may already include readings from another replica.
-  return observeReadings(index, state, [...migrations.values(), ...samples]);
+  return observeReadings(index, state, samples);
 }
 
 function uniqueEvents(events: readonly ProgressEvent[]) {
@@ -145,23 +168,19 @@ function compareEvents(left: ProgressEvent, right: ProgressEvent) {
 function samePayload(left: ProgressEvent, right: ProgressEvent): boolean {
   if (isInheritedProgressEvent(left) !== isInheritedProgressEvent(right))
     return false;
-  switch (left.kind) {
-    case "observe":
-    case "migrate":
-      return (
-        right.kind === left.kind && sameSamples(left.samples, right.samples)
-      );
-    case "mode":
-      return (
-        right.kind === "mode" &&
-        left.scopeId === right.scopeId &&
-        left.mode === right.mode
-      );
-    case "visit":
-      return (
-        right.kind === "visit" && samePosition(left.position, right.position)
-      );
-  }
+  if ("samples" in left)
+    return (
+      "samples" in right &&
+      right.kind === left.kind &&
+      sameSamples(left.samples, right.samples)
+    );
+  if (left.kind === "mode")
+    return (
+      right.kind === "mode" &&
+      left.scopeId === right.scopeId &&
+      left.mode === right.mode
+    );
+  return right.kind === "visit" && samePosition(left.position, right.position);
 }
 
 function sameSamples(

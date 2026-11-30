@@ -6,9 +6,13 @@ import {
   bookActions,
   bookOpener,
   chooseImport,
+  chooseImportAction,
+  chooseRenamedEditionImport,
   chooseReplacement,
+  importChoice,
   recentBook,
 } from "./library-actions.ts";
+import { openOutline } from "./reader-actions.ts";
 
 const png =
   "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
@@ -101,22 +105,29 @@ async function expectGardenFragment(page: Page): Promise<void> {
   assert.equal(imageLoaded, true);
 }
 
-async function replacementMenuLayout(page: Page, title: string) {
+async function bookMenuLayout(page: Page, title: string) {
   const actions = page.getByLabel(`Actions pour ${title}`, { exact: true });
   await actions.click();
-  const replace = page.getByRole("button", {
-    name: "Remplacer l’édition",
+  assert.equal(
+    await actions
+      .locator("..")
+      .getByRole("button", { name: "Remplacer l’édition", includeHidden: true })
+      .count(),
+    0,
+  );
+  const exportBackup = actions.locator("..").getByRole("button", {
+    name: "Exporter la sauvegarde",
     exact: true,
   });
-  const layout = await replace.evaluate((button) => {
+  const layout = await exportBackup.evaluate((button) => {
     const label = document.createRange();
     label.selectNodeContents(button);
     const bounds = button.getBoundingClientRect();
     const viewport = document.documentElement.clientWidth;
     const actions = button.closest(".catalog-actions")!;
-    const resume = actions
+    const title = actions
       .closest("li")!
-      .querySelector(".catalog-resume button")!;
+      .querySelector(".catalog-entry button")!;
     const surface = getComputedStyle(button.parentElement!).backgroundColor;
     return {
       singleLine: label.getClientRects().length === 1,
@@ -124,24 +135,24 @@ async function replacementMenuLayout(page: Page, title: string) {
       noHorizontalOverflow: document.documentElement.scrollWidth <= viewport,
       distinctSurface:
         surface !== "rgba(0, 0, 0, 0)" &&
-        surface !== getComputedStyle(resume).backgroundColor,
+        surface !== getComputedStyle(title).backgroundColor,
       flatAction: getComputedStyle(button).borderTopWidth === "0px",
     };
   });
-  await replace.press("Escape");
-  await replace.waitFor({ state: "hidden" });
+  await exportBackup.press("Escape");
+  await exportBackup.waitFor({ state: "hidden" });
   assert.equal(
     await actions.evaluate((menu) => menu === document.activeElement),
     true,
   );
   await actions.press("Enter");
-  await replace.waitFor();
+  await exportBackup.waitFor();
   await actions.press("Shift+Tab");
-  await replace.waitFor({ state: "hidden" });
+  await exportBackup.waitFor({ state: "hidden" });
   return layout;
 }
 
-test("Chrome fits catalog actions in one desktop row and keeps the replacement menu readable", async (t) => {
+test("Chrome fits catalog actions in one desktop row and keeps the book menu and edition choices readable", async (t) => {
   const context = await browser.newContext({
     viewport: { width: 1024, height: 780 },
   });
@@ -172,16 +183,12 @@ test("Chrome fits catalog actions in one desktop row and keeps the replacement m
     .getByText("Un autre itinéraire commence ici.", { exact: true })
     .waitFor();
   await back.click();
-  await recentBook(page, next).waitFor();
-  await row.getByRole("button", { name: "Continuer ma progression" }).waitFor();
+  const recent = recentBook(page, next);
+  await recent.waitFor();
+  await row.waitFor();
+  assert.equal(await row.getByRole("button").count(), 1);
 
   const desktop = await row.evaluate((item) => {
-    const last = item
-      .querySelector('[data-book-action="last"]')!
-      .getBoundingClientRect();
-    const progress = item
-      .querySelector('[data-book-action="progress"]')!
-      .getBoundingClientRect();
     const menu = item.querySelector("summary")!.getBoundingClientRect();
     const title = item
       .querySelector('[data-book-action="open"]')!
@@ -189,15 +196,14 @@ test("Chrome fits catalog actions in one desktop row and keeps the replacement m
     const status = item
       .querySelector(".catalog-progress")!
       .getBoundingClientRect();
-    const center = last.top + last.height / 2;
+    const center = menu.top + menu.height / 2;
     return {
-      actionsAligned:
-        Math.abs(center - progress.top - progress.height / 2) < 2 &&
-        Math.abs(center - menu.top - menu.height / 2) < 2,
-      actionsFollowTitle:
-        last.left >= title.right - 1 &&
-        progress.left >= last.right &&
-        menu.left >= progress.right,
+      actionsFollowTitle: menu.left >= title.right - 1,
+      progressBesideTitle:
+        status.left >= title.right - 1 &&
+        Math.abs(
+          status.top + status.height / 2 - (title.top + title.height / 2),
+        ) <= 1,
       centeredBesideBook:
         center >= Math.min(title.top, status.top) &&
         center <= Math.max(title.bottom, status.bottom),
@@ -208,30 +214,39 @@ test("Chrome fits catalog actions in one desktop row and keeps the replacement m
           24,
     };
   });
-  const desktopMenu = await replacementMenuLayout(page, title);
+  const recentProgressBesideTitle = await recent.evaluate((card) => {
+    const title = card
+      .querySelector(".recent-reading-title")!
+      .getBoundingClientRect();
+    const status = card
+      .querySelector(".recent-reading-progress")!
+      .getBoundingClientRect();
+    return (
+      status.left >= title.right - 1 &&
+      status.top >= title.top &&
+      status.bottom <= title.bottom
+    );
+  });
+  assert.equal(recentProgressBesideTitle, true);
+  const desktopMenu = await bookMenuLayout(page, title);
   await page.setViewportSize({ width: 320, height: 640 });
-  const narrowMenu = await replacementMenuLayout(page, title);
+  const narrowMenu = await bookMenuLayout(page, title);
   const narrowActionsFit = await row.evaluate((item) => {
     const row = item.getBoundingClientRect();
-    const last = item
-      .querySelector('[data-book-action="last"]')!
+    const menu = item.querySelector("summary")!.getBoundingClientRect();
+    const title = item
+      .querySelector(".catalog-entry button")!
       .getBoundingClientRect();
-    const progress = item
-      .querySelector('[data-book-action="progress"]')!
-      .getBoundingClientRect();
-    const contained = [last, progress].every(
+    return [title, menu].every(
       ({ left, right }) => left >= row.left && right <= row.right,
-    );
-    return (
-      contained && (last.right <= progress.left || last.bottom <= progress.top)
     );
   });
   assert.deepEqual(
     { desktop, desktopMenu, narrowMenu, narrowActionsFit },
     {
       desktop: {
-        actionsAligned: true,
         actionsFollowTitle: true,
+        progressBesideTitle: true,
         centeredBesideBook: true,
         marginsReduced: true,
       },
@@ -253,16 +268,30 @@ test("Chrome fits catalog actions in one desktop row and keeps the replacement m
     },
   );
 
-  await chooseReplacement(
+  await selectMarkdown(
     page,
     title,
     Buffer.from(`${source}\n\nUn nouvel arbre borde le sentier.`),
-    true,
   );
+  const choice = importChoice(page);
+  await choice.waitFor();
+  assert.ok(
+    await choice.evaluate((dialog) => {
+      const bounds = dialog.getBoundingClientRect();
+      return (
+        bounds.left >= 0 &&
+        bounds.right <= innerWidth &&
+        dialog.scrollWidth <= dialog.clientWidth
+      );
+    }),
+  );
+  await chooseImportAction(page, "Remplacer l’édition");
   await expectImportMessage(page, /Ouvrage remplacé/iu);
   await book.click();
-  await page
-    .getByRole("button", { name: "Passage suivant", exact: true })
+  await (
+    await openOutline(page)
+  )
+    .getByRole("button", { name: "La forêt", exact: true })
     .click();
   await page
     .locator("#fragment-preview")
@@ -286,6 +315,78 @@ test("Chrome reopens a saved fragment and its image in a new offline tab", async
   await expectGardenFragment(offlinePage);
 });
 
+test("Chrome recognizes identical Markdown, creates a separate copy and replaces a renamed edition", async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await loadImportPage(page);
+  const title = "Carnet aux deux chemins";
+  const original = Buffer.from(
+    "# Chemin du lac\n\nUne barque traverse le lac.\n\n# Chemin des pins\n\nUne allée longe la pinède.",
+  );
+  const reader = page.locator("#reader");
+  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+
+  await selectMarkdown(page, title, original);
+  const before = await bookActions(page, title).getAttribute("data-book-key");
+  assert.ok(before);
+  await bookOpener(page, title).click();
+  const pins = (await openOutline(page)).getByRole("button", {
+    name: "Chemin des pins",
+    exact: true,
+  });
+  const selectedPins = pins.and(page.locator('[aria-current="location"]'));
+  await pins.click();
+  await selectedPins.waitFor();
+  await back.click();
+
+  await selectMarkdown(page, "Renommage du même fichier", original);
+  await reader.waitFor();
+  await selectedPins.waitFor();
+  await back.click();
+  assert.equal(
+    await bookActions(page, title).getAttribute("data-book-key"),
+    before,
+  );
+  assert.equal(await bookActions(page, "Renommage du même fichier").count(), 0);
+
+  await selectMarkdown(
+    page,
+    title,
+    Buffer.from("# Copie du lac\n\nUne autre barque se détache du quai."),
+  );
+  await chooseImportAction(page, "Créer une copie");
+  const copy = `${title} (copie)`;
+  const copyKey = await bookActions(page, copy).getAttribute("data-book-key");
+  assert.ok(copyKey && copyKey !== before);
+  await bookOpener(page, copy).click();
+  await reader
+    .getByText("Une autre barque se détache du quai.", { exact: true })
+    .waitFor();
+  await back.click();
+
+  await chooseRenamedEditionImport(page, {
+    name: "Révision renommée.md",
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Chemin révisé\n\nLe sentier franchit la jetée."),
+  });
+  await importChoice(page)
+    .getByLabel("Ouvrage à remplacer")
+    .selectOption({ label: title });
+  await chooseImportAction(page, "Remplacer l’édition");
+  await expectImportMessage(page, /Ouvrage remplacé/iu);
+  await bookOpener(page, title).click();
+  await reader
+    .getByText("Le sentier franchit la jetée.", { exact: true })
+    .waitFor();
+  await back.click();
+  assert.equal(
+    await bookActions(page, copy).getAttribute("data-book-key"),
+    copyKey,
+  );
+  assert.equal(await bookActions(page, "Révision renommée").count(), 0);
+});
+
 test("Chrome imports a fresh Markdown file from one picker after launching the PWA shell offline", async (t) => {
   const context = await browser.newContext();
   t.after(() => context.close());
@@ -302,7 +403,12 @@ test("Chrome imports a fresh Markdown file from one picker after launching the P
   await page.waitForFunction(
     () => !navigator.onLine && navigator.serviceWorker.controller !== null,
   );
-  assert.equal(await page.getByLabel("Fichier Markdown").isVisible(), false);
+  const file = page.getByLabel("Fichier à importer");
+  assert.equal(await file.isVisible(), false);
+  assert.match(
+    (await file.getAttribute("accept")) ?? "",
+    /\.md[^.].*\.blacture/iu,
+  );
   await importSyntheticGarden(page);
   await expectGardenFragment(page);
 });
@@ -319,12 +425,6 @@ test("Chrome dismisses settings by keyboard, close button and backdrop on wide a
   const trigger = page.getByRole("button", { name: "Paramètres", exact: true });
   await trigger.focus();
   assert.equal(await page.locator("#persistence-status").isVisible(), false);
-  assert.equal(
-    await page
-      .getByText("Restaurer une sauvegarde", { exact: true })
-      .isVisible(),
-    false,
-  );
   const panel = page.getByRole("dialog", { name: "Paramètres" });
   await page.keyboard.press("Enter");
   await panel.waitFor();
@@ -340,10 +440,8 @@ test("Chrome dismisses settings by keyboard, close button and backdrop on wide a
     await panel.evaluate((node) => node.scrollWidth <= node.clientWidth),
   );
   assert.equal(
-    await panel
-      .getByText("Restaurer une sauvegarde", { exact: true })
-      .isVisible(),
-    true,
+    await panel.getByText("Restaurer une sauvegarde", { exact: true }).count(),
+    0,
   );
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
@@ -451,9 +549,7 @@ test("Chrome highlights the last local consultation and resumes the revised titl
   await offlineLatest.getByText(morning, { exact: true }).waitFor();
   await catalogBook(offline, evening).waitFor();
   assert.equal(await catalogBook(offline, morning).count(), 0);
-  await offlineLatest
-    .getByRole("button", { name: "Continuer ma progression", exact: true })
-    .waitFor();
+  assert.equal(await offlineLatest.getByRole("button").count(), 1);
   const actions = bookActions(offline, morning);
   await actions.tap();
   const exportBackup = actions
@@ -463,9 +559,7 @@ test("Chrome highlights the last local consultation and resumes the revised titl
   const bounds = await exportBackup.boundingBox();
   assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
   await exportBackup.press("Escape");
-  await offlineLatest
-    .getByRole("button", { name: "Reprendre la dernière consultation" })
-    .tap();
+  await bookOpener(offline, morning).tap();
   const article = offline.locator("#fragment-preview");
   await article.getByText(passage, { exact: true }).waitFor();
   await article.getByText(addition, { exact: true }).waitFor();
@@ -483,10 +577,7 @@ test("Chrome rejects a standalone HTML file even when the chooser filter is bypa
     mimeType: "text/html",
     buffer: Buffer.from("<h1>Document HTML</h1>\n\n<p>Texte synthétique.</p>"),
   });
-  await expectImportMessage(
-    page,
-    /sélectionne un fichier Markdown \(\.md ou \.markdown\)/iu,
-  );
+  await expectImportMessage(page, /fichier Markdown|format.*pris en charge/iu);
   await page.reload();
   await catalogBook(page, "Jardin synthétique").waitFor();
   assert.equal(

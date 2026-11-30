@@ -8,7 +8,6 @@ import {
   exportEdition,
   indexFromBook,
   listBooks,
-  LocalCopyRemovedError,
   readDriveBinding,
   readDriveProgressCursor,
   readDriveSelections,
@@ -18,13 +17,15 @@ import {
   readProgressJournal,
   readRestoredProgressJournals,
   readReadingIndex,
-  readRemovedDriveCopies,
   saveEdition,
   trackDriveEdition,
   writeDriveProgressCursor,
   writeDriveTicket,
+  WorkDeletedError,
   type CatalogEntry,
 } from "../storage";
+import { createDriveBookmarkSync } from "./drive-bookmarks";
+import { createDriveLibraryStateSync } from "./drive-library-state";
 import {
   createDriveTransport,
   DriveHttpError,
@@ -93,7 +94,7 @@ interface InstallOptions {
 interface RemoteSyncContext {
   files: DriveFile[];
   local: ReadonlyMap<string, CatalogEntry>;
-  removed: ReadonlyMap<string, string>;
+  deleted: ReadonlySet<string>;
   options: AutomaticSyncOptions;
   result: DriveSyncResult;
   unresolved: Set<string>;
@@ -122,6 +123,9 @@ function resourceFiles(files: readonly DriveFile[]) {
 }
 
 export function createDriveLibrary(drive: Transport = createDriveTransport()) {
+  const syncBookmarks = createDriveBookmarkSync(drive, transferStore);
+  const syncLibraryChanges = createDriveLibraryStateSync(drive, transferStore);
+  const verifiedEditionWorks = new Map<string, string>();
   const knownRevisionLinks = new Map<
     string,
     { predecessorHash: string; sourceHash: string }
@@ -192,7 +196,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   ) {
     const editions = new Map<string, DriveFile>();
     for (const file of files) {
-      const identity = `${file.editionHash}:${file.digest}`;
+      const identity = editionIdentity(file);
       if (
         file.kind === "edition" &&
         file.editionHash &&
@@ -371,11 +375,14 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     await bindDriveAccount(connection.accountId);
     const scope = await editionDigest(key);
     const files = await drive.list(connection.auth);
+    const deleted = await syncLibraryChanges(connection, files);
+    if (deleted.has(workIdentity(key))) throw new WorkDeletedError();
     if (progressOnly && !editionFiles(files, scope).length)
       throw new Error("L’ouvrage associé manque dans Google Drive.");
     if (!progressOnly) await publishEdition(connection, key, scope, files);
     const fingerprint = await pullProgress(connection, key, scope, files);
     await pushProgress(connection, key, scope, fingerprint);
+    await syncBookmarks(connection, workIdentity(key), files);
   }
 
   async function readDriveBook(
@@ -470,8 +477,13 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     );
     if (!file?.editionHash)
       throw new Error("Cet ouvrage est absent de Google Drive.");
+    const deleted = await syncLibraryChanges(connection, files);
+    const deletedScopes = await deletedEditionScopes([file], deleted);
+    if (deletedScopes.has(file.editionHash)) throw new WorkDeletedError();
     const { key, pkg, scope } = await readPackage(auth, file);
+    if (deleted.has(pkg.manifest.workId)) throw new WorkDeletedError();
     const existing = await readManifest(key, auth.signal);
+    let adopted = false;
     if (existing) {
       const current = encoder.encode(
         encodeEditionPackage(await exportEdition(key, auth.signal)),
@@ -480,11 +492,13 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         throw new Error(
           "Une copie locale de cette édition possède un autre rendu.",
         );
-    } else if (
-      await installDriveEdition(auth, pkg, files, { confirmReplacement })
-    )
-      return key;
-    await pullProgress(connection, key, scope, files);
+    } else {
+      adopted = await installDriveEdition(auth, pkg, files, {
+        confirmReplacement,
+      });
+    }
+    if (!adopted) await pullProgress(connection, key, scope, files);
+    await syncBookmarks(connection, pkg.manifest.workId, files);
     return key;
   }
 
@@ -500,6 +514,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         "La clé de l’ouvrage ne correspond pas au fichier Google Drive.",
       );
     await verifyRevisionMetadata(file, pkg.manifest);
+    verifiedEditionWorks.set(editionIdentity(file), pkg.manifest.workId);
     return { key, pkg, scope };
   }
 
@@ -523,6 +538,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       await trackDriveEdition(connection.accountId, key);
     }
     await syncEditionProgress(connection, key, scope, files, localChanged);
+    await syncBookmarks(connection, workIdentity(key), files, localChanged);
   }
 
   async function syncEditionProgress(
@@ -549,12 +565,12 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     file: DriveFile,
     context: RemoteSyncContext,
   ) {
-    const { files, local, removed, options, result } = context;
+    const { files, local, deleted, options, result } = context;
     const { auth, accountId } = connection;
     const { key, pkg, scope } = await readPackage(auth, file);
     const { workId, replacesEditionId } = pkg.manifest;
     const current = local.get(workId);
-    if (removed.has(workId) || current?.key === key) return;
+    if (deleted.has(workId) || current?.key === key) return;
     if (
       remoteConflict(file, workId, replacesEditionId, context) ||
       (current && !(await isDirectSuccessor(file, current)))
@@ -570,6 +586,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     });
     markLocalChanged(result, options);
     if (!adopted) await pullProgress(connection, key, scope, files);
+    await syncBookmarks(connection, workId, files);
   }
 
   function remoteConflict(
@@ -587,19 +604,43 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     );
   }
 
+  async function deletedEditionScopes(
+    resolved: readonly DriveFile[],
+    deleted: ReadonlySet<string>,
+  ) {
+    const scopes = new Set<string>();
+    for (const workId of deleted) {
+      const initialEdition = /^work-([a-f0-9]{64})$/u.exec(workId)?.[1];
+      if (initialEdition)
+        scopes.add(
+          await editionDigest(JSON.stringify([workId, initialEdition])),
+        );
+    }
+    for (const file of resolved) {
+      const workId = verifiedEditionWorks.get(editionIdentity(file));
+      if (workId && deleted.has(workId)) scopes.add(file.editionHash!);
+    }
+    return scopes;
+  }
+
   async function synchronizeAll(
     connection: ConnectedDrive,
     options: AutomaticSyncOptions = {},
   ): Promise<DriveSyncResult> {
     const { auth, accountId } = connection;
     await bindDriveAccount(accountId);
-    const [entries, trackedKeys, removed, files] = await Promise.all([
+    const result: DriveSyncResult = { changed: false, conflicts: 0 };
+    const files = await drive.list(auth);
+    const deleted = await syncLibraryChanges(connection, files, () =>
+      markLocalChanged(result, options),
+    );
+    const [catalog, trackedKeys] = await Promise.all([
       listBooks(),
       readDriveSelections(accountId),
-      readRemovedDriveCopies(),
-      drive.list(auth),
     ]);
-    const result: DriveSyncResult = { changed: false, conflicts: 0 };
+    const entries = catalog.filter(
+      ({ key }) => !deleted.has(workIdentity(key)),
+    );
     const tracked = new Set(trackedKeys);
     const localHashes = new Set<string>();
     for (const { key } of entries) {
@@ -611,19 +652,17 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         ),
       );
     }
-    const removedHashes = new Set(
-      await Promise.all(Array.from(removed.values(), editionDigest)),
-    );
+    const resolved = await resolvedEditions(auth, files);
     const plan = automaticDriveEditions(
-      await resolvedEditions(auth, files),
+      resolved,
       localHashes,
-      removedHashes,
+      await deletedEditionScopes(resolved, deleted),
     );
     result.conflicts = plan.conflicts;
     const context: RemoteSyncContext = {
       files,
       local: new Map(entries.map((entry) => [workIdentity(entry.key), entry])),
-      removed,
+      deleted,
       options,
       result,
       unresolved: new Set(),
@@ -675,6 +714,10 @@ function remoteProgressSignature(files: DriveFile[], scope: string) {
 
 function workIdentity(key: string) {
   return (JSON.parse(key) as [string, string])[0];
+}
+
+function editionIdentity(file: DriveFile) {
+  return `${file.editionHash}:${file.digest}`;
 }
 
 function matchesReview(
@@ -730,7 +773,7 @@ async function independently(
     )
       throw error;
     if (
-      error instanceof LocalCopyRemovedError ||
+      error instanceof WorkDeletedError ||
       error instanceof ReplacementDeferred
     )
       return true;

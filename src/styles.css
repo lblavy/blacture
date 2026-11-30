@@ -24,9 +24,12 @@
 }
 
 body {
-  --alerts-offset: 0rem;
+  --page-gutter: clamp(0.65rem, 1.4vw, 1.25rem);
+  --reader-header-height: 3.25rem;
+  --reader-header-bottom: var(--reader-header-height);
+  --reader-pane-height: max(0px, calc(100dvh - var(--reader-header-bottom)));
   margin: 0 auto;
-  padding: 1rem clamp(0.65rem, 1.4vw, 1.25rem) 3rem;
+  padding: 1rem var(--page-gutter) 3rem;
 }
 
 body:has(#reader:not([hidden])) {
@@ -139,24 +142,16 @@ body:has(#reader:not([hidden])) {
   white-space: nowrap;
 }
 
-body:has(#reader:not([hidden])):has(#notifications:not([hidden])) {
-  --alerts-offset: max(2.875rem, var(--site-header-height, 0px));
-}
-
-body:has(#reader:not([hidden])) .site-header:has(#notifications:not([hidden])) {
+body:has(#reader:not([hidden])) .site-header {
   position: sticky;
-  z-index: 2;
   top: 0;
-  min-height: 2.875rem;
-  justify-content: flex-end;
-  padding: 0;
+  row-gap: 0.25rem;
+  padding-block: 0.25rem;
   background: var(--paper);
 }
 
-body:has(#reader:not([hidden]))
-  .site-header:has(#notifications:not([hidden]))
-  :is(h1, #install-status, #offline-status) {
-  display: none;
+body:has(#reader:not([hidden])) .site-status {
+  margin-inline-start: auto;
 }
 
 .site-header h1 {
@@ -228,7 +223,33 @@ body:has(#reader:not([hidden]))
 .library-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.45rem;
+}
+
+#import-edition {
+  color: var(--accent);
+  background: transparent;
+  border-color: transparent;
+  font-size: 0.875rem;
+}
+
+#import-edition:not(:disabled):hover {
+  background: var(--subtle);
+}
+
+.import-edition-compact {
+  display: none;
+}
+
+@media (width < 34rem) {
+  .import-edition-wide {
+    display: none;
+  }
+
+  .import-edition-compact {
+    display: inline;
+  }
 }
 
 #library-settings {
@@ -257,7 +278,7 @@ body:has(#reader:not([hidden])) #library-settings {
 
 .recent-reading::before {
   content: "";
-  grid-row: 1 / span 4;
+  grid-row: 1 / span 2;
   align-self: center;
   width: clamp(3.05rem, 8vw, 4.25rem);
   aspect-ratio: 3 / 4;
@@ -298,32 +319,16 @@ body:has(#reader:not([hidden])) #library-settings {
   overflow-wrap: anywhere;
 }
 
-.recent-reading > button.recent-reading-title {
-  justify-self: start;
+.recent-reading button.recent-reading-title {
   padding: 0;
   border: 0;
   background: transparent;
   text-align: start;
 }
 
-.recent-reading > button.recent-reading-title:hover {
+.recent-reading button.recent-reading-title:hover {
   color: var(--accent);
   text-decoration: underline;
-}
-
-.recent-reading-actions,
-.catalog-resume {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.recent-reading-actions {
-  margin-top: 0.3rem;
-}
-
-.recent-reading-resume {
-  font-weight: 600;
 }
 
 .catalog-list:has(#catalog:empty) {
@@ -383,8 +388,16 @@ body:has(#reader:not([hidden])) #library-settings {
   overflow-wrap: anywhere;
 }
 
+.catalog-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.5rem;
+}
+
 #catalog .catalog-entry > button {
   min-width: 0;
+  width: auto;
   padding: 0.42rem 0.55rem;
   border-color: transparent;
   color: var(--ink);
@@ -481,34 +494,17 @@ body:has(#reader:not([hidden])) #library-settings {
 }
 
 .catalog-progress {
-  display: block;
-  padding: 0 0.55rem 0.3rem;
+  padding-inline: 0.55rem;
   color: var(--muted);
 }
 
-#catalog .catalog-resume button {
-  width: auto;
-}
-
-.catalog-resume {
-  grid-column: 1 / -1;
-  padding: 0 0.55rem 0.45rem;
+.catalog-progress,
+.recent-reading-progress {
+  white-space: nowrap;
 }
 
 @media (min-width: 48rem) {
-  #catalog > li {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
-  .catalog-resume {
-    grid-column: 2;
-    grid-row: 1;
-    flex-wrap: nowrap;
-    padding: 0;
-  }
-
-  .catalog-actions {
-    grid-column: 3;
+  #catalog > li > .catalog-actions {
     align-self: center;
   }
 }
@@ -538,7 +534,7 @@ body:has(#reader:not([hidden])) #library-settings {
   font-size: 0.85rem;
 }
 
-#settings-dialog {
+:is(#settings-dialog, #import-choice-dialog) {
   width: min(calc(100% - 2rem), 42rem);
   max-height: min(90dvh, 48rem);
   padding: 0 clamp(1rem, 4vw, 2rem) 1.5rem;
@@ -548,8 +544,32 @@ body:has(#reader:not([hidden])) #library-settings {
   background: var(--warm-white);
 }
 
-#settings-dialog::backdrop {
+:is(#settings-dialog, #import-choice-dialog)::backdrop {
   background: #262a2559;
+}
+
+#import-choice-dialog {
+  width: min(calc(100% - 2rem), 32rem);
+  padding-block-start: 1rem;
+}
+
+#import-choice-dialog h2 {
+  margin: 0;
+  font-size: 1.3rem;
+}
+
+#import-choice-dialog label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-weight: 600;
+}
+
+#import-choice-target {
+  width: 100%;
+}
+
+#import-choice-dialog .actions {
+  justify-content: flex-end;
 }
 
 .settings-heading {
@@ -595,17 +615,28 @@ body:has(#reader:not([hidden])) #library-settings {
   margin-inline: 0.85rem;
 }
 
-#backup-panel > .actions {
-  margin-block: 0.65rem;
-}
-
 #drive-status {
   color: var(--ink);
   font-weight: 600;
 }
 
-.storage-settings #backup-status:empty {
-  margin-block: 0;
+#drive-auto-reconnect-setting > label {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+#drive-auto-reconnect {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+#drive-auto-reconnect-help {
+  margin: 0 0 0 1.65rem;
+  font-size: 0.875rem;
 }
 
 #persistence-status {
@@ -618,43 +649,11 @@ body:has(#reader:not([hidden])) #library-settings {
   display: none;
 }
 
-:is(.library, #settings-dialog) :is(button, select, input[type="file"]) {
+:is(.library, #settings-dialog, #import-choice-dialog)
+  :is(button, select, input[type="file"]) {
   min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
-}
-
-#settings-dialog input[type="file"] {
-  width: min(100%, 25rem);
-  min-height: 2.75rem;
-  padding: 0.25rem;
-  border: 1px solid var(--border);
-  border-radius: 0.35rem;
-  color: var(--muted);
-  background: var(--paper);
-  font: inherit;
-}
-
-#settings-dialog input[type="file"]::file-selector-button {
-  min-height: 2rem;
-  margin-inline-end: 0.45rem;
-  padding: 0.25rem 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: 0.25rem;
-  color: var(--accent);
-  background: var(--warm-white);
-  font: inherit;
-  cursor: pointer;
-}
-
-.storage-settings .actions > label {
-  flex: 1 0 100%;
-  color: var(--accent);
-  font-weight: 550;
-}
-
-.storage-settings .actions > select {
-  width: min(100%, 25rem);
 }
 
 #import-progress {
@@ -749,21 +748,18 @@ input:focus-visible {
 }
 
 .reader-toolbar {
-  position: sticky;
-  top: var(--alerts-offset);
-  z-index: 1;
+  display: none;
+  flex: 1 0 auto;
+  flex-wrap: nowrap;
   gap: 0.4rem;
-  padding: 0.4rem 0;
-  background: var(--paper);
-  border-bottom: 1px solid var(--border);
+}
+
+body:has(#reader:not([hidden])) .reader-toolbar {
+  display: flex;
 }
 
 .reader {
-  --reader-pane-height: max(
-    0px,
-    calc(100dvh - var(--reader-toolbar-bottom, var(--reader-scroll-offset)))
-  );
-  --reader-scroll-offset: calc(6rem + var(--alerts-offset));
+  --reader-scroll-offset: calc(var(--reader-header-height) + 0.25rem);
 }
 
 .reader-back-wide {
@@ -796,11 +792,22 @@ input:focus-visible {
   margin-inline-end: 0.45rem;
 }
 
+#reader-bookmarks > summary::before {
+  content: "";
+  display: inline-block;
+  inline-size: 0.85rem;
+  block-size: 1rem;
+  vertical-align: -0.1rem;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 75%, 0 100%);
+}
+
 .reader-toolbar > details[open] > summary {
   background: var(--subtle);
 }
 
 .reader-settings-panel,
+.reader-bookmarks-panel,
 .reader-toolbar > .reader-outline > nav {
   position: absolute;
   top: calc(100% + 0.25rem);
@@ -812,7 +819,8 @@ input:focus-visible {
   box-shadow: 0 0.4rem 1rem #262a251f;
 }
 
-.reader-settings-panel {
+.reader-settings-panel,
+.reader-bookmarks-panel {
   inset-inline-end: 0;
   max-height: min(
     65dvh,
@@ -823,14 +831,87 @@ input:focus-visible {
   overscroll-behavior: contain;
 }
 
+.reader-bookmarks-panel {
+  display: grid;
+  gap: 0.5rem;
+}
+
+#reader-continue {
+  color: var(--accent);
+  font-weight: 650;
+  text-align: start;
+}
+
+#reader-bookmark-status {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+#reader-bookmark-status:empty,
+#reader-bookmark-target:empty,
+#reader-bookmark-list:empty {
+  display: none;
+}
+
+#reader-bookmark-here {
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+#reader-bookmark-here-label {
+  font-weight: 600;
+}
+
+#reader-bookmark-target {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+#reader-bookmark-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#reader-bookmark-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.35rem;
+}
+
+.bookmark-open {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.bookmark-open :is(small, span) {
+  color: var(--muted);
+}
+
+.bookmark-delete {
+  min-width: 2.75rem;
+  padding: 0;
+  color: var(--accent);
+  font-size: 1.25rem;
+}
+
 .reader-settings-panel .reader-size {
   justify-content: space-between;
 }
 
 .reader-toolbar > .reader-outline > #reader-toc {
-  top: 100%;
-  inset-inline-start: 0;
-  inline-size: 100%;
+  position: fixed;
+  inset-block-start: var(--reader-header-bottom);
+  inset-inline: var(--page-gutter);
+  inline-size: auto;
   block-size: var(--reader-pane-height);
   padding: 0.2rem 0.3rem max(0.3rem, env(safe-area-inset-bottom));
 }
@@ -880,27 +961,26 @@ input:focus-visible {
   border-inline-start: 1px solid var(--border);
 }
 
-#reader-toc li {
-  position: relative;
-}
-
 .outline-entry {
+  --outline-reset-width: 0px;
   display: grid;
-  grid-template-columns: var(--outline-control-size) minmax(0, 1fr);
-}
-
-.outline-entry:has(+ details) {
-  padding-inline-end: var(--outline-control-size);
+  grid-template-columns:
+    repeat(2, var(--outline-control-size)) minmax(0, 1fr)
+    var(--outline-reset-width);
+  align-items: start;
 }
 
 .outline-entry:has(> .outline-reset-mode:not([hidden])) {
-  grid-template-columns: var(--outline-control-size) minmax(0, 1fr) var(
-      --outline-control-size
-    );
+  --outline-reset-width: var(--outline-control-size);
 }
 
 #reader-toc
-  :is(.outline-navigation, .outline-progress-toggle, .outline-reset-mode) {
+  :is(
+    .outline-navigation,
+    .outline-disclosure,
+    .outline-progress-toggle,
+    .outline-reset-mode
+  ) {
   width: 100%;
   min-height: var(--outline-control-size);
   border-color: transparent;
@@ -915,6 +995,7 @@ input:focus-visible {
 
 #reader-toc .outline-progress-toggle {
   display: grid;
+  grid-column: 2;
   place-items: center;
   padding: 0;
 }
@@ -965,36 +1046,23 @@ input:focus-visible {
   font-weight: 600;
 }
 
-#reader-toc details > summary {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
+#reader-toc .outline-disclosure {
   display: grid;
-  width: var(--outline-control-size);
-  height: var(--outline-control-size);
   place-items: center;
   padding: 0;
-  border-radius: 0.3rem;
   color: var(--muted);
-  font-size: 0;
-  list-style: none;
 }
 
-#reader-toc details > summary::before {
+.outline-disclosure::before {
   content: "";
-  width: 0.35rem;
-  height: 0.35rem;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(-45deg);
+  width: 0.55rem;
+  height: 0.55rem;
+  background-color: currentColor;
+  clip-path: polygon(20% 0, 92% 50%, 20% 100%);
 }
 
-#reader-toc details[open] > summary::before {
-  transform: rotate(45deg);
-}
-
-#reader-toc details > summary:hover {
-  background: var(--subtle);
+.outline-disclosure[aria-expanded="true"]::before {
+  transform: rotate(90deg);
 }
 
 @media (pointer: coarse) {
@@ -1008,6 +1076,11 @@ input:focus-visible {
 }
 
 @media (forced-colors: active) {
+  .outline-disclosure::before {
+    background-color: ButtonText;
+    forced-color-adjust: none;
+  }
+
   .outline-progress-mark {
     --outline-progress-color: CanvasText;
     forced-color-adjust: none;
@@ -1097,28 +1170,14 @@ input:focus-visible {
     padding-block-start: 0;
   }
 
-  body:has(#reader:not([hidden]))
-    .site-header:not(
-      :has(
-        :is(#update, #install-app, #notifications):not([hidden]),
-        #offline-status[data-error]
-      )
-    ) {
+  body:has(#reader:not([hidden])) .site-header h1 {
     display: none;
-  }
-
-  .reader {
-    --reader-scroll-offset: calc(3.25rem + var(--alerts-offset));
   }
 
   .reader-sheet > h2 {
     margin-block: 0.75rem 0.25rem;
     color: var(--muted);
     font-size: 1rem;
-  }
-
-  .reader-toolbar {
-    padding-block: 0;
   }
 
   .reader-toolbar > button,
@@ -1176,7 +1235,7 @@ input:focus-visible {
   .reader-layout > .reader-outline,
   #reader-split {
     position: sticky;
-    top: calc(var(--alerts-offset) + var(--reader-toolbar-height, 4.3rem));
+    top: var(--reader-header-height);
   }
 
   .reader-layout > .reader-outline[open],

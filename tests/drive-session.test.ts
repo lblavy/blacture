@@ -135,6 +135,20 @@ it("requests only drive.file synchronously and drops expired credentials", async
   expect(session.active()).toBeUndefined();
 });
 
+it("bounds an automatic request and ignores a late grant", async () => {
+  vi.useFakeTimers();
+  const gis = installGis();
+  const session = createDriveSession(clientId);
+  const finished = vi.fn();
+  const result = session.authorize("none").then(finished);
+  expect(gis.requestAccessToken).toHaveBeenCalledWith({ prompt: "none" });
+  await vi.advanceTimersByTimeAsync(8_000);
+  expect(finished).toHaveBeenCalledWith({ kind: "popup-unavailable" });
+  gis.configuration().callback(granted);
+  expect(session.active()).toBeUndefined();
+  await result;
+});
+
 it.each(
   [
     { ...granted, error: "access_denied" },

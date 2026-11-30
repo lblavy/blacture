@@ -479,7 +479,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ## B09 — Reprise et signets dans le lecteur (F06, F13, F14)
 
-**Statut : Prêt à démarrer après le push de B08.** Parcours validé par le propriétaire le 29 novembre 2026. Effort S pour déplacer les commandes de reprise, M à L pour les signets personnels avec Drive, sauvegarde et changement d’édition. Le checkpoint groupé vérifie les parcours de B08 et B09 sur les appareils réels.
+**Statut : Implémenté, candidat prêt pour le checkpoint groupé.** Parcours validé par le propriétaire le 29 novembre 2026. B08 est sur `main` au commit `fa9c811`. Effort S pour déplacer les commandes de reprise, M à L pour les signets personnels avec Drive, sauvegarde et changement d’édition. Le checkpoint groupé vérifie les parcours de B08 et B09 sur les appareils réels.
 
 - La bibliothèque ouvre l’ouvrage en cliquant sur son titre, à la dernière consultation ou au début lors du premier accès. Le menu de l’ouvrage reste accessible dans la liste et sur la carte du haut.
 - L’icône **Signets** de la barre du lecteur donne accès à **Continuer ma lecture**, calculé à partir du premier passage non lu dans l’ordre du livre. Le panneau indique **Ouvrage terminé** quand le parcours est complet.
@@ -488,10 +488,78 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Acceptation.** Après relecture d’un chapitre antérieur, le titre ouvre la dernière consultation et le signet automatique ouvre le premier passage non lu. Créer, retrouver, ouvrir et supprimer un signet hors ligne sur Windows et Android, vérifier sa conservation après relance et sauvegarde, et vérifier que la suppression se propage après reconnexion entre deux appareils. Un changement d’édition préserve les repères dont l’ancre reste identifiable et signale les autres.
 
+**Vérifications.** `npm.cmd run quality` passe avec 520 tests, 95,48 % de couverture des lignes, 87,67 % des branches et zéro clone. La QA indépendante passe les 34 scénarios Chrome, dont le choix distinct des deux reprises, les signets hors ligne, la restauration, le remplacement d’édition et Drive simulé dans les deux sens. Un essai complémentaire retrouve le signet dans la PWA Windows après relance dans un nouveau processus Chrome avec le serveur arrêté. La revue du stockage et du transport a conduit à isoler strictement la portée des signets et à borner l’union des instantanés avant mise en cache. La revue du lecteur a amélioré la description accessible des commandes. Gitleaks ne signale aucun secret.
+
+**Candidat et suite.** Le ZIP `work/b09-checkpoint/blacture-b09-signets.zip` contient 13 fichiers statiques vérifiés par empreinte, 326 598 octets, bundle `app-B5I-5BH7.js`. Le panneau Signets a été contrôlé à 320 et 1 100 px. Après publication par le propriétaire, réaliser le checkpoint commun Windows et Android avec un ouvrage déjà présent. Vérifier la lecture et les renvois, puis la reprise et une création suivie d’une suppression de signet hors ligne et synchronisée. Android physique et Drive réel attendent ce checkpoint.
+
+**Retouches du checkpoint.** L’état de lecture s’aligne à droite du titre sur la carte et dans la liste lorsque la largeur le permet. L’extrait du passage visé est intégré au bouton d’ajout ou de retrait du signet. `npm.cmd run quality` passe avec 520 tests. Les 34 scénarios Chrome passent en séquentiel, dont les deux régressions reproduites avant correction. Le ZIP cumulatif `work/b09-checkpoint/blacture-b09-interface.zip` contient 13 fichiers vérifiés, 326 672 octets, bundle `app-D7W_2eYT.js`. Le panneau a été revérifié à 320 et 1 100 px sur ce build.
+
+**Reconnexion Drive au choix de l’utilisateur.** La case **Tenter automatiquement la reconnexion à l’ouverture** est décochée par défaut et mémorisée sur cet appareil. Le texte explique le choix, le geste prévu par Google et le recours au bouton manuel en cas de refus du navigateur. La tentative utilise `prompt: "none"` une fois par chargement et vérifie le compte déjà associé et le maintien du choix avant de reprendre la synchronisation. La QA simule succès, popup bloquée, geste exigé, décochage et déconnexion. La revue OAuth couvre aussi le mauvais compte, le callback tardif et la révocation en cours. Dans un Chrome isolé avec le bloqueur actif, la sonde locale constate un refus à l’ouverture automatique et un succès au clic. Le comportement de Google réel reste au checkpoint. Effort S, risque moyen sur l’autorisation.
+
+**Bandeau commun du lecteur.** La marque et les commandes partagent une rangée en vue large. La barre à icônes garde ses commandes à 320 px. Le sommaire se cale au bas de l’en-tête mesuré, y compris après redimensionnement. Le libellé de succès du cache hors ligne disparaît. La préparation, les erreurs et les mises à jour restent visibles. Sur le build de publication, la hauteur à 1 315 px passe de 110 à 53 px. La QA et la contre-revue couvrent le focus, le repli des panneaux, les alertes et le sommaire jusqu’au bas de la fenêtre. Effort S.
+
+**Candidat cumulatif.** `npm.cmd run quality` passe avec 526 tests, 95,54 % de couverture des lignes, 87,84 % des branches et zéro clone. Les 36 scénarios Chrome de la QA indépendante passent en séquentiel, dont Drive simulé et la relance hors ligne de la PWA Windows. Gitleaks ne signale aucun secret. Le ZIP `work/b09-checkpoint/blacture-b09-bandeau-drive.zip` contient 13 fichiers vérifiés, 327 603 octets, bundle `app-CNQwLkMZ.js`. La publication et le checkpoint groupé Windows et Android avec Drive réel restent à faire.
+
+## B10 — Bibliothèque commune aux appareils (F01, F11, F12)
+
+**Validé par le propriétaire le 30 novembre 2026.** Remplacer le retrait par appareil par une suppression confirmée sur tous les appareils. Partager l’ouvrage mis en avant dans **Dernière consultation**. Effort L, risque élevé sur les suppressions hors ligne, l’échange d’états et la reprise avec des appareils décalés. Réalisation sur le candidat B09 et checkpoint commun sur appareils réels.
+
+**Acceptation.** Après ouverture d’un ouvrage sur un appareil, les profils synchronisés mettent en tête le même ouvrage, y compris si l’ouverture reprend exactement le même passage. Après annulation de la confirmation, l’ouvrage reste disponible. Après confirmation hors ligne, il disparaît localement et les autres appareils le retirent à leur prochaine synchronisation. Une édition, des lectures ou des signets provenant d’un appareil en retard ne recréent pas l’ouvrage. Un profil neuf converge vers la même bibliothèque. Les ouvrages voisins et les sauvegardes exportées restent disponibles. Un import ou une restauration volontaire peut recréer une entrée indépendante.
+
+**Statut et preuves.** Implémenté, candidat du checkpoint groupé. Les régressions ont d’abord reproduit le classement local et la réapparition d’un ouvrage par un ancien onglet. `npm.cmd run quality` passe avec 556 tests, 95,65 % des lignes, 88,08 % des branches et zéro clone. `npm.cmd run build` passe. La suite séquentielle `node --test --test-concurrency=1 tests/e2e/*.spec.ts` passe ses 37 scénarios Chrome en 101,8 s. Le scénario Drive simulé vérifie la suppression hors ligne, la fermeture du lecteur dans une autre fenêtre, la convergence entre profils, les relances et le profil vierge. Les revues indépendantes de code et de sécurité confirment les corrections. Gitleaks ne signale aucun secret dans l’historique, le diff ou les nouveaux fichiers candidats.
+
+**Limites du candidat.** L’échange requiert B10 sur chaque appareil et un lien Drive pour la propagation. Les lots de suppression écartent les objets historiques de la bibliothèque, tandis que leurs fichiers techniques restent dans Drive. Un profil neuf doit retrouver les marqueurs sur Drive. Un import ou une restauration volontaire sur un appareil ayant déjà reçu la suppression utilise une nouvelle identité. Le cache persistant évite de relire les lots connus après redémarrage. Le premier échange d’un profil neuf relit les lots historiques. Mesurer ce coût avant de décider s’il faut les regrouper.
+
+**Build de publication.** Le ZIP cumulatif B09/B10 `work/b10-checkpoint/blacture-b10-bibliotheque-commune.zip` contient 13 fichiers statiques vérifiés par empreinte, 329 804 octets, bundle `app-jpI_CkgN.js`. Le propriétaire réalise la publication et le checkpoint groupé Windows et Android avec un ouvrage synthétique et Google Drive réel.
+
+## B11 — Import unifié des ouvrages et sauvegardes (F01, F02, F03, F14)
+
+**Validé par le propriétaire le 30 novembre 2026.** La bibliothèque ouvre le même sélecteur pour le Markdown et les sauvegardes `.blacture`. Retirer la commande de remplacement du menu des ouvrages et la restauration des paramètres. Effort L, risque élevé sur la reprise des journaux, les conflits et le remplacement atomique.
+
+**Acceptation.** Importer directement un ouvrage inédit. Retrouver un Markdown déjà importé à partir de son identité. Proposer le remplacement, la création d’une copie indépendante ou l’annulation pour les éditions candidates. Permettre de choisir un ouvrage à remplacer si le fichier a changé de nom. Préserver la sauvegarde de l’édition sortante, signaler une perte de suivi et demander confirmation si la sauvegarde précédente doit être renouvelée. Vérifier l’intégrité des archives avant toute écriture. Une sauvegarde de la même édition ajoute le suivi et les signets récupérables en conservant la position courante et les corrections en conflit. Le réimport de la même sauvegarde reste idempotent. Les commandes d’export et de suppression restent accessibles dans le menu des ouvrages.
+
+**Checkpoint.** Regrouper les essais réels de B09 à B11 après publication du build cumulatif par le propriétaire. La demande explicite de commit et de push intervient à la fin de B11.
+
+**Retouche du sommaire.** Le propriétaire demande avant le commit un triangle de dépliage dans la première colonne, suivi du rond de progression et du titre. Les lignes sans enfant réservent la même largeur. Déplier une rubrique ne modifie ni la lecture ni la position. Effort S.
+
+**Statut et preuves.** Implémenté, en validation sur appareils réels. `npm.cmd run quality` passe avec 576 tests, 95,72 % des lignes, 88,31 % des branches et zéro clone. `npm.cmd run build` passe. `node --test --test-concurrency=1 tests/e2e/*.spec.ts` passe les 40 scénarios Chrome sur le build final en 102,6 s. La QA vérifie l’import unifié hors ligne, l’annulation, la copie et le remplacement, la fusion réitérée d’une même édition avec position et signets, ainsi que l’alignement du sommaire et l’action de dépliage. Les contre-revues vérifient les limites du journal, les signets remappés ou issus d’un autre ouvrage et la récupération d’un suivi ancien sans journal.
+
+**Build de publication.** Le ZIP cumulatif B09–B11 `work/b11-checkpoint/blacture-b11-import-et-sommaire.zip` contient 13 fichiers vérifiés par empreinte, 332 269 octets, bundle `app-Dh9OwCPu.js`. La publication et un checkpoint groupé Windows et Android avec Drive réel restent au propriétaire. Les essais automatisés ont utilisé des données synthétiques et un Drive simulé.
+
 ## À arbitrer ultérieurement (pas d'implémentation automatique)
 
+Les six sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent le résultat attendu et les estimations restent provisoires.
+
+### Recherche dans le texte de l’ouvrage
+
+Rechercher dans tout l’ouvrage ouvert, y compris dans les chapitres encore hors écran. Afficher le nombre total d’occurrences, le rang de l’occurrence active et les commandes **Précédente** et **Suivante**. Chaque commande ouvre le passage et met en évidence le résultat. Afficher un état explicite quand la recherche ne trouve rien.
+
+À évaluer sur des ouvrages volumineux, hors ligne sous Windows et Android. Comparer le balayage des fragments à un index local selon la latence, la mémoire et le coût après import ou remplacement. Définir les règles pour la casse, les accents, le texte chinois et les notes éditoriales. Effort M à L, complexité élevée, risque élevé sur la fluidité.
+
+### Filtrage du sommaire
+
+Filtrer les titres du sommaire au fil de la saisie. Garder les parents nécessaires pour situer chaque résultat dans l’arborescence. La sélection d’un résultat ouvre la section. Effacer le filtre restaure l’arborescence et ses dépliages. Vérifier les titres imbriqués ou répétés, la navigation clavier et la vue étroite. Effort S à M, complexité moyenne, risque moyen.
+
+### Choix du thème
+
+Évaluer les variantes de **Papier et encre**, notamment un thème sombre et le suivi du thème du système. Arbitrer si le choix s’applique au lecteur ou à toute l’application. Vérifier la lisibilité du texte, des liens, des indicateurs et du focus sur les deux plateformes. Le changement garde la position de lecture et le choix reste disponible hors ligne. Effort M, complexité et risque moyens.
+
+### Choix de la police de lecture
+
+Évaluer un choix de familles dans les réglages de lecture, en complément de la taille. Comparer les polices disponibles sur chaque plateforme et les éventuels fichiers à embarquer. Vérifier les caractères latins et chinois et les substitutions nécessaires. Le changement garde le passage visible et la préférence reste disponible après relance hors ligne. Effort S à M, complexité et risque moyens.
+
+### Affichage des pourcentages de progression inférieurs à 1 %
+
+Le calcul actuel arrondit à l’entier inférieur. Évaluer l’affichage **« < 1 % »** pour une progression strictement positive inférieure à 1 %, dans le sommaire et la bibliothèque. Distinguer ce cas d’un passage consulté dont aucun bloc n’a encore été comptabilisé. Vérifier les bornes autour de 1 %, les états non commencé et terminé, ainsi que la lecture des progressions déjà enregistrées. Garder les règles actuelles de calcul et de validation de la lecture. Effort S, complexité faible, risque moyen lié aux données déjà enregistrées.
+
+### Section active du sommaire pendant le défilement
+
+Faire suivre la sélection du sommaire à la section qui devient dominante dans la zone de lecture visible, même si la précédente reste partiellement affichée. Le lecteur peut actuellement conserver le premier fragment visible ou celui qui contient le focus. Reproduire le cas à une limite de section, puis définir le seuil qui rend le changement stable dans les deux sens de défilement. Vérifier les sections courtes, le bandeau fixe et les vues larges et étroites. Le changement d’indicateur conserve le focus, la position du texte et les règles de comptabilisation de la lecture. Effort S à M, complexité et risque moyens.
+
+### Autres pistes
+
 - Surlignages et notes personnelles synchronisées (F13), indépendamment des notes éditoriales déjà obligatoires.
-- Téléchargement sélectif, recherche plein texte, thèmes avancés et préférences supplémentaires.
+- Téléchargement sélectif et autres préférences de lecture.
 - Import EPUB/PDF ou autres formats ; uniquement si besoin confirmé.
 - Distribution Google Play, mises à jour automatiques, CI distante ; hors périmètre actuel.
 

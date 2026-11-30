@@ -1,3 +1,4 @@
+import { readBookmarkSnapshot } from "../domain/bookmarks";
 import {
   BOOK_SCOPE,
   type ProgressState,
@@ -95,6 +96,7 @@ function validateEventReferences(event: ProgressEvent, references: References) {
   switch (event.kind) {
     case "observe":
     case "migrate":
+    case "recover":
       for (const sample of event.samples)
         references.requireBlock(sample.unitId);
       break;
@@ -121,5 +123,9 @@ export function decodeArchiveProgress(value: unknown, edition: EditionPackage) {
     validateEventReferences(event, references);
     return event;
   });
-  return { progress, events };
+  const bookmarks =
+    data.bookmarks === undefined
+      ? undefined
+      : readBookmarkSnapshot(data.bookmarks, edition.manifest.workId);
+  return { progress, events, ...(bookmarks?.length ? { bookmarks } : {}) };
 }

@@ -145,13 +145,15 @@ test("Chrome groups consecutive titles with their text offline and returns to th
   assert.deepEqual(
     await readingMenus.evaluateAll((nodes) =>
       nodes.map((node) => [
-        node.getAttribute("aria-label"),
-        node.getAttribute("data-reader-icon"),
+        node.getAttribute("aria-label") ?? node.textContent?.trim(),
+        node.getAttribute("data-reader-icon") ??
+          getComputedStyle(node, "::before").clipPath.split("(")[0],
       ]),
     ),
     [
       ["Sommaire", "☰"],
       ["Réglages", "Aa"],
+      ["Signets", "polygon"],
     ],
   );
   for (const control of [backToPassage, ...(await readingMenus.all())]) {

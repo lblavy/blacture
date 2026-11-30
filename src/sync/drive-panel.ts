@@ -27,8 +27,9 @@ const messages: Record<DrivePanelResult["state"], string> = {
 };
 const unavailable = "Connexion Google indisponible. Vous pouvez réessayer.";
 const pendingProgressMessage =
-  "Progression enregistrée sur cet appareil. Synchronisation en attente.";
+  "Modifications enregistrées sur cet appareil. Synchronisation en attente.";
 export const resumeProgressLabel = "Reprendre Google Drive et synchroniser";
+const automaticTimeoutMs = 12_000;
 
 export function mountDrivePanel(
   panel: HTMLDetailsElement,
@@ -56,6 +57,7 @@ export function mountDrivePanel(
   let prepareFailed = false;
   let progressPending = false;
   let operation: AbortController | undefined;
+  let automaticOperation = false;
   let pending = Promise.resolve();
 
   function renderControls() {
@@ -155,6 +157,7 @@ export function mountDrivePanel(
       };
     } finally {
       operation = undefined;
+      automaticOperation = false;
       report(
         controller.signal.aborted
           ? { ...result, message: "Opération annulée." }
@@ -166,14 +169,17 @@ export function mountDrivePanel(
   function start(
     message: string,
     task: (signal: AbortSignal) => Promise<DrivePanelResult>,
+    automatic = false,
   ) {
-    if (operation || signal.aborted) return;
+    if (operation || signal.aborted) return false;
     const controller = new AbortController();
     operation = controller;
+    automaticOperation = automatic;
     status.textContent = message;
     renderControls();
     // run invokes the actual GIS call in the original click gesture.
     pending = run(controller, task);
+    return true;
   }
 
   function authorize() {
@@ -223,6 +229,24 @@ export function mountDrivePanel(
   return {
     prepare,
     cancel,
+    cancelAutomatic() {
+      if (automaticOperation) cancel();
+    },
+    attemptAutomatic(task: (signal: AbortSignal) => Promise<DrivePanelResult>) {
+      if (panel.inert || result.state !== "reconnect") return false;
+      return start(
+        "Tentative de reconnexion Google Drive…",
+        async (signal) => {
+          const timer = window.setTimeout(cancel, automaticTimeoutMs);
+          try {
+            return await task(signal);
+          } finally {
+            window.clearTimeout(timer);
+          }
+        },
+        true,
+      );
+    },
     settled: () => pending,
     report,
     get progressPending() {

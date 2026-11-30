@@ -190,6 +190,37 @@ it("coche les sections indépendamment des titres de navigation", () => {
   expect(view.markRead).toHaveBeenLastCalledWith("Préface", "read");
 });
 
+it("ouvre les sous-sections avec la première commande de la ligne sans agir sur la lecture", () => {
+  const view = outline();
+  view.show([
+    section("Parent"),
+    section("Feuille"),
+    section("Enfant", "Parent"),
+  ]);
+  view.setProgress({ Parent: { status: "unstarted", percent: 0 } });
+  const [parent, leaf] = view.nav.querySelectorAll(".outline-entry");
+  const toggle = parent?.firstElementChild as HTMLButtonElement;
+  expect(toggle.getAttribute("aria-label")).toBe("Sous-sections de Parent");
+  expect(toggle.nextElementSibling?.getAttribute("role")).toBe("checkbox");
+  expect(leaf?.querySelector(".outline-disclosure")).toBeNull();
+  const controlled = view.nav.querySelector<HTMLElement>(
+    `#${toggle.getAttribute("aria-controls")}`,
+  )!;
+  expect(controlled.hidden).toBe(true);
+  expect(controlled.children).toHaveLength(0);
+
+  toggle.click();
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(controlled.hidden).toBe(false);
+  expect(controlled.textContent).toContain("Enfant");
+  expect(view.markRead).not.toHaveBeenCalled();
+  expect(view.goTo).not.toHaveBeenCalled();
+
+  toggle.click();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(controlled.hidden).toBe(true);
+});
+
 it("déplie les ancêtres et défile uniquement dans le sommaire à l’ouverture", () => {
   const view = outline(false);
   view.show([
@@ -198,7 +229,7 @@ it("déplie les ancêtres et défile uniquement dans le sommaire à l’ouvertur
     section("Niveau 2", "Niveau 1"),
   ]);
   view.select("Niveau 2");
-  expect(view.nav.querySelectorAll("details[open]")).toHaveLength(0);
+  expect(view.nav.querySelectorAll('[aria-expanded="true"]')).toHaveLength(0);
   document.body.append(view.panel);
   const summary = document.createElement("summary");
   view.panel.prepend(summary);
@@ -214,7 +245,7 @@ it("déplie les ancêtres et défile uniquement dans le sommaire à l’ouvertur
   try {
     view.panel.open = true;
     view.panel.dispatchEvent(new Event("toggle"));
-    expect(view.nav.querySelectorAll("details[open]")).toHaveLength(2);
+    expect(view.nav.querySelectorAll('[aria-expanded="true"]')).toHaveLength(2);
     expect(
       view.nav.querySelector('[aria-current="location"]')?.textContent,
     ).toBe("Niveau 2");

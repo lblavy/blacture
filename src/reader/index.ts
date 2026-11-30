@@ -1,4 +1,4 @@
-import type { ReadingPosition } from "../domain/progress";
+import type { ReadingIndex, ReadingPosition } from "../domain/progress";
 import { setStatusMessage } from "../status-message";
 import {
   readManifest,
@@ -7,12 +7,16 @@ import {
   type Manifest,
 } from "../storage";
 import { createOutline } from "./outline";
+import {
+  mountBookmarkPanel,
+  type BookmarkPanelControls,
+} from "./bookmark-panel";
+import { visibleBookmarkTarget } from "./bookmark-position";
 import { applyFontPreference } from "./preferences";
 import { createReadingFlow } from "./reading-flow";
 import {
   createProgressSession,
   type ProgressControls,
-  type ResumeKind,
 } from "./progress-session";
 import {
   clickedLink,
@@ -45,6 +49,7 @@ interface ReaderControls {
   returnToReference: HTMLButtonElement;
   status: HTMLElement;
   progress: ProgressControls;
+  bookmarks: BookmarkPanelControls;
 }
 
 interface BookNavigation {
@@ -86,11 +91,12 @@ function passageHeading(view: HTMLElement) {
 export function startReader(
   controls: ReaderControls,
   refreshCatalog: () => void = () => {},
-  journalChanged?: () => void,
+  journalChanged?: (consulted?: boolean) => void,
 ) {
+  const header = controls.progress.header ?? controls.progress.toolbar;
   const flow = createReadingFlow(
     controls.contents,
-    controls.progress.toolbar,
+    header,
     showScrolledPosition,
   );
   const listeners = new AbortController();
@@ -114,6 +120,33 @@ export function startReader(
     ({ sections }, modes) => outline.setProgress(sections, modes),
     journalChanged,
   );
+  const bookmarks = mountBookmarkPanel(controls.bookmarks, {
+    book: () => book,
+    reading: ({ key, manifest }, signal) =>
+      progress.bookmarkReading(key, manifest, signal),
+    current: ({ key }, index) => bookmarkTarget(key, index),
+    jump: jumpFromBookmark,
+    ...(journalChanged ? { changed: journalChanged } : {}),
+  });
+
+  function bookmarkTarget(key: string, index: ReadingIndex) {
+    const navigation = book;
+    if (!navigation || navigation.key !== key || !displayed) return;
+    return visibleBookmarkTarget(
+      {
+        contents: controls.contents,
+        toolbar: header,
+        currentFragment: displayed.fragment,
+      },
+      index,
+      navigation.manifest.editionId,
+      (fragment) => {
+        const section = navigation.lookup.get(fragment)?.section;
+        if (!section) return undefined;
+        return { id: section, title: navigation.titles.get(section) ?? "" };
+      },
+    );
+  }
 
   function disableNavigation() {
     controls.previous.disabled = true;
@@ -144,6 +177,7 @@ export function startReader(
 
   function resetReader() {
     progress.close();
+    bookmarks.close();
     displayed = undefined;
     book = undefined;
     trail = [];
@@ -159,6 +193,7 @@ export function startReader(
 
   function showLoading(route: ReaderRoute) {
     if (book?.key !== route.book) {
+      bookmarks.close();
       book = undefined;
       controls.heading.textContent = "Lecture";
       outline.show([]);
@@ -203,6 +238,7 @@ export function startReader(
       ...(focused && route.anchor ? { anchor: route.anchor } : {}),
       ...(focused && route.block ? { blockId: route.block } : {}),
     });
+    void bookmarks.refresh();
     if (!focused)
       setStatusMessage(
         controls.status,
@@ -359,31 +395,31 @@ export function startReader(
     return synchronize();
   }
 
-  function open(entry: CatalogEntry) {
-    if (document.activeElement instanceof HTMLElement)
-      focusBeforeReading = document.activeElement;
-    const route: ReaderRoute = { book: entry.key };
-    if (entry.firstFragmentId) route.fragment = entry.firstFragmentId;
-    return navigate(route);
+  function jumpFromBookmark(key: string, position: ReadingPosition) {
+    const route = readingRoute(key, position);
+    const view = flow.get(position.fragmentId);
+    if (view && location.hash === readerHash(route) && trail.length === 0) {
+      focusPosition(view, passageHeading(view) ?? view, route);
+      flow.recordPosition();
+      return;
+    }
+    void navigate(route);
   }
 
-  async function resume(entry: CatalogEntry, kind: ResumeKind) {
+  async function open(entry: CatalogEntry) {
     const opener = document.activeElement;
     pendingResume?.abort();
     const controller = new AbortController();
     pendingResume = controller;
     try {
-      const position = await progress.resume(entry, kind, controller.signal);
+      const position = await progress
+        .lastPosition(entry.key, controller.signal)
+        .catch(() => undefined);
       if (controller.signal.aborted) return;
       if (opener instanceof HTMLElement) focusBeforeReading = opener;
-      return navigate({
-        book: entry.key,
-        fragment: position.fragmentId,
-        ...(position.anchor ? { anchor: position.anchor } : {}),
-        ...(position.blockId ? { block: position.blockId } : {}),
-      });
-    } catch (error) {
-      if (!controller.signal.aborted) throw error;
+      if (position) return navigate(readingRoute(entry.key, position));
+      const fragment = entry.firstFragmentId;
+      return navigate({ book: entry.key, ...(fragment ? { fragment } : {}) });
     } finally {
       if (pendingResume === controller) pendingResume = undefined;
     }
@@ -505,14 +541,32 @@ export function startReader(
     controls.fontSize,
     controls.contents,
     controls.status,
-    controls.progress.toolbar,
+    header,
     flow.recordPosition,
   );
   void synchronize();
 
+  async function refreshAfterSync() {
+    const hash = location.hash;
+    const route = parseReaderRoute(hash);
+    if (route) {
+      const exists = await readManifest(route.book).then(
+        (manifest) => Boolean(manifest),
+        () => true,
+      );
+      if (!exists && hash === location.hash) {
+        history.replaceState(null, "", location.pathname + location.search);
+        await synchronize();
+        return true;
+      }
+    }
+    await bookmarks.refresh();
+    return false;
+  }
+
   return {
     open,
-    resume,
+    refreshAfterSync,
     setBookMode: progress.setBookMode,
     preservePositionForReload() {
       const hash = location.hash;
@@ -541,10 +595,12 @@ export function startReader(
     async prepareUpdate() {
       const failuresBeforeUpdate = progress.failedWrites;
       controls.panel.inert = true;
+      controls.progress.toolbar.inert = true;
       pendingResume?.abort();
       let resumeProgress: (() => void) | undefined;
       function release() {
         controls.panel.inert = false;
+        controls.progress.toolbar.inert = false;
         reloadPosition = undefined;
         resumeProgress?.();
         void synchronize();
@@ -561,6 +617,7 @@ export function startReader(
       const results = await Promise.allSettled([
         settleProgress(),
         preferencesSettled(),
+        bookmarks.settled(),
       ]);
       for (const result of results) {
         if (result.status === "rejected") {
@@ -574,8 +631,18 @@ export function startReader(
       listeners.abort();
       request?.abort();
       pendingResume?.abort();
+      bookmarks.dispose();
       flow.dispose();
       progress.dispose();
     },
+  };
+}
+
+function readingRoute(book: string, position: ReadingPosition): ReaderRoute {
+  return {
+    book,
+    fragment: position.fragmentId,
+    ...(position.anchor ? { anchor: position.anchor } : {}),
+    ...(position.blockId ? { block: position.blockId } : {}),
   };
 }

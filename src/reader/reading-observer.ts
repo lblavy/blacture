@@ -147,6 +147,7 @@ export function watchReading(
   units: readonly ReadingUnit[],
   onSample: (sample: ReadingSample) => void,
   mountedUnits?: MountedUnits,
+  header = toolbar,
 ) {
   const source = mountedUnits ?? units;
   const overlays = Array.from(
@@ -181,7 +182,7 @@ export function watchReading(
       return;
     }
     const viewport = {
-      top: Math.max(0, toolbar.getBoundingClientRect().bottom),
+      top: Math.max(0, header.getBoundingClientRect().bottom),
       bottom: window.innerHeight,
       left: 0,
       right: window.innerWidth,

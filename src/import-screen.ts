@@ -1,11 +1,21 @@
 import type { ReadingMode } from "./domain/progress";
 import type { ImportedBook } from "./import";
+import { chooseEdition } from "./import/edition-selection";
+import {
+  importCompleteMessage,
+  publishImport,
+  type ImportCandidate,
+  type PublicationOutcome,
+} from "./import/publication";
 import { runImport, type ImportJobStage } from "./import-job";
-import { progressLabel, type ResumeKind } from "./reader/progress-session";
+import { progressLabel } from "./reader/progress-session";
 import { setStatusMessage } from "./status-message";
 import {
   listBooks,
+  mergeBookBackup,
   replaceEdition,
+  replaceWithBookBackup,
+  restoreBookBackup,
   saveEdition,
   type CatalogEntry,
 } from "./storage";
@@ -24,9 +34,9 @@ interface ImportControls {
 
 interface LibraryActions {
   open: (entry: CatalogEntry) => Promise<void>;
-  resume: (entry: CatalogEntry, kind: ResumeKind) => Promise<void>;
   setBookMode: (entry: CatalogEntry, mode: ReadingMode) => Promise<void>;
   changed?: (hasBooks: boolean) => void;
+  imported?: () => void;
   backup?: {
     readonly busy: boolean;
     exportEdition: (entry: CatalogEntry, previous?: boolean) => void;
@@ -40,7 +50,21 @@ const stageText: Record<ImportJobStage, string> = {
   resources: "Extraction des images…",
   assemble: "Préparation de l’ouvrage…",
 };
-const importCompleteMessage = "Import terminé.";
+const backupExtension = /\.blacture$/iu;
+
+const importServices = {
+  runImport,
+  listBooks,
+  saveEdition,
+  replaceEdition,
+  restoreBookBackup,
+  mergeBookBackup,
+  replaceWithBookBackup,
+  async decodeArchive(file: File, signal: AbortSignal) {
+    const { decodeBookArchive } = await import("./backup/book-archive");
+    return decodeBookArchive(file, signal);
+  },
+};
 
 const diagnosticText = new Map([
   ["duplicate-anchor", "Identifiant d’ancre en double"],
@@ -77,33 +101,18 @@ function importErrorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Import impossible.";
 }
 
-function replacementMessage({
-  replaced,
-  omitted,
-}: {
-  replaced: boolean;
-  omitted: number;
-}) {
-  if (!replaced) return "Cette édition est déjà à jour.";
-  const completed =
-    "Ouvrage remplacé. L’édition précédente est disponible dans le menu de l’ouvrage.";
-  if (omitted === 1)
-    return `${completed} 1 élément du suivi reste dans la sauvegarde.`;
-  if (omitted > 1)
-    return `${completed} ${omitted} éléments du suivi restent dans la sauvegarde.`;
-  return completed;
-}
-
-function confirmReplacement(entry: CatalogEntry) {
-  const previous = entry.hasPreviousEdition
-    ? "\n\nLa sauvegarde précédente sera remplacée. Exporte-la d’abord si tu veux la conserver."
-    : "";
-  return window.confirm(
-    `Remplacer l’édition de « ${entry.title} » ? L’édition actuelle sera conservée et pourra être exportée depuis le menu de l’ouvrage.${previous}`,
-  );
-}
-
 function latestConsultedBook(entries: readonly CatalogEntry[]) {
+  const shared = entries.reduce<CatalogEntry | undefined>((latest, entry) => {
+    if (entry.consultedAt === undefined) return latest;
+    if (
+      latest?.consultedAt === undefined ||
+      entry.consultedAt > latest.consultedAt ||
+      (entry.consultedAt === latest.consultedAt && entry.key > latest.key)
+    )
+      return entry;
+    return latest;
+  }, undefined);
+  if (shared) return shared;
   const resumable = entries.filter(({ progress }) => progress?.hasLast);
   return (
     resumable.reduce<CatalogEntry | undefined>((recent, entry) => {
@@ -116,7 +125,7 @@ function latestConsultedBook(entries: readonly CatalogEntry[]) {
 export function startImportScreen(
   controls: ImportControls,
   actions: LibraryActions,
-  services = { runImport, listBooks, saveEdition, replaceEdition },
+  services = importServices,
 ) {
   const {
     form,
@@ -136,35 +145,38 @@ export function startImportScreen(
     progressDisplay.querySelector<HTMLProgressElement>("#import-progress")!;
   const percentText =
     progressDisplay.querySelector<HTMLElement>("#import-percent")!;
+  const replacement = form.querySelector<HTMLButtonElement>("#import-edition")!;
+  const choiceDialog = document.querySelector<HTMLDialogElement>(
+    "#import-choice-dialog",
+  )!;
   const bookSurfaces = [latestReading, catalog];
   let active: AbortController | undefined;
   let importing = Promise.resolve();
   let progressChange: Promise<void> | undefined;
   let updating = false;
   let importFailed = false;
-  let selection: { replacement: CatalogEntry | undefined } | undefined;
+  let pickerTrigger: HTMLButtonElement | undefined;
 
   function importUnavailable() {
     return Boolean(active) || updating || actions.backup?.busy === true;
   }
 
-  function chooseFile(replacement?: CatalogEntry) {
+  function chooseFile(trigger: HTMLButtonElement) {
     if (importUnavailable()) return;
-    selection = { replacement };
+    pickerTrigger = trigger;
     file.value = "";
     file.click();
   }
 
-  function bookButton(entry: CatalogEntry, label: string, kind?: ResumeKind) {
+  function bookButton(entry: CatalogEntry) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = label;
+    button.textContent = entry.title;
     button.dataset.bookKey = entry.key;
-    button.dataset.bookAction = kind ?? "open";
+    button.dataset.bookAction = "open";
     button.addEventListener("click", () => {
       const importBeforeOpening = importing;
-      const opened = kind ? actions.resume(entry, kind) : actions.open(entry);
-      void opened.then(
+      void actions.open(entry).then(
         () => {
           if (
             importBeforeOpening === importing &&
@@ -173,14 +185,8 @@ export function startImportScreen(
           )
             setStatusMessage(status, "");
         },
-        (error: unknown) => {
-          setStatusMessage(
-            status,
-            kind && error instanceof Error
-              ? error.message
-              : "Impossible d’ouvrir cet ouvrage.",
-            true,
-          );
+        () => {
+          setStatusMessage(status, "Impossible d’ouvrir cet ouvrage.", true);
         },
       );
     });
@@ -196,30 +202,9 @@ export function startImportScreen(
     state.textContent = progressLabel(
       entry.progress ?? { status: "unstarted", percent: 0 },
     );
-    heading.append(bookButton(entry, entry.title), state);
-    item.append(heading);
-    if (entry.progress?.hasLast) item.append(resumeActions(entry));
-    item.append(bookActions(entry));
+    heading.append(bookButton(entry), state);
+    item.append(heading, bookActions(entry));
     return item;
-  }
-
-  function resumeActions(entry: CatalogEntry, recent = false) {
-    const group = document.createElement("div");
-    group.className = recent ? "recent-reading-actions" : "catalog-resume";
-    const resume = bookButton(
-      entry,
-      recent ? "Reprendre" : "Dernière consultation",
-      "last",
-    );
-    if (recent) {
-      resume.className = "recent-reading-resume";
-      resume.setAttribute("aria-label", "Reprendre la dernière consultation");
-    }
-    group.append(resume);
-    const state = entry.progress?.status;
-    if (state !== "complete" && state !== "empty")
-      group.append(bookButton(entry, "Continuer ma progression", "progress"));
-    return group;
   }
 
   function changeBookMode(entry: CatalogEntry, mode: ReadingMode) {
@@ -280,7 +265,6 @@ export function startImportScreen(
       if (relatedTarget instanceof Node && !details.contains(relatedTarget))
         details.open = false;
     });
-    addAction("replace", "Remplacer l’édition", () => chooseFile(entry));
     addReadingActions();
     addBackupActions();
     details.append(summary, menu);
@@ -312,7 +296,7 @@ export function startImportScreen(
           addAction("export-previous", "Exporter l’édition précédente", () =>
             backup.exportEdition(entry, true),
           );
-        addAction("remove", "Retirer de cet appareil", () =>
+        addAction("remove", "Supprimer sur tous mes appareils", () =>
           backup.remove(entry),
         );
       }
@@ -321,7 +305,7 @@ export function startImportScreen(
 
   function renderLatestReading(entry: CatalogEntry | undefined) {
     latestReading.hidden = !entry;
-    if (!entry?.progress) {
+    if (!entry) {
       latestReading.replaceChildren();
       return;
     }
@@ -329,18 +313,17 @@ export function startImportScreen(
     caption.id = "latest-reading-heading";
     caption.className = "recent-reading-caption";
     caption.textContent = "Dernière consultation";
-    const title = bookButton(entry, entry.title);
+    const title = bookButton(entry);
     title.className = "recent-reading-title";
     const status = document.createElement("p");
     status.className = "recent-reading-progress";
-    status.textContent = progressLabel(entry.progress);
-    latestReading.replaceChildren(
-      caption,
-      title,
-      status,
-      resumeActions(entry, true),
-      bookActions(entry, true),
+    status.textContent = progressLabel(
+      entry.progress ?? { status: "unstarted", percent: 0 },
     );
+    const heading = document.createElement("div");
+    heading.className = "catalog-entry";
+    heading.append(title, status);
+    latestReading.replaceChildren(caption, heading, bookActions(entry, true));
   }
 
   function bookControls(key: string) {
@@ -403,6 +386,7 @@ export function startImportScreen(
       ...entries.filter(({ key }) => key !== recent?.key).map(bookItem),
     );
     renderLatestReading(recent);
+    replacement.hidden = entries.length === 0;
     updateControls();
     empty.hidden = entries.length > 0;
     if (openBookKey) openBookMenu(openBookKey);
@@ -418,6 +402,7 @@ export function startImportScreen(
   function updateControls() {
     const busy = Boolean(active);
     submit.disabled = importUnavailable();
+    replacement.disabled = submit.disabled;
     file.disabled = submit.disabled;
     for (const surface of bookSurfaces) {
       for (const button of surface.querySelectorAll<HTMLButtonElement>(
@@ -439,18 +424,37 @@ export function startImportScreen(
     progressDisplay.hidden = false;
   }
 
-  async function persistMarkdown(
+  async function readImport(
     source: File,
-    target: CatalogEntry | undefined,
     signal: AbortSignal,
-  ) {
-    const start = performance.now();
+  ): Promise<ImportCandidate> {
+    if (backupExtension.test(source.name)) {
+      showProgress("Vérification de la sauvegarde…");
+      try {
+        const archive = await services.decodeArchive(source, signal);
+        return { book: archive.book, archive };
+      } catch {
+        signal.throwIfAborted();
+        throw new Error("Cette sauvegarde est invalide ou incomplète.");
+      }
+    }
     const book = await services.runImport(source, signal, (stage, percent) => {
       if (signal.aborted) return;
       const label = stageText[stage];
       if (status.textContent !== label) performance.mark(`import-${stage}`);
       showProgress(label, percent);
     });
+    return { book };
+  }
+
+  async function persistFile(
+    source: File,
+    trigger: HTMLButtonElement,
+    signal: AbortSignal,
+  ) {
+    const start = performance.now();
+    const candidate = await readImport(source, signal);
+    const { book } = candidate;
     showDiagnostics(diagnostics, book.diagnostics);
     performance.measure("import-analysis", { start });
     const blocking = book.diagnostics.find(
@@ -466,54 +470,64 @@ export function startImportScreen(
       );
       return;
     }
-    showProgress("Enregistrement local…");
-    const writeStart = performance.now();
-    let result = importCompleteMessage;
-    let replaced: { from: string; to: string } | undefined;
-    if (target) {
-      const publication = await services.replaceEdition(
-        target.key,
-        book,
-        signal,
-      );
-      result = replacementMessage(publication);
-      replaced = { from: target.key, to: publication.key };
-    } else {
-      await services.saveEdition(book, signal);
-    }
-    performance.measure("import-write", { start: writeStart });
+    let writeStart: number | undefined;
+    const outcome = await publishImport(
+      candidate,
+      {
+        manualReplacement: trigger === replacement,
+        choose(entries, suggested) {
+          if (updating) return Promise.resolve({ kind: "cancel" });
+          progressDisplay.hidden = true;
+          return chooseEdition(choiceDialog, book, entries, suggested, signal);
+        },
+        writing() {
+          writeStart = performance.now();
+          showProgress("Enregistrement local…");
+        },
+      },
+      services,
+      signal,
+    );
+    if (writeStart !== undefined)
+      performance.measure("import-write", { start: writeStart });
+    await finishImport(outcome);
+    performance.measure("import-total", { start });
+  }
+
+  async function finishImport(outcome: PublicationOutcome | undefined) {
     form.reset();
     progressDisplay.hidden = true;
-    setStatusMessage(status, result);
-    await refreshCatalog(replaced).catch(() => {
+    setStatusMessage(status, outcome?.message ?? "Import annulé.");
+    if (outcome?.open) await actions.open(outcome.open);
+    if (!outcome?.changed) return;
+    actions.imported?.();
+    await refreshCatalog(outcome.replaced).catch(() => {
       setStatusMessage(
         status,
         "Import enregistré. Impossible de rafraîchir le catalogue.",
         true,
       );
     });
-    performance.measure("import-total", { start });
   }
 
-  submit.addEventListener("click", () => chooseFile());
+  submit.addEventListener("click", () => chooseFile(submit));
+  replacement.addEventListener("click", () => chooseFile(replacement));
   file.addEventListener("cancel", () => {
-    selection = undefined;
+    pickerTrigger = undefined;
   });
   file.addEventListener("change", () => {
-    const intent = selection;
-    selection = undefined;
+    const trigger = pickerTrigger;
+    pickerTrigger = undefined;
     const selected = file.files?.item(0);
-    if (!intent || !selected || importUnavailable()) return;
-    const target = intent.replacement;
-    if (target && !confirmReplacement(target)) return;
-    const restoreImporter = !target && document.activeElement === submit;
+    if (!trigger || !selected || importUnavailable()) return;
+    const restoreImporter = document.activeElement === trigger;
     const controller = new AbortController();
     active = controller;
     importFailed = false;
     updateControls();
     showDiagnostics(diagnostics, []);
     showProgress("Préparation de l’import…");
-    importing = persistMarkdown(selected, target, controller.signal)
+    importing = persistFile(selected, trigger, controller.signal)
       .catch((error: unknown) => {
         importFailed = !controller.signal.aborted;
         setStatusMessage(
@@ -530,10 +544,10 @@ export function startImportScreen(
         updateControls();
         if (
           restoreImporter &&
-          !submit.disabled &&
+          !trigger.disabled &&
           document.activeElement === document.body
         ) {
-          submit.focus({ preventScroll: true });
+          trigger.focus({ preventScroll: true });
         }
       });
   });
@@ -551,7 +565,8 @@ export function startImportScreen(
     async prepareUpdate() {
       const waitingForImport = Boolean(active);
       updating = true;
-      selection = undefined;
+      pickerTrigger = undefined;
+      if (choiceDialog.open) active?.abort();
       updateControls();
       await Promise.all([importing, progressChange]);
       if (waitingForImport && importFailed)

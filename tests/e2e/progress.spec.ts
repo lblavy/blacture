@@ -7,6 +7,7 @@ import {
   type Page,
 } from "playwright-core";
 import { preview, type PreviewServer } from "vite";
+import { continueReading, openBookmarks } from "./bookmark-actions.ts";
 import {
   bookActions,
   bookOpener,
@@ -89,7 +90,7 @@ async function openChapterSeven(page: Page) {
     "Sous-sections de Ensemble des chapitres 1 à 29",
     { exact: true },
   );
-  if ((await group.locator("xpath=..").getAttribute("open")) === null)
+  if ((await group.getAttribute("aria-expanded")) === "false")
     await group.click();
   await outline.getByRole("button", { name: /^Chapitre 7\b/u }).click();
 }
@@ -262,13 +263,9 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
   const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
   await back.click();
 
-  const actions = recentBook(page, title);
   await bookOpener(page, title).click();
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
-  await back.click();
-  await actions
-    .getByRole("button", { name: "Continuer ma progression" })
-    .click();
+  await continueReading(page);
   await reading(page).getByText(unread, { exact: true }).waitFor();
   await page.waitForFunction(
     (text) => document.activeElement?.textContent === text,
@@ -301,10 +298,7 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
   assert.equal(unstarted.description, "Non commencé");
   assert.match(partial.description ?? "", /^En cours · \d+ %$/u);
   assert.equal(complete.description, "Terminé");
-  await back.click();
-  await actions
-    .getByRole("button", { name: "Continuer ma progression" })
-    .click();
+  await continueReading(page);
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
   await centerPassage(page, chapterSeven);
   await page.clock.runFor(9_600);
@@ -322,10 +316,7 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
     ),
     true,
   );
-  await back.click();
-  await actions
-    .getByRole("button", { name: "Continuer ma progression" })
-    .click();
+  await continueReading(page);
   await page.waitForFunction(
     (text) => document.activeElement?.textContent === text,
     unread,
@@ -360,12 +351,17 @@ test("Chrome accrues active dwell cumulatively and keeps a manual override acros
   await back.click();
   const completedEntry = recentBook(page, title);
   await completedEntry.getByText(/terminé/iu).waitFor();
-  const resume = completedEntry.getByRole("button", {
-    name: "Continuer ma progression",
-  });
-  if (await resume.count()) assert.ok(await resume.isDisabled());
   await bookOpener(page, title).click();
   await reading(page).getByText(passage, { exact: true }).waitFor();
+  const bookmarks = await openBookmarks(page);
+  await bookmarks.getByText("Ouvrage terminé", { exact: true }).waitFor();
+  assert.equal(
+    await bookmarks
+      .getByRole("button", { name: /^Continuer ma lecture/u })
+      .count(),
+    0,
+  );
+  await bookmarks.locator(":scope > summary").click();
 
   await page.locator("#reader-settings > summary").click();
   await page.getByLabel("Taille du texte").press("End");
@@ -494,12 +490,7 @@ test("Chrome marks a whole book from the library and keeps the latest passage th
   await reading(reopened).getByText(second, { exact: true }).waitFor();
   await expectSectionProgress(reopened, "Prairie", /non commencé/iu);
   await expectSectionProgress(reopened, "Le pont", /non commencé/iu);
-  await reopened
-    .getByRole("button", { name: "Retour à la bibliothèque" })
-    .click();
-  await recentBook(reopened, title)
-    .getByRole("button", { name: title, exact: true })
-    .click();
+  await continueReading(reopened);
   await reading(reopened)
     .getByText("L’herbe pousse au bord de l’eau.", { exact: true })
     .waitFor();

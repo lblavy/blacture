@@ -3,6 +3,7 @@ import {
   hasPendingDriveProgress,
   readDriveEnablement,
   readDriveBinding,
+  setDriveAutomaticReconnect,
   setDriveEnabled,
 } from "../storage";
 import {
@@ -27,6 +28,8 @@ const needsAuthorization =
   "Reprenez la connexion Google Drive pour synchroniser.";
 const needsActivation =
   "Activez la synchronisation de toute la bibliothèque dans les paramètres Google Drive.";
+const retryManually =
+  "La reconnexion automatique n’a pas abouti. Reprenez la connexion Google Drive.";
 const conflictMessage =
   "Des éditions concurrentes demandent une vérification. Les copies sont conservées.";
 
@@ -83,6 +86,10 @@ export function startDriveController(
   let everBound = false;
   let syncEnabled = false;
   let preferenceGeneration = 0;
+  let automaticAtStartup = false;
+  let automaticAttempted = false;
+  let automaticPreparing = false;
+  let preferenceWrite: Promise<void> | undefined;
   let selectAccount = false;
   let frozen = false;
   let queued = false;
@@ -98,6 +105,12 @@ export function startDriveController(
     typeof BroadcastChannel === "function"
       ? new BroadcastChannel("blacture-drive-preferences")
       : undefined;
+  const automaticSetting = panelElement.querySelector<HTMLElement>(
+    "#drive-auto-reconnect-setting",
+  )!;
+  const automaticToggle = panelElement.querySelector<HTMLInputElement>(
+    "#drive-auto-reconnect",
+  )!;
 
   function clearTimer() {
     window.clearTimeout(timer);
@@ -119,6 +132,8 @@ export function startDriveController(
   function disableSync() {
     forget();
     syncEnabled = false;
+    automaticAtStartup = false;
+    showAutomaticPreference(false);
     panel.setProgressPending(false);
   }
 
@@ -162,15 +177,48 @@ export function startDriveController(
     return { auth: { token: credential.token, signal }, accountId };
   }
 
-  async function authorize(signal: AbortSignal): Promise<DrivePanelResult> {
+  async function acceptAuthorization(
+    verified: string,
+    signal: AbortSignal,
+    generation: number,
+    automatic: boolean,
+  ) {
+    if (automatic) {
+      const valid = await automaticPreferenceStillEnabled(generation);
+      signal.throwIfAborted();
+      if (!valid) return false;
+      if (!bindingId || verified !== bindingId)
+        throw new Error(
+          "Compte Google Drive différent du compte associé à cette installation.",
+        );
+    } else {
+      await bindDriveAccount(verified);
+      signal.throwIfAborted();
+      const state = await setDriveEnabled(true, signal, generation);
+      automaticToggle.checked = state.automaticReconnect === true;
+    }
+    return true;
+  }
+
+  function authorizationPrompt(automatic: boolean) {
+    if (automatic) return "none" as const;
+    return everBound && !selectAccount ? "" : "select_account";
+  }
+
+  async function authorize(
+    signal: AbortSignal,
+    automatic = false,
+  ): Promise<DrivePanelResult> {
     const generation = preferenceGeneration;
     const cancel = () => session.forget();
     signal.addEventListener("abort", cancel, { once: true });
     try {
-      const prompt = everBound && !selectAccount ? "" : "select_account";
-      const result = await session.authorize(prompt);
-      if (result.kind !== "authorized")
-        return interruptedAuthorization(result.kind === "popup-unavailable");
+      const result = await session.authorize(authorizationPrompt(automatic));
+      if (result.kind !== "authorized") {
+        return automatic
+          ? reconnect(retryManually)
+          : interruptedAuthorization(result.kind === "popup-unavailable");
+      }
       signal.throwIfAborted();
       const credential = session.active();
       if (!credential) return reconnect();
@@ -178,14 +226,20 @@ export function startDriveController(
         token: credential.token,
         signal,
       });
-      await bindDriveAccount(verified.accountId);
+      const accepted = await acceptAuthorization(
+        verified.accountId,
+        signal,
+        generation,
+        automatic,
+      );
+      if (!accepted) return reconnect(retryManually);
       signal.throwIfAborted();
-      await setDriveEnabled(true, signal, generation);
       accountId = verified.accountId;
       bindingId = verified.accountId;
       syncEnabled = true;
       everBound = true;
       selectAccount = false;
+      automaticSetting.hidden = false;
       schedule();
       return { state: "connected" };
     } catch (error) {
@@ -199,6 +253,79 @@ export function startDriveController(
       return reconnect(failure(error));
     } finally {
       signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  function automaticPreferenceStillEnabled(generation: number) {
+    return readDriveEnablement().then(
+      (state) =>
+        state.enabled &&
+        state.automaticReconnect === true &&
+        state.generation === generation,
+    );
+  }
+
+  function showAutomaticPreference(enabled: boolean) {
+    automaticSetting.hidden = !syncEnabled;
+    automaticToggle.checked = enabled;
+    if (!enabled) {
+      automaticAtStartup = false;
+      panel.cancelAutomatic();
+    }
+  }
+
+  async function saveAutomaticPreference() {
+    const previous = !automaticToggle.checked;
+    const chosen = automaticToggle.checked;
+    automaticToggle.disabled = true;
+    if (!chosen) {
+      automaticAtStartup = false;
+      panel.cancelAutomatic();
+    }
+    try {
+      const state = await setDriveAutomaticReconnect(
+        chosen,
+        preferenceGeneration,
+      );
+      showAutomaticPreference(state.automaticReconnect === true);
+      preferences?.postMessage("auto-reconnect");
+    } catch {
+      showAutomaticPreference(previous);
+      panel.reportActivity("Impossible d’enregistrer ce choix de reconnexion.");
+    } finally {
+      automaticToggle.disabled = false;
+    }
+  }
+
+  function canAttemptAutomatic() {
+    return (
+      automaticAtStartup &&
+      !automaticAttempted &&
+      !!bindingId &&
+      syncEnabled &&
+      !accountId &&
+      !frozen &&
+      navigator.onLine &&
+      !document.hidden
+    );
+  }
+
+  async function attemptAutomatic() {
+    if (automaticPreparing || !canAttemptAutomatic()) return;
+    automaticPreparing = true;
+    try {
+      const prepared = await session.prepare();
+      if (!canAttemptAutomatic()) return;
+      const enabled =
+        await automaticPreferenceStillEnabled(preferenceGeneration);
+      if (!canAttemptAutomatic()) return;
+      automaticAttempted = true;
+      if (prepared && enabled)
+        panel.attemptAutomatic((signal) => authorize(signal, true));
+    } catch {
+      automaticAttempted = true;
+    } finally {
+      automaticPreparing = false;
     }
   }
 
@@ -229,6 +356,12 @@ export function startDriveController(
     },
     notify,
   );
+  automaticToggle.addEventListener("change", () => {
+    if (!syncEnabled || frozen || preferenceWrite) return;
+    preferenceWrite = saveAutomaticPreference().finally(() => {
+      preferenceWrite = undefined;
+    });
+  });
 
   function reportProblem(message: string, canReview = false) {
     panel.report({ state: "connected", message, notice: message, canReview });
@@ -346,6 +479,7 @@ export function startDriveController(
   function onOffline() {
     clearTimer();
     background?.controller.abort();
+    panel.cancelAutomatic();
     if (accountId) reportProblem(offline);
     else if (syncEnabled) panel.report({ state: "reconnect", notice: offline });
     refreshPendingProgress();
@@ -360,6 +494,8 @@ export function startDriveController(
     everBound = Boolean(binding);
     preferenceGeneration = enabled.generation;
     syncEnabled = everBound && enabled.enabled;
+    automaticAtStartup = syncEnabled && enabled.automaticReconnect === true;
+    showAutomaticPreference(automaticAtStartup);
   }
 
   function refreshPendingProgress() {
@@ -390,6 +526,7 @@ export function startDriveController(
 
   function onReturn() {
     if (document.hidden || frozen) return;
+    void attemptAutomatic();
     if (panel.progressPending || !session.active() || !navigator.onLine)
       refreshPendingProgress();
     schedule();
@@ -404,6 +541,14 @@ export function startDriveController(
   });
   window.addEventListener("offline", onOffline);
   preferences?.addEventListener("message", ({ data }) => {
+    if (data === "auto-reconnect") {
+      void readDriveEnablement()
+        .then((state) =>
+          showAutomaticPreference(state.automaticReconnect === true),
+        )
+        .catch(() => {});
+      return;
+    }
     if (data !== "disabled") return;
     panel.cancel();
     disableSync();
@@ -435,6 +580,7 @@ export function startDriveController(
         ...(!navigator.onLine ? { notice: offline } : {}),
       });
       if (navigator.onLine) void panel.prepare();
+      void attemptAutomatic();
       refreshPendingProgress();
     })
     .catch(() => {
@@ -455,7 +601,7 @@ export function startDriveController(
       clearTimer();
       background?.controller.abort();
       panel.cancel();
-      await Promise.all([background?.task, panel.settled()]);
+      await Promise.all([background?.task, panel.settled(), preferenceWrite]);
       return () => {
         frozen = false;
         panelElement.inert = false;

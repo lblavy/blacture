@@ -3,6 +3,7 @@ interface ReaderChromeControls {
   layout: HTMLElement;
   outline: HTMLDetailsElement;
   settings: HTMLDetailsElement;
+  bookmarks?: HTMLDetailsElement;
   splitter?: HTMLElement;
   notifications?: HTMLDetailsElement;
 }
@@ -15,12 +16,15 @@ export function mountReaderChrome(
     layout,
     outline,
     settings,
+    bookmarks,
     splitter,
     notifications,
   }: ReaderChromeControls,
   width: ReaderWidth | undefined = window.matchMedia?.("(min-width: 52rem)"),
 ) {
-  const menus = [outline, settings];
+  const menus = bookmarks
+    ? [outline, settings, bookmarks]
+    : [outline, settings];
 
   function placeOutline() {
     const focused = document.activeElement;
@@ -76,8 +80,7 @@ export function mountReaderChrome(
     const [menu] = openMenus();
     if (menu) closeAndFocus(menu);
   });
-  toolbar.parentElement?.addEventListener("click", ({ target }) => {
-    if (!(target instanceof Node) || toolbar.contains(target)) return;
+  layout.addEventListener("click", () => {
     for (const menu of openMenus()) {
       if (menu.contains(document.activeElement)) closeAndFocus(menu);
       else menu.open = false;

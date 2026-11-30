@@ -2,13 +2,21 @@ import { afterEach, expect, it, vi } from "vitest";
 import { startImportScreen } from "../src/import-screen";
 import type { ImportedBook } from "../src/import";
 import page from "../index.html?raw";
+import { BackupDifferentEditionError, WorkDeletedError } from "../src/storage";
 
 const entry = {
-  key: "1",
+  key: JSON.stringify(["stored-work", "stored-edition"]),
   title: "Livre importé",
   firstFragmentId: "first",
   resourceBytes: 0,
 };
+
+const incoming = {
+  workId: "new-work",
+  editionId: "new-edition",
+  title: "Article",
+  diagnostics: [],
+} as unknown as ImportedBook;
 
 function fixture() {
   document.body.innerHTML = new DOMParser().parseFromString(
@@ -27,34 +35,283 @@ function fixture() {
     latestReading: document.querySelector<HTMLElement>("#latest-reading")!,
   };
   Object.defineProperty(controls.file, "files", {
-    get: () => ({ item: () => new File(["# Article"], "article.md") }),
+    get: () => ({ item: () => file }),
+  });
+  let file = new File(["# Article"], "article.md");
+  const dialog = document.querySelector<HTMLDialogElement>(
+    "#import-choice-dialog",
+  )!;
+  Object.defineProperties(dialog, {
+    showModal: {
+      value: vi.fn(() => {
+        dialog.open = true;
+      }),
+    },
+    close: {
+      value: vi.fn(() => {
+        dialog.open = false;
+      }),
+    },
   });
   const actions = {
     open: vi.fn().mockResolvedValue(undefined),
-    resume: vi.fn().mockResolvedValue(undefined),
     setBookMode: vi.fn().mockResolvedValue(undefined),
   };
   const services = {
-    runImport: vi
-      .fn()
-      .mockResolvedValue({ diagnostics: [] } as unknown as ImportedBook),
+    runImport: vi.fn().mockResolvedValue(incoming),
     saveEdition: vi.fn().mockResolvedValue(entry),
     replaceEdition: vi
       .fn()
       .mockResolvedValue({ key: "2", omitted: 1, replaced: true }),
+    decodeArchive: vi.fn(),
+    restoreBookBackup: vi.fn().mockResolvedValue(undefined),
+    mergeBookBackup: vi.fn().mockResolvedValue({ changed: true }),
+    replaceWithBookBackup: vi.fn(),
     listBooks: vi.fn().mockResolvedValue([entry]),
   };
   const selectFile = () => controls.file.dispatchEvent(new Event("change"));
-  const submit = () => {
+  const submit = (selected?: File) => {
+    if (selected) file = selected;
     controls.submit.click();
     selectFile();
   };
-  return { controls, services, submit, selectFile, actions };
+  return { controls, services, submit, selectFile, actions, dialog };
 }
 
 afterEach(() => vi.restoreAllMocks());
 
-it("offers both ways to resume on the only card for the newest consulted book", async () => {
+it("imports a backup from the same picker and merges the matching edition", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const book = {
+    ...incoming,
+    workId: "work-a",
+    editionId: "edition-a",
+    title: entry.title,
+  };
+  const archived = { book, progress: {}, events: [] };
+  const bookKey = JSON.stringify([book.workId, book.editionId]);
+  services.listBooks.mockResolvedValue([{ ...entry, key: bookKey }]);
+  services.decodeArchive.mockResolvedValue(archived);
+  const backup = new File(["archive"], "livre.blacture");
+  startImportScreen(controls, actions, services);
+  submit(backup);
+  await vi.waitFor(() =>
+    expect(services.mergeBookBackup).toHaveBeenCalledWith(
+      bookKey,
+      archived,
+      expect.any(AbortSignal),
+    ),
+  );
+  expect(services.decodeArchive).toHaveBeenCalledWith(
+    backup,
+    expect.any(AbortSignal),
+  );
+  expect(services.runImport).not.toHaveBeenCalled();
+  expect(services.restoreBookBackup).not.toHaveBeenCalled();
+  expect(controls.file.accept).toContain(".blacture");
+  await vi.waitFor(() =>
+    expect(controls.status.textContent).toBe(
+      "Progression et signets récupérés.",
+    ),
+  );
+});
+
+it("opens an existing Markdown edition without creating a second copy", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const book = {
+    workId: "work-a",
+    editionId: "edition-a",
+    title: "Nouveau nom de fichier",
+    diagnostics: [],
+  } as unknown as ImportedBook;
+  const existing = {
+    ...entry,
+    key: JSON.stringify([book.workId, book.editionId]),
+  };
+  services.runImport.mockResolvedValue(book);
+  services.listBooks.mockResolvedValue([existing]);
+  startImportScreen(controls, actions, services);
+  submit();
+  await vi.waitFor(() => expect(actions.open).toHaveBeenCalledWith(existing));
+  expect(services.saveEdition).not.toHaveBeenCalled();
+  expect(services.replaceEdition).not.toHaveBeenCalled();
+});
+
+it("imports a verified archive after deletion under a new identity and preserves the snapshot", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const archived = {
+    book: {
+      ...incoming,
+      sourceEditionId: "source",
+      replacesEditionId: "previous",
+    },
+    progress: { last: { fragmentId: "first" } },
+    events: [],
+  };
+  services.listBooks.mockResolvedValue([]);
+  services.decodeArchive.mockResolvedValue(archived);
+  services.restoreBookBackup.mockRejectedValueOnce(new WorkDeletedError());
+  startImportScreen(controls, actions, services);
+  submit(new File(["archive"], "carnet.BLACTURE"));
+  await vi.waitFor(() =>
+    expect(controls.status.textContent).toContain("restauré"),
+  );
+  expect(services.restoreBookBackup).toHaveBeenCalledTimes(2);
+  const [restored] = services.restoreBookBackup.mock.lastCall!;
+  expect(restored).toMatchObject({
+    book: {
+      title: archived.book.title,
+      editionId: incoming.editionId,
+      workId: expect.stringMatching(/^work-[a-f0-9]{64}$/u),
+    },
+    progress: archived.progress,
+  });
+  expect(restored.book).not.toHaveProperty("sourceEditionId");
+  expect(restored.book).not.toHaveProperty("replacesEditionId");
+});
+
+it("reports invalid archives without invoking the publication services", async () => {
+  const { controls, services, submit, actions } = fixture();
+  services.decodeArchive.mockRejectedValue(
+    new Error("untrusted parser detail"),
+  );
+  startImportScreen(controls, actions, services);
+  submit(new File(["archive"], "carnet.blacture"));
+  await vi.waitFor(() =>
+    expect(controls.status.textContent).toContain("invalide ou incomplète"),
+  );
+  expect(controls.status.hasAttribute("data-error")).toBe(true);
+  expect(services.restoreBookBackup).not.toHaveBeenCalled();
+  expect(services.mergeBookBackup).not.toHaveBeenCalled();
+  expect(controls.submit.disabled).toBe(false);
+});
+
+it("asks before using a backup whose source matches but rendering differs", async () => {
+  const { controls, services, submit, actions, dialog } = fixture();
+  const archived = {
+    book: {
+      ...incoming,
+      workId: "stored-work",
+      editionId: "archived-render",
+      sourceEditionId: "stored-edition",
+    },
+    progress: {},
+    events: [],
+  };
+  services.decodeArchive.mockResolvedValue(archived);
+  services.mergeBookBackup.mockRejectedValue(new BackupDifferentEditionError());
+  startImportScreen(controls, actions, services);
+  submit(new File(["archive"], "carnet.blacture"));
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  expect(services.mergeBookBackup).toHaveBeenCalledOnce();
+  expect(dialog.querySelector("select")?.value).toBe(entry.key);
+  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+  await vi.waitFor(() =>
+    expect(controls.status.textContent).toBe("Import annulé."),
+  );
+  expect(services.replaceWithBookBackup).not.toHaveBeenCalled();
+  expect(services.restoreBookBackup).not.toHaveBeenCalled();
+});
+
+it("std import reopens the existing source, explicit replacement can reparse it", async () => {
+  const { controls, services, actions, selectFile, dialog } = fixture();
+  const same = {
+    ...incoming,
+    workId: "stored-work",
+    editionId: "stored-edition",
+  };
+  services.runImport.mockResolvedValue(same);
+  startImportScreen(controls, actions, services);
+  await openReplacementPicker();
+  selectFile();
+  await chooseImport(dialog, "replace");
+  expect(actions.open).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(services.replaceEdition).toHaveBeenCalledWith(
+      entry.key,
+      same,
+      expect.any(AbortSignal),
+    ),
+  );
+});
+
+it("lets an update close an unresolved replacement without writing data", async () => {
+  const { controls, services, actions, submit, dialog } = fixture();
+  services.runImport.mockResolvedValue({ ...incoming, title: entry.title });
+  const screen = startImportScreen(controls, actions, services);
+  submit();
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  await screen.prepareUpdate();
+  screen.resumeAfterUpdate();
+  expect(dialog.open).toBe(false);
+  expect(controls.status.textContent).toBe("Import annulé.");
+  expect(services.replaceEdition).not.toHaveBeenCalled();
+  expect(services.saveEdition).not.toHaveBeenCalled();
+});
+
+it.each(["copy", "replace"])(
+  "confirms archive %s explicitly for a different edition",
+  async (decision) => {
+    const { controls, services, submit, actions, dialog } = fixture();
+    const archived = {
+      book: {
+        ...incoming,
+        workId: "stored-work",
+        title: entry.title,
+        sourceEditionId: "source-new",
+        replacesEditionId: "previous",
+      },
+      progress: {},
+      events: [],
+    };
+    services.decodeArchive.mockResolvedValue(archived);
+    services.replaceWithBookBackup.mockResolvedValue({
+      key: "2",
+      replaced: true,
+      omitted: 2,
+    });
+    services.listBooks.mockResolvedValue([
+      entry,
+      {
+        ...entry,
+        key: JSON.stringify(["copy-id", "edition"]),
+        title: `${entry.title} (copie)`,
+      },
+    ]);
+    startImportScreen(controls, actions, services);
+    submit(new File(["archive"], "archive.blacture"));
+    await chooseImport(dialog, decision);
+    if (decision === "copy") {
+      await vi.waitFor(() =>
+        expect(services.restoreBookBackup).toHaveBeenCalledOnce(),
+      );
+      const [snapshot] = services.restoreBookBackup.mock.lastCall!;
+      expect(snapshot.book).toMatchObject({
+        title: `${entry.title} (copie 2)`,
+        workId: expect.stringMatching(/^copy-/u),
+        editionId: incoming.editionId,
+      });
+      expect(snapshot.book).not.toHaveProperty("sourceEditionId");
+      expect(snapshot.book).not.toHaveProperty("replacesEditionId");
+      expect(services.replaceWithBookBackup).not.toHaveBeenCalled();
+    } else {
+      await vi.waitFor(() =>
+        expect(services.replaceWithBookBackup).toHaveBeenCalledWith(
+          entry.key,
+          archived,
+          expect.any(AbortSignal),
+        ),
+      );
+      await vi.waitFor(() =>
+        expect(controls.status.textContent).toContain("2 éléments du suivi"),
+      );
+      expect(services.restoreBookBackup).not.toHaveBeenCalled();
+    }
+    expect(services.mergeBookBackup).not.toHaveBeenCalled();
+  },
+);
+
+it("opens each book from its title and keeps one card for the newest consultation", async () => {
   const { controls, services, actions } = fixture();
   const progress = { status: "partial" as const, percent: 38, hasLast: true };
   const recent = {
@@ -75,37 +332,27 @@ it("offers both ways to resume on the only card for the newest consulted book", 
   await vi.waitFor(() => expect(controls.latestReading.hidden).toBe(false));
   expect(controls.latestReading.textContent).toContain(recent.title);
   expect(controls.latestReading.textContent).toContain("38 %");
-  const resume = controls.latestReading.querySelector<HTMLButtonElement>(
-    '[data-book-action="last"]',
-  )!;
-  expect(resume.textContent).toBe("Reprendre");
-  expect(resume.getAttribute("aria-label")).toBe(
-    "Reprendre la dernière consultation",
-  );
-  resume.focus();
-  resume.click();
-  expect(actions.resume).toHaveBeenCalledExactlyOnceWith(recent, "last");
   expect(controls.catalog.children).toHaveLength(1);
   expect(controls.catalog.textContent).not.toContain(recent.title);
-  expect(controls.catalog.textContent).toContain("Continuer ma progression");
+  for (const surface of [controls.latestReading, controls.catalog])
+    expect(
+      surface.querySelector(
+        '[data-book-action="last"], [data-book-action="progress"]',
+      ),
+    ).toBeNull();
   const open = controls.latestReading.querySelector<HTMLButtonElement>(
     '[data-book-action="open"]',
   )!;
   expect(open.textContent).toBe(recent.title);
+  open.focus();
   open.click();
   expect(actions.open).toHaveBeenCalledExactlyOnceWith(recent);
-  const continueReading =
-    controls.latestReading.querySelector<HTMLButtonElement>(
-      '[data-book-action="progress"]',
-    )!;
-  continueReading.click();
-  expect(actions.resume).toHaveBeenLastCalledWith(recent, "progress");
   screen.refresh();
   await vi.waitFor(() => {
     const refreshed = controls.latestReading.querySelector(
-      '[data-book-action="last"]',
+      '[data-book-action="open"]',
     );
-    expect(refreshed).not.toBe(resume);
+    expect(refreshed).not.toBe(open);
     expect(document.activeElement).toBe(refreshed);
   });
 });
@@ -248,17 +495,94 @@ it("only highlights legacy consultations when the choice is unambiguous", async 
   expect(controls.latestReading.textContent).toContain(recent.title);
 });
 
-async function chooseReplacement(catalog: HTMLElement) {
-  const menu = await vi.waitFor(() => {
-    const actions =
-      catalog.querySelector<HTMLDetailsElement>(".catalog-actions");
-    expect(actions).not.toBeNull();
-    return actions!;
-  });
-  const summary = menu.querySelector<HTMLElement>("summary")!;
-  summary.click();
-  menu.querySelector<HTMLButtonElement>("button")!.click();
-  return { menu, summary };
+it("highlights the shared consultation even when a different book led locally", async () => {
+  const { controls, services, actions } = fixture();
+  const progress = { status: "partial" as const, percent: 18, hasLast: true };
+  const local = { ...entry, progress, localConsultationOrder: 20 };
+  const remote = { ...entry, key: "2", title: "Rivage", progress };
+  services.listBooks.mockResolvedValue([local, remote]);
+  const screen = startImportScreen(controls, actions, services);
+  await vi.waitFor(() =>
+    expect(controls.latestReading.textContent).toContain(local.title),
+  );
+  services.listBooks.mockResolvedValue([
+    { ...local, consultedAt: 100 },
+    { ...remote, consultedAt: 200 },
+  ]);
+  screen.refresh();
+  await vi.waitFor(() =>
+    expect(controls.latestReading.textContent).toContain(remote.title),
+  );
+  expect(controls.catalog.textContent).not.toContain(remote.title);
+
+  services.listBooks.mockResolvedValue([
+    { ...local, consultedAt: 100 },
+    { ...entry, key: remote.key, title: remote.title, consultedAt: 200 },
+  ]);
+  screen.refresh();
+  await vi.waitFor(() =>
+    expect(controls.latestReading.textContent).toContain("Non commencé"),
+  );
+  expect(controls.latestReading.textContent).toContain(remote.title);
+});
+
+it("uses the same book to break equal shared visit timestamps on every device", async () => {
+  const { controls, services, actions } = fixture();
+  const progress = { status: "partial" as const, percent: 18, hasLast: true };
+  const first = {
+    ...entry,
+    progress,
+    consultedAt: 100,
+    localConsultationOrder: 20,
+  };
+  const second = {
+    ...first,
+    key: JSON.stringify(["z-work", "another-edition"]),
+    title: "Rivage",
+    localConsultationOrder: 1,
+  };
+  services.listBooks.mockResolvedValue([first, second]);
+  const screen = startImportScreen(controls, actions, services);
+  await vi.waitFor(() =>
+    expect(controls.latestReading.textContent).toContain(second.title),
+  );
+  services.listBooks.mockResolvedValue([second, first]);
+  screen.refresh();
+  await vi.waitFor(() => expect(services.listBooks).toHaveBeenCalledTimes(2));
+  expect(controls.latestReading.textContent).toContain(second.title);
+});
+
+async function openReplacementPicker() {
+  const trigger = document.querySelector<HTMLButtonElement>("#import-edition")!;
+  await vi.waitFor(() => expect(trigger.hidden).toBe(false));
+  trigger.click();
+}
+
+async function chooseImport(
+  dialog: HTMLDialogElement,
+  action: string,
+  key?: string,
+) {
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  const select = dialog.querySelector<HTMLSelectElement>(
+    "#import-choice-target",
+  )!;
+  if (key !== undefined) {
+    select.value = key;
+    select.dispatchEvent(new Event("change"));
+  }
+  const button = dialog.querySelector<HTMLButtonElement>(
+    `button[value="${action}"]`,
+  )!;
+  expect(button.disabled).toBe(false);
+  button.form!.dispatchEvent(
+    new SubmitEvent("submit", {
+      bubbles: true,
+      cancelable: true,
+      submitter: button,
+    }),
+  );
+  await vi.waitFor(() => expect(dialog.open).toBe(false));
 }
 
 it("opens the native picker and publishes as soon as the file is selected", async () => {
@@ -279,6 +603,7 @@ it.each([false, true])(
     const { controls, actions, services, submit } = fixture();
     if (withWarning)
       services.runImport.mockResolvedValueOnce({
+        ...incoming,
         diagnostics: [
           { code: "unsupported-link", severity: "warning", count: 1 },
         ],
@@ -318,59 +643,61 @@ it.each([undefined, "library-settings"])(
   },
 );
 
-it("requests confirmation for the specific edition and leaves it untouched on refusal", async () => {
-  const { controls, services, selectFile, actions } = fixture();
+it("suggests a same-title book after analysis and leaves it untouched on cancellation", async () => {
+  const { controls, services, actions, dialog, submit } = fixture();
   services.listBooks.mockResolvedValue([
     { ...entry, hasPreviousEdition: true },
   ]);
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const picker = vi.spyOn(controls.file, "click");
+  services.runImport.mockResolvedValue({
+    ...incoming,
+    title: "   LIVRE   importé ",
+  });
   startImportScreen(controls, actions, services);
-  const { menu, summary } = await chooseReplacement(controls.catalog);
-  expect(picker).toHaveBeenCalledOnce();
-  expect(menu.open).toBe(false);
-  expect(document.activeElement).toBe(summary);
-  expect(confirm).not.toHaveBeenCalled();
-  selectFile();
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(entry.title));
-  expect(confirm).toHaveBeenCalledWith(
-    expect.stringContaining("sauvegarde précédente"),
+  submit();
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  expect(dialog.querySelector("select")?.value).toBe(entry.key);
+  expect(
+    dialog.querySelector<HTMLElement>("#import-choice-previous")?.hidden,
+  ).toBe(false);
+  expect(services.runImport).toHaveBeenCalledOnce();
+  await chooseImport(dialog, "cancel");
+  await vi.waitFor(() =>
+    expect(controls.status.textContent).toBe("Import annulé."),
   );
-  expect(services.runImport).not.toHaveBeenCalled();
+  expect(
+    controls.catalog.querySelector('[data-book-action="replace"]'),
+  ).toBeNull();
+  expect(document.querySelector("#backup-panel")).toBeNull();
   expect(services.replaceEdition).not.toHaveBeenCalled();
   expect(services.saveEdition).not.toHaveBeenCalled();
 });
 
 it("forgets the replacement when the picker is cancelled and starts a fresh import", async () => {
   const { controls, services, selectFile, submit, actions } = fixture();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   startImportScreen(controls, actions, services);
-  await chooseReplacement(controls.catalog);
+  await openReplacementPicker();
   controls.file.dispatchEvent(new Event("cancel"));
   selectFile();
   expect(services.runImport).not.toHaveBeenCalled();
   submit();
   await vi.waitFor(() => expect(services.saveEdition).toHaveBeenCalledOnce());
-  expect(confirm).not.toHaveBeenCalled();
   expect(services.replaceEdition).not.toHaveBeenCalled();
 });
 
 it("discards existing picker intent when preparing an application update", async () => {
   const { controls, services, selectFile, actions } = fixture();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const screen = startImportScreen(controls, actions, services);
-  await chooseReplacement(controls.catalog);
+  await openReplacementPicker();
   await screen.prepareUpdate();
   screen.resumeAfterUpdate();
   selectFile();
-  expect(confirm).not.toHaveBeenCalled();
   expect(services.runImport).not.toHaveBeenCalled();
 });
 
 it.each(["import", "replacement"] as const)(
   "shows real byte progress during %s then leaves unmeasured stages indeterminate",
   async (operation) => {
-    const { controls, services, selectFile, actions } = fixture();
+    const { controls, services, selectFile, actions, dialog } = fixture();
     const publish =
       operation === "replacement"
         ? services.replaceEdition
@@ -396,10 +723,8 @@ it.each(["import", "replacement"] as const)(
         }),
     );
     startImportScreen(controls, actions, services);
-    if (operation === "replacement") {
-      vi.spyOn(window, "confirm").mockReturnValue(true);
-      await chooseReplacement(controls.catalog);
-    } else controls.submit.click();
+    if (operation === "replacement") await openReplacementPicker();
+    else controls.submit.click();
     const bar =
       document.querySelector<HTMLProgressElement>("#import-progress")!;
     const display = bar.parentElement!;
@@ -415,7 +740,9 @@ it.each(["import", "replacement"] as const)(
     expect(bar.hasAttribute("value")).toBe(false);
     expect(display.textContent).not.toContain("42");
     expect(controls.status.textContent).toMatch(/Analyse du Markdown/);
-    finishAnalysis({ diagnostics: [] } as unknown as ImportedBook);
+    finishAnalysis(incoming);
+    if (operation === "replacement")
+      await chooseImport(dialog, "replace", entry.key);
     await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
     expect(controls.status.textContent).toMatch(/Enregistrement local/);
     expect(display.hidden).toBe(false);
@@ -429,24 +756,21 @@ it.each(["import", "replacement"] as const)(
 );
 
 it("replaces only the chosen book and reports omitted reading progress", async () => {
-  const { controls, services, selectFile, actions } = fixture();
-  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  services.listBooks.mockResolvedValue([
-    { ...entry, key: "other", title: "Autre ouvrage" },
-    { ...entry, key: "2" },
-  ]);
-  services.listBooks.mockResolvedValueOnce([
-    { ...entry, key: "other", title: "Autre ouvrage" },
-    entry,
-  ]);
-  startImportScreen(controls, actions, services);
-  const chosenBook = await vi.waitFor(() => {
-    const title = controls.catalog.querySelector('[data-book-key="1"]');
-    expect(title).not.toBeNull();
-    return title!.closest("li")!;
+  const { controls, services, selectFile, actions, dialog } = fixture();
+  const other = {
+    ...entry,
+    key: JSON.stringify(["other", "edition"]),
+    title: "Autre ouvrage",
+  };
+  services.listBooks.mockResolvedValue([other, entry]);
+  services.replaceEdition.mockImplementation(async () => {
+    services.listBooks.mockResolvedValue([other, { ...entry, key: "2" }]);
+    return { key: "2", omitted: 1, replaced: true };
   });
-  await chooseReplacement(chosenBook);
+  startImportScreen(controls, actions, services);
+  await openReplacementPicker();
   selectFile();
+  await chooseImport(dialog, "replace", entry.key);
   await vi.waitFor(() =>
     expect(controls.status.textContent).toContain("1 élément du suivi"),
   );
@@ -456,14 +780,11 @@ it("replaces only the chosen book and reports omitted reading progress", async (
     expect.any(AbortSignal),
   );
   expect(services.saveEdition).not.toHaveBeenCalled();
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining(entry.title));
-  await vi.waitFor(() =>
-    expect(document.activeElement).toBe(
-      controls.catalog.querySelector(
-        '[data-book-action="actions"][data-book-key="2"]',
-      ),
+  expect(
+    controls.catalog.querySelector(
+      '[data-book-action="open"][data-book-key="2"]',
     ),
-  );
+  ).not.toBeNull();
 });
 
 it("renders the catalogue and refreshes it only upon a successful commit", async () => {
@@ -471,7 +792,7 @@ it("renders the catalogue and refreshes it only upon a successful commit", async
   services.listBooks.mockResolvedValueOnce([]);
   services.runImport.mockImplementation((_source, _signal, onProgress) => {
     onProgress("parse");
-    return Promise.resolve({ diagnostics: [] } as unknown as ImportedBook);
+    return Promise.resolve(incoming);
   });
   startImportScreen(controls, actions, services);
   submit();
@@ -622,13 +943,9 @@ it("keeps the last consultation available when all reading is complete", async (
       'button[data-book-action="open"], button[data-book-action="last"], button[data-book-action="progress"]',
     ),
   );
-  expect(options.map((button) => button.textContent)).toEqual([
-    entry.title,
-    "Reprendre",
-  ]);
-  options.at(-1)?.click();
-  expect(actions.resume).toHaveBeenCalledWith(
+  expect(options.map((button) => button.textContent)).toEqual([entry.title]);
+  options[0]?.click();
+  expect(actions.open).toHaveBeenCalledWith(
     expect.objectContaining({ key: entry.key }),
-    "last",
   );
 });

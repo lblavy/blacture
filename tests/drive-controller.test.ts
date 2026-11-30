@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import page from "../index.html?raw";
 import {
   bindDriveAccount,
+  readDriveBinding,
   readDriveEnablement,
+  setDriveAutomaticReconnect,
   setDriveEnabled,
 } from "../src/storage";
 import { startDriveController } from "../src/sync/drive-controller";
@@ -28,6 +30,7 @@ vi.mock("../src/storage", async (original) => ({
 beforeEach(() => {
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.resetAllMocks();
+  hasPendingDriveProgress.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -36,6 +39,160 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+it("offers an explicit and unchecked automatic reconnection preference", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    page,
+    "text/html",
+  ).body.innerHTML;
+  const checkbox = document.querySelector<HTMLInputElement>(
+    "#drive-auto-reconnect",
+  );
+  expect(checkbox).not.toBeNull();
+  expect(checkbox?.checked).toBe(false);
+  const help = document.getElementById(
+    checkbox!.getAttribute("aria-describedby")!,
+  );
+  expect(help?.textContent).toContain("Reprendre Google Drive");
+});
+
+it("remembers explicit permission, tries only once on relaunch, and preserves manual recovery", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    page,
+    "text/html",
+  ).body.innerHTML;
+  const panel = document.querySelector<HTMLDetailsElement>("#drive-panel")!;
+  const notify = vi.fn<(notice?: DrivePanelNotice) => void>();
+  const checkbox = panel.querySelector<HTMLInputElement>(
+    "#drive-auto-reconnect",
+  )!;
+  const button = panel.querySelector<HTMLButtonElement>("#drive-connect")!;
+  const request = vi.fn();
+  vi.stubGlobal("google", {
+    accounts: {
+      oauth2: {
+        initTokenClient: (config: {
+          error_callback(error: { type: string }): void;
+        }) => ({
+          requestAccessToken(options: { prompt: string }) {
+            request(options.prompt);
+            config.error_callback({ type: "popup_failed_to_open" });
+          },
+        }),
+      },
+    },
+  });
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const enabled = await setDriveEnabled(true);
+  await bindDriveAccount("test-account");
+  const first = startDriveController(
+    panel,
+    "synthetic-client",
+    vi.fn(),
+    notify,
+  );
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+  expect(request).not.toHaveBeenCalled();
+  checkbox.click();
+  await vi.waitFor(async () =>
+    expect((await readDriveEnablement()).automaticReconnect).toBe(true),
+  );
+  window.dispatchEvent(new Event("focus"));
+  expect(request).not.toHaveBeenCalled();
+  await first.settleForUpdate();
+  const reopened = new DOMParser()
+    .parseFromString(page, "text/html")
+    .querySelector<HTMLDetailsElement>("#drive-panel")!;
+  document.body.replaceChildren(reopened);
+  const second = startDriveController(
+    reopened,
+    "synthetic-client",
+    vi.fn(),
+    notify,
+  );
+  await vi.waitFor(() =>
+    expect(notify.mock.lastCall?.[0]?.message).toMatch(
+      /reconnexion automatique/u,
+    ),
+  );
+  expect(request.mock.calls).toEqual([["none"]]);
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("online"));
+  expect(request).toHaveBeenCalledOnce();
+  notify.mock.lastCall?.[0]?.resume?.();
+  expect(request.mock.calls).toEqual([["none"], [""]]);
+  await second.settleForUpdate();
+  await setDriveEnabled(false);
+  await expect(readDriveEnablement()).resolves.toEqual({
+    enabled: false,
+    generation: enabled.generation + 1,
+  });
+});
+
+it.each(["opt-out", "wrong account"] as const)(
+  "rejects an in-flight automatic grant after %s",
+  async (reason) => {
+    document.body.innerHTML = new DOMParser().parseFromString(
+      page,
+      "text/html",
+    ).body.innerHTML;
+    vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    await bindDriveAccount("test-account");
+    const enabled = await setDriveEnabled(true);
+    await setDriveAutomaticReconnect(true, enabled.generation);
+    let finish!: (result: { accountId: string }) => void;
+    connect.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const request = vi.fn();
+    vi.stubGlobal("google", {
+      accounts: {
+        oauth2: {
+          initTokenClient: (config: { callback(response: unknown): void }) => ({
+            requestAccessToken(options: { prompt: string }) {
+              request(options.prompt);
+              config.callback({
+                access_token: "synthetic-token",
+                expires_in: 3_600,
+                scope: "https://www.googleapis.com/auth/drive.file",
+              });
+            },
+          }),
+        },
+      },
+    });
+    const notify = vi.fn<(notice?: DrivePanelNotice) => void>();
+    const panel = document.querySelector<HTMLDetailsElement>("#drive-panel")!;
+    const controller = startDriveController(
+      panel,
+      "synthetic-client",
+      vi.fn(),
+      notify,
+    );
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith("none");
+    if (reason === "opt-out")
+      await setDriveAutomaticReconnect(false, enabled.generation);
+    finish({
+      accountId: reason === "opt-out" ? "test-account" : "another-account",
+    });
+    await vi.waitFor(() =>
+      expect(notify.mock.lastCall?.[0]?.message).toMatch(
+        reason === "opt-out"
+          ? /reconnexion automatique/u
+          : /associé à un autre compte/u,
+      ),
+    );
+    expect(synchronizeAll).not.toHaveBeenCalled();
+    expect(await readDriveBinding()).toBe("test-account");
+    expect(await readDriveEnablement()).toEqual(
+      reason === "opt-out" ? enabled : { ...enabled, automaticReconnect: true },
+    );
+    await controller.settleForUpdate();
+  },
+);
 
 it("requires activation for an older profile and honours a disconnect during consent in another tab", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(
@@ -213,7 +370,7 @@ it("keeps confirmed local progress visible while disconnected, resumes in one ge
       expect.objectContaining({
         progressPending: true,
         message: expect.stringContaining(
-          "Progression enregistrée sur cet appareil",
+          "Modifications enregistrées sur cet appareil",
         ),
       }),
     ),

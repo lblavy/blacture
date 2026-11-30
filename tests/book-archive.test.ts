@@ -7,6 +7,7 @@ import {
 } from "../src/backup/book-archive";
 import { EMPTY_PROGRESS, type ProgressState } from "../src/domain/progress";
 import type { ProgressEvent } from "../src/domain/progress-sync";
+import type { BookmarkRecord } from "../src/domain/bookmarks";
 import { importMarkdown } from "../src/import";
 import { sha256 } from "../src/import/identity";
 
@@ -68,6 +69,39 @@ async function replaceReading(value: unknown) {
 }
 
 describe("archive locale d’un ouvrage", () => {
+  it("préserve les signets et leurs suppressions sans empêcher de lire une ancienne archive", async () => {
+    const bookmarks = [
+      {
+        id: "a".repeat(64),
+        deviceId: "device-test",
+        clock: 1,
+        deleted: false,
+        position: { fragmentId: first.id, blockId: first.blockIds[1]! },
+        editionId: imported.editionId,
+        sectionId: first.sectionId,
+        title: "Un phare",
+        excerpt: "Un extrait.",
+      },
+      { id: "b".repeat(64), deviceId: "device-test", clock: 2, deleted: true },
+    ] satisfies BookmarkRecord[];
+    const saved = await encodeBookArchive({
+      book: imported,
+      progress,
+      events,
+      bookmarks,
+    });
+    expect((await decodeBookArchive(saved)).bookmarks).toEqual(bookmarks);
+    expect(
+      (await decodeBookArchive(await archive())).bookmarks,
+    ).toBeUndefined();
+    const wrongWork = await replaceReading({
+      progress,
+      events,
+      bookmarks: { schemaVersion: 1, workId: "other-book", records: bookmarks },
+    });
+    await expect(decodeBookArchive(wrongWork)).rejects.toThrow(/signets/iu);
+  });
+
   it("vérifie un ouvrage Unicode avec ses images, la progression et le journal", async () => {
     const saved = await archive();
     expect(await inspectBookArchive(saved)).toEqual({

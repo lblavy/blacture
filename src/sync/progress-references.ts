@@ -120,22 +120,17 @@ function collectFragmentChecks(
 ) {
   const pending = new Map<string, FragmentChecks>();
   for (const event of events) {
-    switch (event.kind) {
-      case "observe":
-      case "migrate":
-        for (const sample of event.samples)
-          if (!references.units.has(sample.unitId)) invalidReference();
-        break;
-      case "mode":
-        if (
-          event.scopeId !== BOOK_SCOPE &&
-          !references.sections.has(event.scopeId)
-        )
-          invalidReference();
-        break;
-      case "visit":
-        requirePosition(event.position, references, pending);
-        break;
+    if ("samples" in event) {
+      if (event.samples.some(({ unitId }) => !references.units.has(unitId)))
+        invalidReference();
+    } else if (event.kind === "mode") {
+      if (
+        event.scopeId !== BOOK_SCOPE &&
+        !references.sections.has(event.scopeId)
+      )
+        invalidReference();
+    } else {
+      requirePosition(event.position, references, pending);
     }
   }
   return pending;
