@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test, type TestContext } from "node:test";
-import { chromium, type Page } from "playwright-core";
+import type { Page } from "playwright-core";
+import { launchChrome } from "./chrome-launch.ts";
 import { preview } from "vite";
 import {
   addBookmarkHere,
@@ -48,7 +49,7 @@ async function browserOnLoopback(t: TestContext) {
   const address = server.httpServer.address();
   assert.ok(address && typeof address !== "string");
   const origin = `http://127.0.0.1:${address.port}`;
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await launchChrome();
   t.after(() => browser.close());
   return { origin, browser };
 }

@@ -12,6 +12,14 @@ Depuis la racine, installer les dépendances verrouillées avec `npm ci`. Utilis
 
 Les seuils et les preuves système figurent dans [QUALITY.md](../QUALITY.md). Lancer une seule couverture à la fois dans le même dossier de rapports. Réserver les parcours Android du sélecteur et de son annulation au téléphone réel. Les mesures de l’émulateur sont consignées à part.
 
+### Lancement des tests Chrome sous Windows
+
+Les suites Playwright versionnées passent par `tests/e2e/chrome-launch.ts`. Le lanceur fusionne les commutateurs de Playwright et du scénario avec `AutofillAiWalletPrivatePasses,AutofillAmbientAutofill` dans un seul `--disable-features`. Il demande à Chrome de confirmer la ligne de commande via CDP, qui exige `--enable-automation`. Cette protection couvre également le profil persistant et la relance de la PWA installée. Les réglages Windows et les profils personnels restent sous la responsabilité du propriétaire. [Incident Chromium 541310282](https://issues.chromium.org/issues/541310282) · [Protocole CDP Browser](https://chromedevtools.github.io/devtools-protocol/tot/Browser/#method-getBrowserCommandLine)
+
+Les sondes historiques dans `work/` et les lancements hors Playwright versionné demandent une vérification de leur propre commande avant réutilisation. Retirer le contournement après validation d’une version corrigée sur un essai Windows contrôlé. La version Playwright est verrouillée et son test de lanceur contrôle la lecture de ses commutateurs au changement de version.
+
+Pour un essai contrôlé, exécuter `scripts/check-chrome-auth.ps1` depuis un PowerShell administrateur et conserver uniquement `RecordId`. Lancer le test Chrome gardé dans une session normale. Reprendre ensuite la même commande de lecture avec `-AfterRecordId <nombre>`. Elle affiche seulement les compteurs d’échecs Chrome `4625`, de mauvais mot de passe parmi ceux-ci et de verrouillages `4740` sur la fenêtre. Un refus de lecture invalide la mesure. [Journal Windows Sécurité](https://learn.microsoft.com/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor)
+
 ## Distribution PWA
 
 Le propriétaire publie le contenu de `dist/` dans le projet Cloudflare Pages existant. `index.html`, `manifest.webmanifest`, `service-worker.js` et `_headers` doivent se trouver à la racine du déploiement. Utiliser [blacture.blavy.eu](https://blacture.blavy.eu/) pour l’installation et les mises à jour afin de conserver le stockage associé à cette origine.

@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import {
-  chromium,
-  type Browser,
-  type Locator,
-  type Page,
-} from "playwright-core";
+import { type Browser, type Locator, type Page } from "playwright-core";
+import { launchChrome } from "./chrome-launch.ts";
 import { preview, type PreviewServer } from "vite";
 import { continueReading, openBookmarks } from "./bookmark-actions.ts";
 import {
@@ -35,7 +31,7 @@ before(async () => {
   const address = server.httpServer.address();
   assert.ok(address && typeof address !== "string");
   origin = `http://127.0.0.1:${address.port}/`;
-  browser = await chromium.launch({ channel: "chrome" });
+  browser = await launchChrome();
 });
 
 after(async () => {

@@ -2,12 +2,8 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
-import {
-  chromium,
-  type BrowserContext,
-  type Page,
-  type Route,
-} from "playwright-core";
+import { type BrowserContext, type Page, type Route } from "playwright-core";
+import { launchChrome } from "./chrome-launch.ts";
 import { build, preview } from "vite";
 import {
   addBookmarkHere,
@@ -527,7 +523,7 @@ async function checkSyncedBookmarks(
 
 async function withDriveFixture(
   scenario: (
-    browser: Awaited<ReturnType<typeof chromium.launch>>,
+    browser: Awaited<ReturnType<typeof launchChrome>>,
     origin: string,
     google: ReturnType<typeof googleFixture>,
   ) => Promise<void>,
@@ -567,7 +563,7 @@ async function withDriveFixture(
         },
       ],
     });
-    const browser = await chromium.launch({ channel: "chrome" });
+    const browser = await launchChrome();
     try {
       const address = server.httpServer.address();
       assert.ok(address && typeof address !== "string");

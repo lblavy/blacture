@@ -4,11 +4,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import {
-  chromium,
   type BrowserContext,
   type CDPSession,
   type Page,
 } from "playwright-core";
+import { launchChromeProfile } from "./chrome-launch.ts";
 import { preview } from "vite";
 import {
   addBookmarkHere,
@@ -31,9 +31,7 @@ const ending = "Le second passage est conservé hors connexion. 山、水.";
 const manuscript = `# Premier passage\n\nUne lecture imaginaire.\n\n# Deuxième passage\n\n${ending}`;
 
 async function openProfile(profile: string) {
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: "chrome",
-  });
+  const context = await launchChromeProfile(profile);
   try {
     const browser = context.browser();
     assert.ok(browser);
