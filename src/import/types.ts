@@ -5,7 +5,13 @@ export interface ImportOptions {
   title?: string;
   signal?: AbortSignal;
   onProgress?: (stage: ImportStage) => void;
+  onDiagnosticLine?: (code: string, line: number) => void;
+  onReadingLoss?: ReportReadingLoss;
 }
+
+export type ReadingLoss = "removed-embedded-content" | "unsupported-link";
+
+export type ReportReadingLoss = (code: ReadingLoss, line?: number) => void;
 
 export interface ImportDiagnostic {
   code: string;
@@ -57,4 +63,5 @@ export interface ImportedBook {
 export type ReportDiagnostic = (
   code: string,
   severity: ImportDiagnostic["severity"],
+  line?: number,
 ) => void;

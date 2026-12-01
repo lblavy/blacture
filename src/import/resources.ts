@@ -18,7 +18,7 @@ export async function extractResources(
     delete image.properties.src;
     delete image.properties.dataSourceImage;
     if (!resource) {
-      report("missing-resource", "error");
+      report("missing-resource", "error", image.position?.start.line);
       preserveAltText(image);
       continue;
     }

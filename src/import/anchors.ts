@@ -48,7 +48,7 @@ function assignExplicitId(
     return;
   }
   if (index.byName.has(name)) {
-    report("duplicate-anchor", "error");
+    report("duplicate-anchor", "error", element.position?.start.line);
     delete element.properties.id;
     return;
   }
@@ -111,11 +111,11 @@ function rewriteLink(
   if (href.startsWith("#")) {
     const target = resolveAnchor(href.slice(1), index.byName);
     if (target) element.properties.dataTargetAnchor = target;
-    else report("unresolved-anchor", "error");
+    else report("unresolved-anchor", "error", element.position?.start.line);
   } else {
     const url = safeExternalUrl(href);
     if (url) element.properties.dataExternalUrl = url;
-    else report("unsupported-link", "warning");
+    else report("unsupported-link", "warning", element.position?.start.line);
   }
 }
 

@@ -30,10 +30,11 @@ export async function importMarkdown(
   options: ImportOptions = {},
 ): Promise<ImportedBook> {
   const diagnostics = new Map<string, ImportDiagnostic>();
-  const report: ReportDiagnostic = (code, severity) => {
+  const report: ReportDiagnostic = (code, severity, line) => {
     const previous = diagnostics.get(code);
     if (previous) previous.count += 1;
     else diagnostics.set(code, { code, severity, count: 1 });
+    if (line !== undefined) options.onDiagnosticLine?.(code, line);
   };
   announce(options, "parse");
   const normalized = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -42,7 +43,12 @@ export async function importMarkdown(
   const compacted = compactImages(normalized);
   const outline = outlineBlocks(
     visibleNodes(
-      parseMarkdown(compacted.source, report, compacted.restoreEditorialText),
+      parseMarkdown(
+        compacted.source,
+        report,
+        compacted.restoreEditorialText,
+        options.onReadingLoss,
+      ),
     ),
   );
   const nodes = outline.map(({ node }) => node);

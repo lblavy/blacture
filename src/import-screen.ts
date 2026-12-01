@@ -1,13 +1,17 @@
 import type { ReadingMode } from "./domain/progress";
-import type { ImportedBook } from "./import";
 import { chooseEdition } from "./import/edition-selection";
+import { readingFeedback } from "./import/feedback";
 import {
   importCompleteMessage,
   publishImport,
   type ImportCandidate,
   type PublicationOutcome,
 } from "./import/publication";
-import { runImport, type ImportJobStage } from "./import-job";
+import {
+  runImport,
+  type ImportFeedback,
+  type ImportJobStage,
+} from "./import-job";
 import { progressLabel } from "./reader/progress-session";
 import { setStatusMessage } from "./status-message";
 import {
@@ -66,31 +70,12 @@ const importServices = {
   },
 };
 
-const diagnosticText = new Map([
-  ["duplicate-anchor", "Identifiant d’ancre en double"],
-  ["unresolved-anchor", "Destination interne introuvable"],
-  ["empty-document", "Document sans contenu importable"],
-  ["missing-resource", "Image absente ou non prise en charge"],
-  ["presentation-simplified", "Mise en forme simplifiée"],
-  ["unsupported-heading-attribute", "Attribut de titre non pris en charge"],
-  ["unmatched-container-marker", "Délimiteur de conteneur sans paire"],
-  ["unsupported-container-marker", "Syntaxe de conteneur non prise en charge"],
-  ["unsupported-attribute", "Attribut non pris en charge"],
-  ["unsupported-link", "Lien non pris en charge"],
-  ["unsupported-markup", "Balise non prise en charge"],
-  ["unsafe-markup", "Contenu actif écarté"],
-]);
-
-function showDiagnostics(
-  target: HTMLElement,
-  diagnostics: ImportedBook["diagnostics"],
-) {
+function showDiagnostics(target: HTMLElement, messages: readonly string[]) {
   target.replaceChildren();
-  target.hidden = diagnostics.length === 0;
-  for (const { code, severity, count } of diagnostics) {
+  target.hidden = messages.length === 0;
+  for (const message of messages) {
     const item = document.createElement("li");
-    const label = severity === "error" ? "Bloquant" : "Avertissement";
-    item.textContent = `${label} · ${diagnosticText.get(code) ?? code} (${count})`;
+    item.textContent = message;
     target.append(item);
   }
 }
@@ -138,6 +123,7 @@ export function startImportScreen(
     empty,
     latestReading,
   } = controls;
+  diagnostics.setAttribute("aria-live", "polite");
   const progressDisplay = status.parentElement!.querySelector<HTMLElement>(
     "#import-progress-display",
   )!;
@@ -427,24 +413,34 @@ export function startImportScreen(
   async function readImport(
     source: File,
     signal: AbortSignal,
-  ): Promise<ImportCandidate> {
+  ): Promise<{
+    candidate: ImportCandidate;
+    importFeedback?: ImportFeedback;
+  }> {
     if (backupExtension.test(source.name)) {
       showProgress("Vérification de la sauvegarde…");
       try {
         const archive = await services.decodeArchive(source, signal);
-        return { book: archive.book, archive };
+        return { candidate: { book: archive.book, archive } };
       } catch {
         signal.throwIfAborted();
         throw new Error("Cette sauvegarde est invalide ou incomplète.");
       }
     }
-    const book = await services.runImport(source, signal, (stage, percent) => {
-      if (signal.aborted) return;
-      const label = stageText[stage];
-      if (status.textContent !== label) performance.mark(`import-${stage}`);
-      showProgress(label, percent);
-    });
-    return { book };
+    const { importFeedback, ...book } = await services.runImport(
+      source,
+      signal,
+      (stage, percent) => {
+        if (signal.aborted) return;
+        const label = stageText[stage];
+        if (status.textContent !== label) performance.mark(`import-${stage}`);
+        showProgress(label, percent);
+      },
+    );
+    return {
+      candidate: { book },
+      ...(importFeedback ? { importFeedback } : {}),
+    };
   }
 
   async function persistFile(
@@ -453,21 +449,17 @@ export function startImportScreen(
     signal: AbortSignal,
   ) {
     const start = performance.now();
-    const candidate = await readImport(source, signal);
+    const { candidate, importFeedback } = await readImport(source, signal);
     const { book } = candidate;
-    showDiagnostics(diagnostics, book.diagnostics);
     performance.measure("import-analysis", { start });
-    const blocking = book.diagnostics.find(
-      ({ severity }) => severity === "error",
-    );
+    const {
+      errors: [blocking, ...otherErrors],
+      warnings,
+    } = readingFeedback(book.diagnostics, importFeedback);
     if (blocking) {
       importFailed = true;
-      const reason = diagnosticText.get(blocking.code) ?? blocking.code;
-      setStatusMessage(
-        status,
-        `Import arrêté. ${reason}. Consulte les diagnostics.`,
-        true,
-      );
+      showDiagnostics(diagnostics, otherErrors);
+      setStatusMessage(status, `Import arrêté. ${blocking}`, true);
       return;
     }
     let writeStart: number | undefined;
@@ -490,14 +482,18 @@ export function startImportScreen(
     );
     if (writeStart !== undefined)
       performance.measure("import-write", { start: writeStart });
-    await finishImport(outcome);
+    await finishImport(outcome, warnings);
     performance.measure("import-total", { start });
   }
 
-  async function finishImport(outcome: PublicationOutcome | undefined) {
+  async function finishImport(
+    outcome: PublicationOutcome | undefined,
+    warnings: readonly string[],
+  ) {
     form.reset();
     progressDisplay.hidden = true;
     setStatusMessage(status, outcome?.message ?? "Import annulé.");
+    if (outcome?.changed) showDiagnostics(diagnostics, warnings);
     if (outcome?.open) await actions.open(outcome.open);
     if (!outcome?.changed) return;
     actions.imported?.();

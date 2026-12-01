@@ -42,6 +42,29 @@ it("returns the worker result, forwards progress and then disposes the worker", 
   expect(worker.terminate).toHaveBeenCalledOnce();
 });
 
+it("keeps reading feedback available when resolving the worker result", async () => {
+  const { worker, create } = workerDouble();
+  const completion = runImport(
+    new File([], "exemple.md"),
+    new AbortController().signal,
+    vi.fn(),
+    create,
+  );
+  const book = { title: "exemple" } as ImportedBook;
+  const feedback = {
+    lines: { "unsupported-link": 3 },
+    losses: { "unsupported-link": 1 },
+  };
+  worker.onmessage(
+    new MessageEvent("message", { data: { type: "result", book, feedback } }),
+  );
+  await expect(completion).resolves.toEqual({
+    ...book,
+    importFeedback: feedback,
+  });
+  expect(book).not.toHaveProperty("importFeedback");
+});
+
 it("terminates an in-progress import and does not launch one if already cancelled", async () => {
   const { worker, create } = workerDouble();
   const makeWorker = vi.fn(create);

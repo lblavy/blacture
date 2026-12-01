@@ -12,10 +12,14 @@ declare module "mdast" {
   }
 }
 
-interface Marker {
+interface Delimiter {
   start: number;
   end: number;
   attributes: string | undefined;
+}
+
+interface Marker extends Delimiter {
+  line: number;
   paired?: boolean;
 }
 
@@ -81,24 +85,31 @@ function literalContext(html: string, current: string | undefined) {
 }
 
 function textMarkers(node: Text, source: string): Marker[] {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
-  if (start === undefined || end === undefined) return [];
-  const raw = findDelimiters(source.slice(start, end));
+  const position = node.position;
+  const start = position?.start.offset;
+  const end = position?.end.offset;
+  if (!position || start === undefined || end === undefined) return [];
+  const rawText = source.slice(start, end);
+  const raw = findDelimiters(rawText);
   const decoded = findDelimiters(node.value);
   // Escapes and character references can produce apparent delimiters in text.
   // Match raw and decoded markers before splicing the decoded text by position.
   if (raw.length !== decoded.length) return [];
-  return decoded.filter((marker, index) => {
+  let line = position.start.line;
+  let previousOffset = 0;
+  return decoded.flatMap((marker, index) => {
     const original = raw[index]!;
-    return (
-      marker.attributes === original.attributes &&
+    line +=
+      rawText.slice(previousOffset, original.start).split("\n").length - 1;
+    previousOffset = original.start;
+    return marker.attributes === original.attributes &&
       isPhysicalLine(source, start + original.start, start + original.end)
-    );
+      ? [{ ...marker, line }]
+      : [];
   });
 }
 
-function findDelimiters(value: string): Marker[] {
+function findDelimiters(value: string): Delimiter[] {
   return Array.from(value.matchAll(delimiter), (match) => {
     const end = match.index + match[0].length;
     return { start: end - match[1]!.length, end, attributes: match[2] };
@@ -122,18 +133,20 @@ function pairMarkers(markers: Map<Text, Marker[]>, report: ReportDiagnostic) {
     }
     const opener = openings.pop();
     if (!opener || openings.length >= maxContainerDepth) {
-      report("unmatched-container-marker", "warning");
-      if (opener) report("unmatched-container-marker", "warning");
+      report("unmatched-container-marker", "warning", marker.line);
+      if (opener) report("unmatched-container-marker", "warning", opener.line);
       continue;
     }
     const attributes = opener.attributes!;
     if (!isSupportedPandocAttributes(attributes)) {
-      report("unsupported-container-marker", "warning");
+      report("unsupported-container-marker", "warning", opener.line);
       continue;
     }
     opener.paired = marker.paired = true;
   }
-  openings.forEach(() => report("unmatched-container-marker", "warning"));
+  openings.forEach(({ line }) =>
+    report("unmatched-container-marker", "warning", line),
+  );
   for (const [text, candidates] of markers) {
     const paired = candidates.filter((marker) => marker.paired);
     if (paired.length > 0) markers.set(text, paired);

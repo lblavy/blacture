@@ -1,5 +1,6 @@
 import { importMarkdown } from "./import";
 import type { ImportMessage } from "./import-job";
+import type { ReadingLoss } from "./import/types";
 
 const worker = globalThis as unknown as {
   onmessage: (event: MessageEvent<File>) => void;
@@ -29,6 +30,29 @@ function readSource(file: File): Promise<ArrayBuffer> {
   });
 }
 
+function importFeedbackCollector() {
+  const lines = new Map<string, number>();
+  const losses = new Map<ReadingLoss, number>();
+  function recordLine(code: string, line: number) {
+    lines.set(code, Math.min(lines.get(code) ?? line, line));
+  }
+  return {
+    recordLine,
+    recordLoss(code: ReadingLoss, line?: number) {
+      losses.set(code, (losses.get(code) ?? 0) + 1);
+      if (line !== undefined) recordLine(code, line);
+    },
+    result() {
+      if (lines.size || losses.size)
+        return {
+          lines: Object.fromEntries(lines),
+          losses: Object.fromEntries(losses),
+        };
+      return undefined;
+    },
+  };
+}
+
 worker.onmessage = async ({ data: file }) => {
   if (!markdownExtension.test(file.name)) {
     worker.postMessage({ type: "unsupported-file" });
@@ -39,12 +63,20 @@ worker.onmessage = async ({ data: file }) => {
     const source = new TextDecoder("utf-8", { fatal: true }).decode(
       await readSource(file),
     );
+    const feedbackCollector = importFeedbackCollector();
     const book = await importMarkdown(source, {
       title: file.name.replace(markdownExtension, ""),
       onProgress: (stage) => worker.postMessage({ type: "progress", stage }),
+      onDiagnosticLine: feedbackCollector.recordLine,
+      onReadingLoss: feedbackCollector.recordLoss,
     });
+    const feedback = feedbackCollector.result();
     worker.postMessage(
-      { type: "result", book },
+      {
+        type: "result",
+        book,
+        ...(feedback ? { feedback } : {}),
+      },
       book.resources.map(({ bytes }) => bytes.buffer),
     );
   } catch {

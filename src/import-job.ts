@@ -1,11 +1,16 @@
 import type { ImportedBook, ImportStage } from "./import";
+import type { ReadingLoss } from "./import/types";
 
 export type ImportJobStage = ImportStage | "read";
+export interface ImportFeedback {
+  lines: Readonly<Partial<Record<string, number>>>;
+  losses: Readonly<Partial<Record<ReadingLoss, number>>>;
+}
 
 export type ImportMessage =
   | { type: "progress"; stage: ImportStage }
   | { type: "progress"; stage: "read"; percent?: number }
-  | { type: "result"; book: ImportedBook }
+  | { type: "result"; book: ImportedBook; feedback?: ImportFeedback }
   | { type: "error" | "unsupported-file" };
 
 function createWorker() {
@@ -19,7 +24,7 @@ export async function runImport(
   signal: AbortSignal,
   onProgress: (stage: ImportJobStage, percent?: number) => void,
   makeWorker = createWorker,
-): Promise<ImportedBook> {
+): Promise<ImportedBook & { importFeedback?: ImportFeedback }> {
   signal.throwIfAborted();
   const worker = makeWorker();
   const importError = new Error(
@@ -42,7 +47,11 @@ export async function runImport(
             else onProgress(data.stage);
             break;
           case "result":
-            resolve(data.book);
+            resolve(
+              data.feedback
+                ? { ...data.book, importFeedback: data.feedback }
+                : data.book,
+            );
             break;
           case "error":
             reject(importError);

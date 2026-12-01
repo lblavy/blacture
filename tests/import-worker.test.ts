@@ -1,6 +1,8 @@
 // @vitest-environment node
+import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ImportMessage } from "../src/import-job";
+import { encodeEditionPackage } from "../src/sync/edition-package";
 
 type WorkerScope = { onmessage: (event: { data: File }) => Promise<void> };
 
@@ -69,6 +71,103 @@ it("responds with a safe error for invalid UTF-8", async () => {
   );
   expect(messages.at(-1)).toEqual({ type: "error" });
   expect(messages).not.toContainEqual({ type: "progress", stage: "parse" });
+});
+
+it("reports source lines with the import result without putting them in the book", async () => {
+  const messages = await processFile(
+    new File(
+      [
+        "# Titre\n\n[Suite](chapitre.md)\n\n[Absent](#inconnu)\n\n<svg><text>Dessin</text></svg>",
+      ],
+      "témoin.md",
+    ),
+  );
+  const result = messages.at(-1);
+  expect(result).toMatchObject({
+    type: "result",
+    feedback: {
+      lines: {
+        "unsupported-link": 3,
+        "unresolved-anchor": 5,
+        "removed-embedded-content": 7,
+      },
+      losses: { "removed-embedded-content": 1 },
+    },
+  });
+  expect(result?.type === "result" && result.book).not.toHaveProperty(
+    "importFeedback",
+  );
+});
+
+it("keeps the B11 edition digest while reporting stripped editorial content", async () => {
+  const source =
+    "# Halte\n\nUne passerelle borde le canal.\n\n<svg><text>Dessin</text></svg>\n\n<form><p>Texte éditorial supprimé</p></form>";
+  const messages = await processFile(new File([source], "Halte.md"));
+  const result = messages.at(-1);
+  if (result?.type !== "result") throw new Error("Édition indisponible");
+  // Golden digest obtained from the same fixture in commit 160ace2 (B11).
+  expect(
+    createHash("sha256")
+      .update(encodeEditionPackage(result.book))
+      .digest("hex"),
+  ).toBe("add268f9f6c15778565e095ed6d13f11e644d91bbc7a1e9be8e0f43f14bd7a7e");
+  expect(result).toMatchObject({
+    feedback: {
+      lines: { "removed-embedded-content": 5 },
+      losses: { "removed-embedded-content": 2 },
+    },
+  });
+});
+
+it("locates unmatched and unsupported Pandoc markers in the original Markdown", async () => {
+  const source =
+    '# Halte\n\nUne &amp; deux.\n::: {.encadre}\n\nTexte.\n\n::: {.note style="color: red"}\n\nEncore du texte.\n\n:::';
+  const messages = await processFile(new File([source], "Halte.md"));
+  expect(messages.at(-1)).toMatchObject({
+    type: "result",
+    feedback: {
+      lines: {
+        "unmatched-container-marker": 4,
+        "unsupported-container-marker": 8,
+      },
+    },
+  });
+});
+
+it("reports a form only when it removes text and locates that loss", async () => {
+  const source =
+    "# Halte\n\nUn texte.\n\n<form><input></form>\n\n<form><p>Texte éditorial supprimé</p></form>";
+  const messages = await processFile(new File([source], "Halte.md"));
+  expect(messages.at(-1)).toMatchObject({
+    type: "result",
+    feedback: {
+      lines: { "removed-embedded-content": 7 },
+      losses: { "removed-embedded-content": 1 },
+    },
+  });
+});
+
+it("reports links whose destinations the sanitizer strips without changing stored diagnostics", async () => {
+  const source =
+    '# Halte\n\n[Appeler](tel:0900000000)\n\n<a href="ftp://example.invalid">Télécharger</a>\n\n[Relatif](chapitre.md)';
+  const messages = await processFile(new File([source], "Halte.md"));
+  const result = messages.at(-1);
+  expect(result).toMatchObject({
+    type: "result",
+    feedback: {
+      lines: { "unsupported-link": 3 },
+      losses: { "unsupported-link": 2 },
+    },
+    book: {
+      diagnostics: [
+        { code: "unsupported-link", severity: "warning", count: 1 },
+      ],
+    },
+  });
+  if (result?.type !== "result") throw new Error("Édition indisponible");
+  expect(result.book.fragments.map(({ html }) => html).join("")).not.toMatch(
+    /tel:|ftp:/u,
+  );
 });
 
 it.each(["onerror", "onabort"] as const)(

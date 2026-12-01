@@ -709,12 +709,41 @@ test("Chrome does not fetch illustrative remote URLs supplied by an imported doc
   await selectMarkdown(page, "Ressource externe", Buffer.from(source));
   await expectImportMessage(
     page,
-    /arrêté|ressource|externe|refus|impossible|erreur/iu,
+    /Import arrêté\. Une image manque ou son format est incompatible.*ligne 3.*Markdown/u,
   );
-  await page
-    .locator("#import-diagnostics")
-    .getByText(/bloquant.*image absente ou non prise en charge/iu)
-    .waitFor();
+  assert.equal(await page.locator("#import-diagnostics").isVisible(), false);
   assert.equal(await catalogBook(page, "Ressource externe").count(), 0);
   assert.deepEqual(networkAttempts, []);
+});
+
+test("Chrome reports only reading problems after a successful Markdown import", async (t) => {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await loadImportPage(page);
+  const diagnostics = page.locator("#import-diagnostics");
+
+  await selectMarkdown(
+    page,
+    "Présentation décorative",
+    Buffer.from(
+      '# Présentation\n\n<p style="background: white">Le texte reste lisible.</p>',
+    ),
+  );
+  await expectImportMessage(page, /^Import terminé\.$/u);
+  await catalogBook(page, "Présentation décorative").waitFor();
+  assert.equal(await diagnostics.isVisible(), false);
+
+  await selectMarkdown(
+    page,
+    "Lien Markdown",
+    Buffer.from(
+      "# Lien\n\n[Appeler](tel:0900000000)\n\n[Autre chapitre](chapitre.md)",
+    ),
+  );
+  await expectImportMessage(page, /^Import terminé\.$/u);
+  await diagnostics
+    .getByText(/2 liens ne fonctionnent pas.*ligne 3.*adresse web complète/u)
+    .waitFor();
+  await catalogBook(page, "Lien Markdown").waitFor();
 });

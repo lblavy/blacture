@@ -1,20 +1,80 @@
 # Backlog de Blacture
 
+## Vue d’ensemble
+
+Mettre cette table à jour dans la même modification que la fiche de l’item lors d’un ajout ou d’un changement de statut, de priorité ou d’estimation. Le tiret indique une estimation non renseignée.
+
+| Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
+|---|---|---|---|---|---|---|
+| B13 | Défilement continu entre les rubriques | En validation | M | Moyenne | Moyen | Implémentation locale, tactile Android au checkpoint groupé |
+| B12 | Messages d’import utiles à la lecture | Terminé | S | Faible | Moyen | Scénario Chrome d’import réussi |
+| B14 | Verrouillage Windows pendant les tests Chrome | Terminé | M | Moyenne | Élevé | Options confirmées, aucun échec ni verrouillage constaté pendant l’essai |
+| B11 | Import unifié des ouvrages et sauvegardes | En validation | L | — | Élevé | Publication et checkpoint Windows, Android et Drive réel |
+| B10 | Bibliothèque commune aux appareils | En validation | L | — | Élevé | Checkpoint groupé B09–B11 |
+| B09 | Reprise et signets dans le lecteur | En validation | S pour la reprise, M à L pour les signets | — | — | Checkpoint groupé B09–B11 |
+| B00 | Faisabilité et choix techniques | Terminé | — | — | — | Choix intégrés aux documents de référence |
+| B01 | Fondations techniques et assurance qualité | Terminé | M | Moyenne | Élevé | Socle PWA validé |
+| B01a | Preuve de faisabilité Google Drive | Terminé | M | Élevée | Élevé | Preuve validée par le propriétaire |
+| B02 | Importateur et modèle interne | Terminé | L | Élevée | Élevé | Import validé sur Windows et Android |
+| B03 | Bibliothèque et lecteur local | Terminé | M | Moyenne | Moyen | Contrôles de lecture validés |
+| B04 | Progression automatique et manuelle | Terminé | L | Élevée | Élevé | Seuils encore expérimentaux |
+| B05 | Applications installables et hors ligne | Terminé | M | Moyenne | Moyen | Périmètre fonctionnel validé |
+| B06 | Synchronisation Google Drive | Terminé | L | Élevée | Élevé | Échange entre Windows et Android validé |
+| B07 | Éditions, récupération et stabilisation | Terminé | L | Élevée | Élevé | Checkpoint Windows et Android validé |
+| B08 | Interface et expérience de lecture | Terminé | L | Moyenne | Moyen | Clôturé sur décision du propriétaire |
+
 Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Bloqué`, `Terminé`) et ajoute pour les items actifs les décisions, preuves et blocages utiles. Un item ne devient pas Terminé sur la seule base d'une intention ou d'un build. Voir `QUALITY.md`. Les étapes sont des résultats fonctionnels vérifiables, pas des micro-tâches imposant une approbation à chaque changement.
 
 Évaluer l'effort relatif, la complexité technique et l'incertitude/risque des tâches significatives. L'effort suit l'échelle XS (trivial et localisé), S (simple, solution connue), M (plusieurs composants ou tests significatifs), L (intégrations ou investigations importantes), XL (à décomposer). Utiliser faible, moyen ou élevé pour les deux autres dimensions. Affiner les estimations à mesure que les preuves arrivent. Consigner les durées réellement mesurées lorsqu'elles éclairent une décision.
 
-| Étape | Effort | Complexité | Incertitude / risque |
-|---|---|---|---|
-| B01 — Fondations | M | Moyenne | Élevé |
-| B01a — Preuve Drive | M | Élevée | Élevé |
-| B02 — Import | L | Élevée | Élevé |
-| B03 — Lecteur local | M | Moyenne | Moyen |
-| B04 — Progression | L | Élevée | Élevé |
-| B05 — Distribution locale | M | Moyenne | Moyen |
-| B06 — Synchronisation complète | L | Élevée | Élevé |
-| B07 — Récupération et stabilisation | L | Élevée | Élevé |
-| B08 — Interface et expérience de lecture | L | Moyenne | Moyen |
+## B13 — Défilement continu entre les rubriques (F04, F05)
+
+**Statut** En validation. Effort M, complexité et risque moyens pour la fluidité et la stabilité de la position de lecture.
+
+**Objectif** Lire dans l’ordre du Markdown à la molette ou au doigt. Le texte enchaîne les rubriques de tous niveaux et le sommaire conserve sa hiérarchie.
+
+**Acceptation**
+
+- Depuis une rubrique courte qui tient à l’écran, charger assez de contenu voisin pour que la molette ou le geste tactile puisse poursuivre vers la prochaine rubrique. Couvrir le cas d’une rubrique de regroupement qui contient seulement une notice avant la première traduction.
+- Charger les passages à la demande dans les deux sens avant d’atteindre le bord de la zone chargée. En ajoutant du texte au-dessus, maintenir le passage déjà visible à sa place. Limiter le nombre de passages chargés simultanément pour les ouvrages volumineux.
+- Faire suivre le repère du sommaire à la rubrique parcourue. Vérifier la navigation en avant et en arrière, les rubriques courtes successives et la reprise avec un ouvrage déjà importé.
+
+**Mise en œuvre et preuves** Le lecteur précharge les rubriques voisines dans les deux sens, conserve au plus cinq passages montés et stabilise le passage visible lors d’un ajout au-dessus. Après défilement, le sommaire, la reprise et la cible du signet se repèrent au centre de la zone de lecture. Un signet posé juste après un saut cible le passage ouvert. Les tests de régression et la revue indépendante couvrent les rubriques courtes, les changements de direction, le redimensionnement et les sauts depuis le sommaire. Les scénarios Chrome de défilement dans les deux sens, reprise et restauration de l’édition précédente ont réussi. Le geste tactile reste au checkpoint Android groupé, avec un ouvrage déjà importé.
+
+## B12 — Messages d’import utiles à la lecture (F02, Q01)
+
+**Statut** Terminé. Effort S, complexité faible, risque moyen pour la visibilité des vrais problèmes de lecture.
+
+**Objectif** Confirmer simplement l’import lorsqu’un ouvrage est lisible. Signaler clairement les problèmes qui empêchent ou dégradent la lecture.
+
+**Acceptation**
+
+- Passer en revue les diagnostics actuellement affichés après un import. Les simplifications purement visuelles, comme le retrait d’un fond blanc ou d’une largeur CSS décorative sur une image, restent disponibles pour le diagnostic technique. Après un import qui ne présente que ces écarts, l’interface affiche **Import terminé**.
+- Si l’ouvrage est importé avec un problème qui gêne la lecture, afficher un message concret, par exemple **Une image manque** ou **Un renvoi ne fonctionne pas**. Indiquer le passage concerné et une action possible lorsque Blacture dispose de cette information.
+- Lorsqu’une erreur empêche l’import, expliquer le problème et garder l’échec visible. Tester les trois cas sur des fichiers synthétiques.
+
+**Mise en œuvre et preuves** L’interface confirme les imports réussis, signale les pertes de contenu ou de navigation, indique la première ligne source connue et propose une correction. Les cas bloquants gardent un message dédié. Les tests synthétiques, le scénario Chrome et la revue indépendante couvrent les trois résultats. La même source produit un paquet d’édition identique à B11 sur les fixtures comparés. Les nouveaux repères et pertes sont calculés pour l’interface à l’import.
+
+**Contrôles communs B12–B14** Le 1er décembre 2026, `npm run build`, TypeScript, ESLint, Prettier, 603 tests Vitest sur 47 suites, `git diff --check` et le scan Gitleaks du diff et des nouveaux fichiers ont réussi. V8 mesure 95,76 % de lignes et 88,50 % de branches. La dernière exécution séquentielle de Chrome passe 42 scénarios sur 42 en 74,1 s. Un scénario de reprise a expiré lors de l’exécution parallèle avec Vitest et a réussi en isolation, puis dans la série complète. Windows bloque le lancement de `jscpd.exe` 5.4.3. La mesure complémentaire avec le moteur Node.js officiel de jscpd 4.3.0 et le seuil du dépôt donne 0 % sur TypeScript, CSS et HTML. Elle rejette un témoin volontairement dupliqué à 46,88 %. L’archive locale de checkpoint B12–B13 a été construite sur B11 avec les seules modifications applicatives de ces deux tickets, et ses 13 fichiers ont été vérifiés. [jscpd v4](https://github.com/kucherenko/jscpd/blob/master/README-v4.md)
+
+## B14 — Prévenir le verrouillage du compte Windows pendant les tests Chrome
+
+**Statut** Terminé. Effort M, complexité moyenne, risque élevé lié au verrouillage du compte.
+
+**Incident constaté** Pendant les tests automatisés de Blacture, Chrome `158.0.8127.88` a généré des échecs répétés d’authentification Windows attribués à `chrome.exe` (événement `4625`, sous-état `0xC000006A`), suivis de deux verrouillages du compte (événement `4740`). Le comportement correspond à la régression Chromium référencée. [Ticket Chromium 541310282](https://issues.chromium.org/issues/541310282)
+
+**Acceptation**
+
+- Recenser tous les mécanismes de lancement de Chrome utilisés par les agents et les tests automatisés de Blacture. Identifier les points où l’option peut être centralisée et consigner les exceptions.
+- Appliquer aux instances concernées le contournement temporaire `--disable-features=AutofillAiWalletPrivatePasses,AutofillAmbientAutofill`. Fusionner ces deux valeurs avec les éventuelles valeurs `--disable-features` existantes et vérifier les arguments effectifs au lancement.
+- Sur une fenêtre de test contrôlée sous Windows, relever les événements de sécurité avant et après l’essai. Vérifier l’absence de nouveaux échecs `4625` attribuables aux processus `chrome.exe` testés et de nouveaux verrouillages `4740` sur le compte concerné. Consigner le résultat sans publier d’identifiant de compte ni d’extrait de journal brut.
+- Documenter le périmètre et le caractère temporaire du contournement, sa référence Chromium et la condition de retrait après validation d’une version corrigée.
+
+**Contrainte** Garder les paramètres de sécurité Windows en place, notamment Smart App Control, Windows Hello, le TPM et la stratégie de verrouillage des comptes.
+
+**Mise en œuvre** Les huit suites à profil temporaire et la suite avec relance de profil persistant utilisent `tests/e2e/chrome-launch.ts`. Le lanceur fusionne les commutateurs Playwright et ceux du scénario, puis contrôle la commande effective par CDP. La configuration Windows et le navigateur ouvert par le propriétaire sont indépendants du lanceur. Les anciennes sondes non versionnées sous `work/` demandent une vérification avant réutilisation.
+
+**Validation Windows du 1er décembre 2026** Trois tests sans navigateur valident la fusion, les modes Windows et non-Windows, le rejet d’une fin prématurée des commutateurs et le commutateur nécessaire à CDP. Le script de relevé a produit les totaux attendus sur quatre événements synthétiques et sur une fenêtre vide. La première ouverture isolée de Chrome 158.0.8127.88 s’est terminée au contrôle CDP, car Playwright n’ajoute plus `--enable-automation`. Après correction, Chrome confirme la présence des protections avant la navigation. Les 42 scénarios séquentiels passent, dont la relance de la PWA installée avec un profil isolé. Le relevé final du propriétaire, du lancement contrôlé à la fin des E2E, montre 0 échec Chrome 4625, 0 mauvais mot de passe Chrome et 0 verrouillage 4740. Les protections Windows restent actives. Le contournement reste en place jusqu’à validation d’une version corrigée de Chrome.
 
 ## B00 — Faisabilité et choix techniques
 **Statut : Terminé.** Le propriétaire a validé les choix, intégrés dans les documents de référence.

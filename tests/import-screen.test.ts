@@ -624,8 +624,78 @@ it.each([false, true])(
       withWarning ? "Import terminé." : "",
     );
     expect(controls.diagnostics.hidden).toBe(!withWarning);
+    if (withWarning)
+      expect(controls.diagnostics.textContent).toContain(
+        "Un lien ne fonctionne pas.",
+      );
   },
 );
+
+it("keeps cosmetic diagnostics in the saved book without showing a warning", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const book = {
+    ...incoming,
+    diagnostics: [
+      { code: "presentation-simplified", severity: "warning", count: 32 },
+      { code: "unsupported-attribute", severity: "warning", count: 2 },
+      { code: "unsupported-markup", severity: "warning", count: 1 },
+    ],
+  } satisfies ImportedBook;
+  services.runImport.mockResolvedValueOnce(book);
+  startImportScreen(controls, actions, services);
+  submit();
+
+  await vi.waitFor(() => expect(controls.submit.disabled).toBe(false));
+  expect(controls.status.textContent).toBe("Import terminé.");
+  expect(controls.diagnostics.hidden).toBe(true);
+  expect(services.saveEdition).toHaveBeenCalledWith(
+    book,
+    expect.any(AbortSignal),
+  );
+});
+
+it("locates a reading problem without saving its source location", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const book = {
+    ...incoming,
+    diagnostics: [{ code: "unsupported-link", severity: "warning", count: 2 }],
+  } satisfies ImportedBook;
+  services.runImport.mockResolvedValueOnce({
+    ...book,
+    importFeedback: {
+      lines: { "unsupported-link": 8 },
+      losses: { "unsupported-link": 1 },
+    },
+  });
+  startImportScreen(controls, actions, services);
+  submit();
+
+  await vi.waitFor(() => expect(controls.submit.disabled).toBe(false));
+  expect(controls.diagnostics.textContent).toMatch(
+    /3 liens ne fonctionnent pas.*ligne 8/u,
+  );
+  expect(services.saveEdition).toHaveBeenCalledWith(
+    book,
+    expect.any(AbortSignal),
+  );
+});
+
+it("explains loss of embedded content without publishing technical warnings", async () => {
+  const { controls, services, submit, actions } = fixture();
+  services.runImport.mockResolvedValueOnce({
+    ...incoming,
+    diagnostics: [{ code: "unsafe-markup", severity: "warning", count: 2 }],
+    importFeedback: { lines: {}, losses: { "removed-embedded-content": 1 } },
+  });
+  startImportScreen(controls, actions, services);
+  submit();
+
+  await vi.waitFor(() => expect(controls.submit.disabled).toBe(false));
+  expect(controls.diagnostics.children).toHaveLength(1);
+  expect(controls.diagnostics.textContent).toContain(
+    "Un contenu intégré ne peut pas être affiché.",
+  );
+});
 it.each([undefined, "library-settings"])(
   "restores the import trigger when focus was lost and respects focus on %s",
   async (destination) => {
@@ -814,20 +884,27 @@ it("shows data loss diagnostics without publishing the edition", async () => {
   const { controls, services, submit, actions } = fixture();
   services.runImport.mockResolvedValue({
     diagnostics: [
-      { code: "duplicate-anchor", severity: "error", count: 1 },
-      { code: "test-warning", severity: "warning", count: 2 },
+      { code: "missing-resource", severity: "error", count: 1 },
+      { code: "unresolved-anchor", severity: "error", count: 2 },
+      { code: "presentation-simplified", severity: "warning", count: 2 },
     ],
+    importFeedback: {
+      lines: { "missing-resource": 12, "unresolved-anchor": 16 },
+      losses: {},
+    },
   });
   startImportScreen(controls, actions, services);
   submit();
   await vi.waitFor(() => expect(controls.submit.disabled).toBe(false));
   expect(controls.diagnostics.hidden).toBe(false);
-  expect(controls.diagnostics.textContent).toContain(
-    "Identifiant d’ancre en double",
+  expect(controls.status.textContent).toMatch(
+    /Import arrêté\. Une image manque ou son format est incompatible.*ligne 12.*Markdown/u,
   );
-  expect(controls.diagnostics.textContent).toContain(
-    "Avertissement · test-warning (2)",
+  expect(controls.diagnostics.textContent).toMatch(
+    /2 renvois ne fonctionnent pas.*ligne 16.*Markdown/u,
   );
+  expect(controls.diagnostics.children).toHaveLength(1);
+  expect(controls.status.hasAttribute("data-error")).toBe(true);
   expect(services.saveEdition).not.toHaveBeenCalled();
 });
 

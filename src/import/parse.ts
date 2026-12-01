@@ -1,4 +1,4 @@
-import type { Element, Properties, Root } from "hast";
+import type { Element, ElementContent, Properties, Root } from "hast";
 import { toHtml } from "hast-util-to-html";
 import type { Root as MarkdownRoot, Text as MarkdownText } from "mdast";
 import rehypeRaw from "rehype-raw";
@@ -11,7 +11,7 @@ import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 import { pandocContainers } from "./pandoc-containers";
 import { elements, stringProperty } from "./tree";
-import type { ReportDiagnostic } from "./types";
+import type { ReportDiagnostic, ReportReadingLoss } from "./types";
 
 const activeTags = [
   "applet",
@@ -34,6 +34,17 @@ const activeTags = [
   "track",
   "video",
 ];
+
+const embeddedContent = new Set([
+  "audio",
+  "embed",
+  "iframe",
+  "math",
+  "object",
+  "picture",
+  "svg",
+  "video",
+]);
 
 const editorialTags = [
   "a",
@@ -141,6 +152,8 @@ const retainedProperties: Record<string, string[]> = {
   time: ["dateTime"],
 };
 
+const linkProtocols = ["http", "https", "mailto"];
+
 const articleSchema: SanitizeSchema = {
   tagNames: editorialTags,
   attributes: {
@@ -155,7 +168,7 @@ const articleSchema: SanitizeSchema = {
     tfoot: ["table"],
     tr: ["table"],
   },
-  protocols: { href: ["http", "https", "mailto"], src: ["data"] },
+  protocols: { href: linkProtocols, src: ["data"] },
   strip: activeTags,
   // All article IDs are replaced before serialization. Legacy anchor names are consumed here too.
   clobber: [],
@@ -198,6 +211,7 @@ export function parseMarkdown(
   source: string,
   report: ReportDiagnostic,
   restore: (tree: Root) => void,
+  reportLoss?: ReportReadingLoss,
 ): Root {
   const parser = unified()
     .use(remarkParse)
@@ -212,7 +226,7 @@ export function parseMarkdown(
     })
     .use(rehypeRaw)
     .use(restoreCompactedText, restore)
-    .use(prepareEditorialHtml, report)
+    .use(prepareEditorialHtml, report, reportLoss)
     .use(rehypeSanitize, articleSchema);
   return parser.runSync(parser.parse(source)) as Root;
 }
@@ -268,13 +282,17 @@ function parseAttributes(tokens: string, report: ReportDiagnostic): Properties {
   return properties;
 }
 
-function prepareEditorialHtml(report: ReportDiagnostic) {
+function prepareEditorialHtml(
+  report: ReportDiagnostic,
+  reportLoss?: ReportReadingLoss,
+) {
   return (tree: Root) => {
     for (const element of elements(tree.children)) {
       if (!editorialTags.includes(element.tagName))
         report("unsupported-markup", "warning");
       if (activeTags.includes(element.tagName))
         report("unsafe-markup", "warning");
+      if (reportLoss) inspectReadingLoss(element, reportLoss);
       if (element.tagName === "a" && !element.properties.id) {
         const legacyAnchor = stringProperty(element, "name");
         if (legacyAnchor) element.properties.id = legacyAnchor;
@@ -284,6 +302,34 @@ function prepareEditorialHtml(report: ReportDiagnostic) {
       inspectProperties(element, report);
     }
   };
+}
+
+function inspectReadingLoss(element: Element, report: ReportReadingLoss) {
+  const { tagName, position } = element;
+  const line = position?.start.line;
+  if (
+    embeddedContent.has(tagName) ||
+    (tagName === "form" && containsVisibleText(element.children))
+  )
+    report("removed-embedded-content", line);
+  if (tagName === "a" && isStrippedLink(stringProperty(element, "href")))
+    report("unsupported-link", line);
+}
+
+function isStrippedLink(href: string) {
+  // The sanitizer treats a colon before any path, query or hash as a protocol.
+  const protocol = /^([^:/?#]*):/u.exec(href)?.[1];
+  return protocol !== undefined && !linkProtocols.includes(protocol);
+}
+
+function containsVisibleText(children: ElementContent[]) {
+  const pending = [...children];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "text" && node.value.trim()) return true;
+    if (node.type === "element" && !activeTags.includes(node.tagName))
+      for (const child of node.children) pending.push(child);
+  }
+  return false;
 }
 
 function preserveEditorialStyle(element: Element, report: ReportDiagnostic) {
