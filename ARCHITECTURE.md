@@ -85,7 +85,7 @@ Dans la bibliothèque, le panneau **Stockage local** indique si le navigateur co
 
 ## Lecteur local
 
-Le lecteur charge le manifeste à l’ouverture de l’ouvrage, puis le seul fragment demandé et ses ressources. Le sommaire déplie les branches à la demande et conserve l’accès au contenu propre des sections parentes. Le fragment et la destination du renvoi figurent dans le hash local de navigation. Les retours aux appels s’appuient sur l’historique du navigateur. Cette navigation ne constitue pas un suivi de progression.
+Le lecteur charge le manifeste à l’ouverture de l’ouvrage, puis le fragment demandé et ses ressources. Les voisins se chargent dans l’ordre de l’ouvrage à mesure que le lecteur approche du bord dans un sens ou dans l’autre. La fenêtre contient au plus cinq passages. Le lecteur mesure une ancre visible avant insertion ou retrait et compense son déplacement vertical. Le sommaire déplie les branches à la demande, conserve l’accès au contenu propre des sections parentes et suit le passage à hauteur de lecture sous le bandeau. Le fragment et la destination du renvoi figurent dans le hash local de navigation. Les retours aux appels s’appuient sur l’historique du navigateur.
 
 La mise à jour de la base IndexedDB de B02 ajoute un magasin de préférences en version 2. Les magasins et enregistrements de catalogue, de manifestes, de fragments et de ressources sont conservés. Le Service Worker sert le shell hors ligne. La préférence de taille du texte et le contenu restent disponibles localement.
 

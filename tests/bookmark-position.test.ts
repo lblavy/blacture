@@ -40,22 +40,27 @@ function fixture() {
   return { toolbar, contents, index, sectionOf };
 }
 
-it("targets a visible block in the active passage when another passage is also visible", () => {
+it("targets the visible block nearest the reading area even when the active passage is higher", () => {
   const { toolbar, contents, index, sectionOf } = fixture();
-  expect(
-    visibleBookmarkTarget(
-      { toolbar, contents, currentFragment: "a" },
-      index,
-      "edition",
-      sectionOf,
-    ),
-  ).toEqual({
-    title: "Section a",
-    excerpt: "Une fleur pousse.",
-    editionId: "edition",
-    sectionId: "a",
-    position: { fragmentId: "a", blockId: "block-a" },
-  });
+  vi.stubGlobal("innerHeight", 740);
+  try {
+    expect(
+      visibleBookmarkTarget(
+        { toolbar, contents, currentFragment: "a" },
+        index,
+        "edition",
+        sectionOf,
+      ),
+    ).toEqual({
+      title: "Section b",
+      excerpt: "Une feuille tombe.",
+      editionId: "edition",
+      sectionId: "b",
+      position: { fragmentId: "b", blockId: "block-b" },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("uses the nearest indexed passage when the current passage is hidden", () => {
@@ -78,4 +83,36 @@ it("uses the nearest indexed passage when the current passage is hidden", () => 
       () => undefined,
     ),
   ).toBeUndefined();
+});
+
+it("prefers the active passage when visible blocks are equally near the reading area", () => {
+  const { toolbar, contents, index, sectionOf } = fixture();
+  vi.stubGlobal("innerHeight", 460);
+  try {
+    const result = visibleBookmarkTarget(
+      { toolbar, contents, currentFragment: "b" },
+      index,
+      "edition",
+      sectionOf,
+    );
+    expect(result?.position).toEqual({ fragmentId: "b", blockId: "block-b" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps a visible block in the explicitly opened passage before the reader scrolls", () => {
+  const { toolbar, contents, index, sectionOf } = fixture();
+  vi.stubGlobal("innerHeight", 740);
+  try {
+    const result = visibleBookmarkTarget(
+      { toolbar, contents, currentFragment: "a", preferCurrent: true },
+      index,
+      "edition",
+      sectionOf,
+    );
+    expect(result?.position).toEqual({ fragmentId: "a", blockId: "block-a" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

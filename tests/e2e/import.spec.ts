@@ -8,7 +8,6 @@ import {
   bookOpener,
   chooseImport,
   chooseImportAction,
-  chooseRenamedEditionImport,
   chooseReplacement,
   importChoice,
   recentBook,
@@ -316,7 +315,7 @@ test("Chrome reopens a saved fragment and its image in a new offline tab", async
   await expectGardenFragment(offlinePage);
 });
 
-test("Chrome recognizes identical Markdown, creates a separate copy and replaces a renamed edition", async (t) => {
+test("Chrome recognizes identical Markdown, imports an unrelated title and replaces a recognized edition", async (t) => {
   const context = await browser.newContext();
   t.after(() => context.close());
   const page = await context.newPage();
@@ -366,26 +365,41 @@ test("Chrome recognizes identical Markdown, creates a separate copy and replaces
     .waitFor();
   await back.click();
 
-  await chooseRenamedEditionImport(page, {
-    name: "Révision renommée.md",
-    mimeType: "text/markdown",
-    buffer: Buffer.from("# Chemin révisé\n\nLe sentier franchit la jetée."),
-  });
-  await importChoice(page)
-    .getByLabel("Ouvrage à remplacer")
-    .selectOption({ label: title });
-  await chooseImportAction(page, "Remplacer l’édition");
+  const unrelated = "Révision renommée";
+  await selectMarkdown(
+    page,
+    unrelated,
+    Buffer.from("# Chemin révisé\n\nLe sentier franchit la jetée."),
+  );
+  await bookActions(page, unrelated).waitFor();
+  assert.equal(await importChoice(page).isVisible(), false);
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Choisir un ouvrage à remplacer" })
+      .count(),
+    0,
+  );
+  assert.equal(
+    await bookActions(page, title).getAttribute("data-book-key"),
+    before,
+  );
+
+  const updatedText = "Une passerelle relie les rives du lac.";
+  await chooseReplacement(
+    page,
+    title,
+    Buffer.from(`${original.toString()}\n\n${updatedText}`),
+    true,
+  );
   await expectImportMessage(page, /Ouvrage remplacé/iu);
   await bookOpener(page, title).click();
-  await reader
-    .getByText("Le sentier franchit la jetée.", { exact: true })
-    .waitFor();
+  await reader.getByText(updatedText, { exact: true }).waitFor();
   await back.click();
   assert.equal(
     await bookActions(page, copy).getAttribute("data-book-key"),
     copyKey,
   );
-  assert.equal(await bookActions(page, "Révision renommée").count(), 0);
+  assert.equal(await bookActions(page, unrelated).count(), 1);
 });
 
 test("Chrome imports a fresh Markdown file from one picker after launching the PWA shell offline", async (t) => {

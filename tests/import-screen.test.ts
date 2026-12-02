@@ -68,6 +68,7 @@ function fixture() {
     mergeBookBackup: vi.fn().mockResolvedValue({ changed: true }),
     replaceWithBookBackup: vi.fn(),
     listBooks: vi.fn().mockResolvedValue([entry]),
+    matchesEditionRender: vi.fn().mockResolvedValue(true),
   };
   const selectFile = () => controls.file.dispatchEvent(new Event("change"));
   const submit = (selected?: File) => {
@@ -135,6 +136,34 @@ it("opens an existing Markdown edition without creating a second copy", async ()
   await vi.waitFor(() => expect(actions.open).toHaveBeenCalledWith(existing));
   expect(services.saveEdition).not.toHaveBeenCalled();
   expect(services.replaceEdition).not.toHaveBeenCalled();
+});
+
+it("asks before updating the stored render of the same Markdown source", async () => {
+  const { controls, services, submit, actions, dialog } = fixture();
+  const book = {
+    ...incoming,
+    workId: "stored-work",
+    editionId: "stored-edition",
+  };
+  services.runImport.mockResolvedValue(book);
+  services.matchesEditionRender.mockResolvedValue(false);
+  startImportScreen(controls, actions, services);
+  submit();
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  expect(services.matchesEditionRender).toHaveBeenCalledWith(
+    entry.key,
+    book,
+    expect.any(AbortSignal),
+  );
+  expect(actions.open).not.toHaveBeenCalled();
+  expect(dialog.querySelector("select")?.value).toBe(entry.key);
+  await chooseImport(dialog, "replace");
+  expect(services.replaceEdition).toHaveBeenCalledWith(
+    entry.key,
+    book,
+    expect.any(AbortSignal),
+  );
+  expect(services.saveEdition).not.toHaveBeenCalled();
 });
 
 it("imports a verified archive after deletion under a new identity and preserves the snapshot", async () => {
@@ -211,28 +240,6 @@ it("asks before using a backup whose source matches but rendering differs", asyn
   );
   expect(services.replaceWithBookBackup).not.toHaveBeenCalled();
   expect(services.restoreBookBackup).not.toHaveBeenCalled();
-});
-
-it("std import reopens the existing source, explicit replacement can reparse it", async () => {
-  const { controls, services, actions, selectFile, dialog } = fixture();
-  const same = {
-    ...incoming,
-    workId: "stored-work",
-    editionId: "stored-edition",
-  };
-  services.runImport.mockResolvedValue(same);
-  startImportScreen(controls, actions, services);
-  await openReplacementPicker();
-  selectFile();
-  await chooseImport(dialog, "replace");
-  expect(actions.open).not.toHaveBeenCalled();
-  await vi.waitFor(() =>
-    expect(services.replaceEdition).toHaveBeenCalledWith(
-      entry.key,
-      same,
-      expect.any(AbortSignal),
-    ),
-  );
 });
 
 it("lets an update close an unresolved replacement without writing data", async () => {
@@ -552,12 +559,6 @@ it("uses the same book to break equal shared visit timestamps on every device", 
   expect(controls.latestReading.textContent).toContain(second.title);
 });
 
-async function openReplacementPicker() {
-  const trigger = document.querySelector<HTMLButtonElement>("#import-edition")!;
-  await vi.waitFor(() => expect(trigger.hidden).toBe(false));
-  trigger.click();
-}
-
 async function chooseImport(
   dialog: HTMLDialogElement,
   action: string,
@@ -594,6 +595,21 @@ it("opens the native picker and publishes as soon as the file is selected", asyn
   expect(services.runImport).not.toHaveBeenCalled();
   selectFile();
   await vi.waitFor(() => expect(services.saveEdition).toHaveBeenCalledOnce());
+  expect(services.replaceEdition).not.toHaveBeenCalled();
+});
+
+it("offers only Importer and adds Markdown with a different title and content", async () => {
+  const { controls, services, submit, actions, dialog } = fixture();
+  startImportScreen(controls, actions, services);
+  await vi.waitFor(() =>
+    expect(controls.catalog.textContent).toContain(entry.title),
+  );
+  expect(Array.from(controls.form.querySelectorAll("button"))).toEqual([
+    controls.submit,
+  ]);
+  submit();
+  await vi.waitFor(() => expect(services.saveEdition).toHaveBeenCalledOnce());
+  expect(dialog.open).toBe(false);
   expect(services.replaceEdition).not.toHaveBeenCalled();
 });
 
@@ -717,6 +733,11 @@ it("suggests a same-title book after analysis and leaves it untouched on cancell
   const { controls, services, actions, dialog, submit } = fixture();
   services.listBooks.mockResolvedValue([
     { ...entry, hasPreviousEdition: true },
+    {
+      ...entry,
+      title: "Autre ouvrage",
+      key: JSON.stringify(["unrelated-work", "unrelated-edition"]),
+    },
   ]);
   services.runImport.mockResolvedValue({
     ...incoming,
@@ -725,7 +746,12 @@ it("suggests a same-title book after analysis and leaves it untouched on cancell
   startImportScreen(controls, actions, services);
   submit();
   await vi.waitFor(() => expect(dialog.open).toBe(true));
-  expect(dialog.querySelector("select")?.value).toBe(entry.key);
+  const candidates = dialog.querySelector("select")!;
+  expect(candidates.value).toBe(entry.key);
+  expect(Array.from(candidates.options, ({ value }) => value)).toEqual([
+    "",
+    entry.key,
+  ]);
   expect(
     dialog.querySelector<HTMLElement>("#import-choice-previous")?.hidden,
   ).toBe(false);
@@ -742,10 +768,10 @@ it("suggests a same-title book after analysis and leaves it untouched on cancell
   expect(services.saveEdition).not.toHaveBeenCalled();
 });
 
-it("forgets the replacement when the picker is cancelled and starts a fresh import", async () => {
+it("discards a cancelled picker before starting a fresh import", async () => {
   const { controls, services, selectFile, submit, actions } = fixture();
   startImportScreen(controls, actions, services);
-  await openReplacementPicker();
+  controls.submit.click();
   controls.file.dispatchEvent(new Event("cancel"));
   selectFile();
   expect(services.runImport).not.toHaveBeenCalled();
@@ -757,7 +783,7 @@ it("forgets the replacement when the picker is cancelled and starts a fresh impo
 it("discards existing picker intent when preparing an application update", async () => {
   const { controls, services, selectFile, actions } = fixture();
   const screen = startImportScreen(controls, actions, services);
-  await openReplacementPicker();
+  controls.submit.click();
   await screen.prepareUpdate();
   screen.resumeAfterUpdate();
   selectFile();
@@ -793,8 +819,7 @@ it.each(["import", "replacement"] as const)(
         }),
     );
     startImportScreen(controls, actions, services);
-    if (operation === "replacement") await openReplacementPicker();
-    else controls.submit.click();
+    controls.submit.click();
     const bar =
       document.querySelector<HTMLProgressElement>("#import-progress")!;
     const display = bar.parentElement!;
@@ -810,7 +835,11 @@ it.each(["import", "replacement"] as const)(
     expect(bar.hasAttribute("value")).toBe(false);
     expect(display.textContent).not.toContain("42");
     expect(controls.status.textContent).toMatch(/Analyse du Markdown/);
-    finishAnalysis(incoming);
+    finishAnalysis(
+      operation === "replacement"
+        ? { ...incoming, title: entry.title }
+        : incoming,
+    );
     if (operation === "replacement")
       await chooseImport(dialog, "replace", entry.key);
     await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
@@ -825,21 +854,25 @@ it.each(["import", "replacement"] as const)(
   },
 );
 
-it("replaces only the chosen book and reports omitted reading progress", async () => {
-  const { controls, services, selectFile, actions, dialog } = fixture();
+it("replaces only the chosen same-title book and reports omitted reading progress", async () => {
+  const { controls, services, submit, actions, dialog } = fixture();
   const other = {
     ...entry,
     key: JSON.stringify(["other", "edition"]),
-    title: "Autre ouvrage",
   };
   services.listBooks.mockResolvedValue([other, entry]);
+  services.runImport.mockResolvedValue({ ...incoming, title: entry.title });
   services.replaceEdition.mockImplementation(async () => {
     services.listBooks.mockResolvedValue([other, { ...entry, key: "2" }]);
     return { key: "2", omitted: 1, replaced: true };
   });
   startImportScreen(controls, actions, services);
-  await openReplacementPicker();
-  selectFile();
+  submit();
+  await vi.waitFor(() => expect(dialog.open).toBe(true));
+  expect(dialog.querySelector("select")?.value).toBe("");
+  expect(
+    dialog.querySelector<HTMLButtonElement>('[value="replace"]')?.disabled,
+  ).toBe(true);
   await chooseImport(dialog, "replace", entry.key);
   await vi.waitFor(() =>
     expect(controls.status.textContent).toContain("1 élément du suivi"),

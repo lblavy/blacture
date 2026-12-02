@@ -77,7 +77,7 @@ function fixture() {
       firstUnread: autumn.position as ReadingPosition | undefined,
       complete: false,
     })),
-    current: () => target,
+    current: vi.fn<() => BookmarkTarget | undefined>(() => target),
     jump: vi.fn(),
     changed: vi.fn(),
   };
@@ -103,7 +103,8 @@ it("adds at the current passage and removes from the sorted list without navigat
   controls.here.click();
   await panel.settled();
   expect(services.add).toHaveBeenCalledWith("story", target);
-  expect(controls.hereLabel.textContent).toBe("Retirer ce signet");
+  expect(controls.here.hidden).toBe(true);
+  expect(controls.hereLabel.textContent).toBe("Ajouter un signet ici");
   expect(
     [...controls.list.children].map(
       (row) => row.querySelector("strong")?.textContent,
@@ -115,6 +116,7 @@ it("adds at the current passage and removes from the sorted list without navigat
   const open = controls.list.querySelector<HTMLButtonElement>(
     '[aria-label="Printemps"]',
   )!;
+  expect(open.getAttribute("aria-current")).toBe("location");
   for (const control of [open, remove]) {
     const description = control.getAttribute("aria-describedby");
     expect(document.getElementById(description ?? "")?.textContent).toBe(
@@ -126,9 +128,38 @@ it("adds at the current passage and removes from the sorted list without navigat
   await panel.settled();
   expect(services.remove).toHaveBeenCalledWith("story", "spring-mark");
   expect(document.activeElement).toBe(controls.here);
+  expect(controls.here.hidden).toBe(false);
   expect(controls.hereLabel.textContent).toBe("Ajouter un signet ici");
   expect(actions.jump).not.toHaveBeenCalled();
   expect(actions.changed).toHaveBeenCalledTimes(2);
+  panel.dispose();
+});
+
+it("updates the selected signet and add button on scroll and keeps the remaining row mounted", async () => {
+  const { controls, actions, services } = fixture();
+  const panel = mountBookmarkPanel(controls, actions, services);
+  await panel.refresh();
+  const bookmark =
+    controls.list.querySelector<HTMLButtonElement>(".bookmark-open")!;
+  expect(bookmark.hasAttribute("aria-current")).toBe(false);
+
+  controls.here.focus();
+  actions.current.mockReturnValue(autumn);
+  window.dispatchEvent(new Event("scroll"));
+  expect(bookmark.getAttribute("aria-current")).toBe("location");
+  expect(document.activeElement).toBe(bookmark);
+  expect(controls.here.hidden).toBe(true);
+
+  actions.current.mockReturnValue(target);
+  window.dispatchEvent(new Event("scroll"));
+  expect(bookmark.hasAttribute("aria-current")).toBe(false);
+  expect(controls.here.hidden).toBe(false);
+  expect(controls.list.querySelector(".bookmark-open")).toBe(bookmark);
+  expect(services.remove).not.toHaveBeenCalled();
+
+  actions.current.mockReturnValue(undefined);
+  window.dispatchEvent(new Event("resize"));
+  expect(controls.here.hidden).toBe(true);
   panel.dispose();
 });
 

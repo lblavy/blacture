@@ -20,6 +20,7 @@ import {
   exportPreviousEdition,
   hasPendingDriveProgress,
   listBooks,
+  matchesEditionRender,
   readDriveBinding,
   readDriveProgressCursor,
   readDriveSelections,
@@ -383,6 +384,31 @@ describe("publication atomique d’une édition", () => {
     expect(resource).toMatchObject({ id: "image", mimeType: "image/png" });
     expect(Array.from(resource!.bytes)).toEqual([1, 2, 3]);
     expect(await readFragment(entry.key, "absent")).toBeUndefined();
+  });
+
+  it("distingue un changement de rendu du seul changement de titre, sans lire les binaires", async () => {
+    const stored = book();
+    const { key } = await saveEdition(stored);
+    const reads = vi.spyOn(IDBObjectStore.prototype, "get");
+    try {
+      await expect(
+        matchesEditionRender(key, { ...stored, title: "Autre nom" }),
+      ).resolves.toBe(true);
+      const fragments = stored.fragments.map((fragment) => ({
+        ...fragment,
+        html: "<p>Texte corrigé.</p>",
+      }));
+      await expect(
+        matchesEditionRender(key, { ...stored, fragments }),
+      ).resolves.toBe(false);
+      const stores = reads.mock.contexts
+        .filter((store) => store instanceof IDBObjectStore)
+        .map(({ name }) => name);
+      expect(stores).toContain("manifests");
+      expect(stores).not.toContain("resources");
+    } finally {
+      reads.mockRestore();
+    }
   });
 
   it("réimporte une édition identique sans créer de doublon", async () => {

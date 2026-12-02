@@ -56,6 +56,7 @@
               Continuer ma lecture
             </button>
             <p id="reader-bookmark-status" role="status"></p>
+            <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
             <button
               type="button"
               id="reader-bookmark-here"
@@ -66,7 +67,6 @@
               <span id="reader-bookmark-here-label">Ajouter un signet ici</span>
               <span id="reader-bookmark-target"></span>
             </button>
-            <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
           </div>
         </details>
       </div>
@@ -123,19 +123,6 @@
               accept=".md,.markdown,.blacture,text/markdown,application/octet-stream"
             />
             <button type="button" id="import-submit">Importer</button>
-            <button
-              type="button"
-              id="import-edition"
-              aria-label="Choisir un ouvrage à remplacer"
-              hidden
-            >
-              <span class="import-edition-wide" aria-hidden="true"
-                >Choisir un ouvrage à remplacer</span
-              >
-              <span class="import-edition-compact" aria-hidden="true"
-                >Remplacer…</span
-              >
-            </button>
           </form>
         </div>
         <div class="import-feedback">

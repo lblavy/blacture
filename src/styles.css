@@ -227,31 +227,6 @@ body:has(#reader:not([hidden])) .site-status {
   gap: 0.45rem;
 }
 
-#import-edition {
-  color: var(--accent);
-  background: transparent;
-  border-color: transparent;
-  font-size: 0.875rem;
-}
-
-#import-edition:not(:disabled):hover {
-  background: var(--subtle);
-}
-
-.import-edition-compact {
-  display: none;
-}
-
-@media (width < 34rem) {
-  .import-edition-wide {
-    display: none;
-  }
-
-  .import-edition-compact {
-    display: inline;
-  }
-}
-
 #library-settings {
   min-width: 2.75rem;
   font-size: 1.25rem;
@@ -896,6 +871,12 @@ body:has(#reader:not([hidden])) .reader-toolbar {
   color: var(--muted);
 }
 
+.bookmark-open[aria-current="location"] {
+  border-color: var(--accent);
+  background: var(--subtle);
+  box-shadow: inset 0.18rem 0 var(--accent);
+}
+
 .bookmark-delete {
   min-width: 2.75rem;
   padding: 0;
@@ -1094,6 +1075,10 @@ body:has(#reader:not([hidden])) .reader-toolbar {
   padding-block-end: 3rem;
 }
 
+html:has(#reader:not([hidden])) {
+  overflow-anchor: none;
+}
+
 #fragment-preview {
   font:
     var(--reader-font-size, 1.25rem) / 1.68 Georgia,
@@ -1101,7 +1086,7 @@ body:has(#reader:not([hidden])) .reader-toolbar {
     serif;
   overflow-x: auto;
   overflow-wrap: anywhere;
-  overflow-anchor: none;
+  padding-block: var(--reader-flow-before, 0px) var(--reader-flow-after, 0px);
 }
 
 #reader-font-size {

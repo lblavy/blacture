@@ -2,16 +2,23 @@
 
 ## Vue d’ensemble
 
-Mettre cette table à jour dans la même modification que la fiche de l’item lors d’un ajout ou d’un changement de statut, de priorité ou d’estimation. Le tiret indique une estimation non renseignée.
+Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout ou d’un changement de statut, de priorité ou d’estimation. Chaque ticket figure une seule fois. À sa clôture, déplacer sa ligne dans la seconde table. Le tiret indique une estimation non renseignée.
+
+### Tickets ouverts
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B13 | Défilement continu entre les rubriques | En validation | M | Moyenne | Moyen | Implémentation locale, tactile Android au checkpoint groupé |
+| B10 | Bibliothèque commune aux appareils | En validation | L | — | Élevé | Bouton et état de synchronisation à vérifier sur Android |
+
+### Tickets terminés
+
+| Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
+|---|---|---|---|---|---|---|
+| B09 | Reprise et signets dans le lecteur | Terminé | S pour la reprise, M à L pour les signets | — | — | Signets et échange Drive confirmés |
+| B11 | Import unifié des ouvrages et sauvegardes | Terminé | L | — | Élevé | Restauration réelle, remplacement et fusion vérifiés |
+| B13 | Défilement continu entre les rubriques | Terminé | M | Moyenne | Moyen | Lecteur et défilement validés au checkpoint |
 | B12 | Messages d’import utiles à la lecture | Terminé | S | Faible | Moyen | Scénario Chrome d’import réussi |
 | B14 | Verrouillage Windows pendant les tests Chrome | Terminé | M | Moyenne | Élevé | Options confirmées, aucun échec ni verrouillage constaté pendant l’essai |
-| B11 | Import unifié des ouvrages et sauvegardes | En validation | L | — | Élevé | Publication et checkpoint Windows, Android et Drive réel |
-| B10 | Bibliothèque commune aux appareils | En validation | L | — | Élevé | Checkpoint groupé B09–B11 |
-| B09 | Reprise et signets dans le lecteur | En validation | S pour la reprise, M à L pour les signets | — | — | Checkpoint groupé B09–B11 |
 | B00 | Faisabilité et choix techniques | Terminé | — | — | — | Choix intégrés aux documents de référence |
 | B01 | Fondations techniques et assurance qualité | Terminé | M | Moyenne | Élevé | Socle PWA validé |
 | B01a | Preuve de faisabilité Google Drive | Terminé | M | Élevée | Élevé | Preuve validée par le propriétaire |
@@ -29,7 +36,7 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 
 ## B13 — Défilement continu entre les rubriques (F04, F05)
 
-**Statut** En validation. Effort M, complexité et risque moyens pour la fluidité et la stabilité de la position de lecture.
+**Statut** Terminé. Effort M, complexité et risque moyens pour la fluidité et la stabilité de la position de lecture.
 
 **Objectif** Lire dans l’ordre du Markdown à la molette ou au doigt. Le texte enchaîne les rubriques de tous niveaux et le sommaire conserve sa hiérarchie.
 
@@ -39,7 +46,11 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 - Charger les passages à la demande dans les deux sens avant d’atteindre le bord de la zone chargée. En ajoutant du texte au-dessus, maintenir le passage déjà visible à sa place. Limiter le nombre de passages chargés simultanément pour les ouvrages volumineux.
 - Faire suivre le repère du sommaire à la rubrique parcourue. Vérifier la navigation en avant et en arrière, les rubriques courtes successives et la reprise avec un ouvrage déjà importé.
 
-**Mise en œuvre et preuves** Le lecteur précharge les rubriques voisines dans les deux sens, conserve au plus cinq passages montés et stabilise le passage visible lors d’un ajout au-dessus. Après défilement, le sommaire, la reprise et la cible du signet se repèrent au centre de la zone de lecture. Un signet posé juste après un saut cible le passage ouvert. Les tests de régression et la revue indépendante couvrent les rubriques courtes, les changements de direction, le redimensionnement et les sauts depuis le sommaire. Les scénarios Chrome de défilement dans les deux sens, reprise et restauration de l’édition précédente ont réussi. Le geste tactile reste au checkpoint Android groupé, avec un ouvrage déjà importé.
+**Mise en œuvre et preuves** Le lecteur précharge les rubriques voisines dans les deux sens, conserve au plus cinq passages montés et stabilise le passage visible lors d’un ajout au-dessus. Après défilement, le sommaire, la reprise et la cible du signet se repèrent au centre de la zone de lecture. Un signet posé juste après un saut cible le passage ouvert. Les tests de régression et la revue indépendante couvrent les rubriques courtes, les changements de direction, le redimensionnement et les sauts depuis le sommaire. Les scénarios Chrome de défilement dans les deux sens, reprise et restauration de l’édition précédente ont réussi.
+
+**Clôture du 2 décembre 2026.** Le propriétaire trouve le lecteur et le défilement satisfaisants sur la version publiée. Les scénarios Chrome vérifient l’enchaînement dans les deux sens et les tests automatisés couvrent le geste tactile. Le checkpoint consacré au calcul et aux corrections de progression se poursuit au titre de B15 et B16.
+
+**Contrôles communs de clôture B09, B11 et B13.** L’instantané préparé pour `main` passe le build Vite, TypeScript, ESLint, Prettier et 605 tests Vitest sur 47 suites. V8 mesure 95,78 % de couverture des lignes et 88,59 % des branches. Les 42 scénarios Chrome séquentiels passent en 83,8 s. `jscpd` détecte 0 % de duplication sur TypeScript, CSS et HTML. La contre-revue vérifie les dépendances entre signets, import et défilement. La version 0.6.1 déjà publiée contient aussi les changements des tickets encore en validation.
 
 ## B12 — Messages d’import utiles à la lecture (F02, Q01)
 
@@ -539,11 +550,11 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ## B09 — Reprise et signets dans le lecteur (F06, F13, F14)
 
-**Statut : Implémenté, candidat prêt pour le checkpoint groupé.** Parcours validé par le propriétaire le 29 novembre 2026. B08 est sur `main` au commit `fa9c811`. Effort S pour déplacer les commandes de reprise, M à L pour les signets personnels avec Drive, sauvegarde et changement d’édition. Le checkpoint groupé vérifie les parcours de B08 et B09 sur les appareils réels.
+**Statut : Terminé.** Parcours validé par le propriétaire le 29 novembre 2026. B08 est sur `main` au commit `fa9c811`. Effort S pour déplacer les commandes de reprise, M à L pour les signets personnels avec Drive, sauvegarde et changement d’édition.
 
 - La bibliothèque ouvre l’ouvrage en cliquant sur son titre, à la dernière consultation ou au début lors du premier accès. Le menu de l’ouvrage reste accessible dans la liste et sur la carte du haut.
 - L’icône **Signets** de la barre du lecteur donne accès à **Continuer ma lecture**, calculé à partir du premier passage non lu dans l’ordre du livre. Le panneau indique **Ouvrage terminé** quand le parcours est complet.
-- Créer un signet au passage visible, l’ouvrir et le supprimer directement depuis sa ligne dans la liste. L’action **Retirer ce signet** est également accessible depuis le passage marqué. La liste suit l’ordre du livre et présente le titre de section et un court extrait.
+- Créer un signet au passage visible, l’ouvrir et le supprimer directement depuis sa ligne dans la liste. La liste suit l’ordre du livre et présente le titre de section et un court extrait.
 - Les signets personnels fonctionnent hors ligne, sont inclus dans les sauvegardes et suivent l’ouvrage quand Drive est activé. Lors d’un remplacement d’édition, retrouver le passage quand son ancre peut être reportée de façon fiable. Une entrée dont l’emplacement est introuvable reste identifiable et supprimable.
 
 **Acceptation.** Après relecture d’un chapitre antérieur, le titre ouvre la dernière consultation et le signet automatique ouvre le premier passage non lu. Créer, retrouver, ouvrir et supprimer un signet hors ligne sur Windows et Android, vérifier sa conservation après relance et sauvegarde, et vérifier que la suppression se propage après reconnexion entre deux appareils. Un changement d’édition préserve les repères dont l’ancre reste identifiable et signale les autres.
@@ -560,6 +571,9 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Candidat cumulatif.** `npm.cmd run quality` passe avec 526 tests, 95,54 % de couverture des lignes, 87,84 % des branches et zéro clone. Les 36 scénarios Chrome de la QA indépendante passent en séquentiel, dont Drive simulé et la relance hors ligne de la PWA Windows. Gitleaks ne signale aucun secret. Le ZIP `work/b09-checkpoint/blacture-b09-bandeau-drive.zip` contient 13 fichiers vérifiés, 327 603 octets, bundle `app-CNQwLkMZ.js`. La publication et le checkpoint groupé Windows et Android avec Drive réel restent à faire.
 
+**Clôture du 2 décembre 2026.** Le propriétaire confirme le fonctionnement du panneau et la synchronisation des signets entre les deux appareils. Les scénarios Chrome vérifient les deux reprises, la suppression hors ligne et la relance. Le signet courant est mis en surbrillance, l’ajout est placé sous la liste et la croix supprime le signet.
+
+
 ## B10 — Bibliothèque commune aux appareils (F01, F11, F12)
 
 **Validé par le propriétaire le 30 novembre 2026.** Remplacer le retrait par appareil par une suppression confirmée sur tous les appareils. Partager l’ouvrage mis en avant dans **Dernière consultation**. Effort L, risque élevé sur les suppressions hors ligne, l’échange d’états et la reprise avec des appareils décalés. Réalisation sur le candidat B09 et checkpoint commun sur appareils réels.
@@ -572,19 +586,29 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Build de publication.** Le ZIP cumulatif B09/B10 `work/b10-checkpoint/blacture-b10-bibliotheque-commune.zip` contient 13 fichiers statiques vérifiés par empreinte, 329 804 octets, bundle `app-jpI_CkgN.js`. Le propriétaire réalise la publication et le checkpoint groupé Windows et Android avec un ouvrage synthétique et Google Drive réel.
 
+**Checkpoint du 2 décembre 2026.** Le propriétaire confirme la propagation de la suppression puis la restauration d’un ouvrage entre Windows et Android. Sur la version 0.6.1 publiée, il confirme l’ouverture initiale du panneau Google Drive. Le bouton **Synchroniser maintenant** et l’indication d’activité restent à vérifier ensemble sur Android avec Drive réel.
+
+
 ## B11 — Import unifié des ouvrages et sauvegardes (F01, F02, F03, F14)
+
+**Statut** Terminé.
 
 **Validé par le propriétaire le 30 novembre 2026.** La bibliothèque ouvre le même sélecteur pour le Markdown et les sauvegardes `.blacture`. Retirer la commande de remplacement du menu des ouvrages et la restauration des paramètres. Effort L, risque élevé sur la reprise des journaux, les conflits et le remplacement atomique.
 
-**Acceptation.** Importer directement un ouvrage inédit. Retrouver un Markdown déjà importé à partir de son identité. Proposer le remplacement, la création d’une copie indépendante ou l’annulation pour les éditions candidates. Permettre de choisir un ouvrage à remplacer si le fichier a changé de nom. Préserver la sauvegarde de l’édition sortante, signaler une perte de suivi et demander confirmation si la sauvegarde précédente doit être renouvelée. Vérifier l’intégrité des archives avant toute écriture. Une sauvegarde de la même édition ajoute le suivi et les signets récupérables en conservant la position courante et les corrections en conflit. Le réimport de la même sauvegarde reste idempotent. Les commandes d’export et de suppression restent accessibles dans le menu des ouvrages.
+**Acceptation.** Importer directement un ouvrage inédit. Retrouver un Markdown déjà importé à partir de son identité. Proposer le remplacement des ouvrages reconnus, la création d’une copie indépendante ou l’annulation pour les éditions candidates. Une source sans correspondance reconnue est importée séparément. Préserver la sauvegarde de l’édition sortante, signaler une perte de suivi et demander confirmation si la sauvegarde précédente doit être renouvelée. Vérifier l’intégrité des archives avant toute écriture. Une sauvegarde de la même édition ajoute le suivi et les signets récupérables en conservant la position courante et les corrections en conflit. Le réimport de la même sauvegarde reste idempotent. Les commandes d’export et de suppression restent accessibles dans le menu des ouvrages.
 
 **Checkpoint.** Regrouper les essais réels de B09 à B11 après publication du build cumulatif par le propriétaire. La demande explicite de commit et de push intervient à la fin de B11.
 
 **Retouche du sommaire.** Le propriétaire demande avant le commit un triangle de dépliage dans la première colonne, suivi du rond de progression et du titre. Les lignes sans enfant réservent la même largeur. Déplier une rubrique ne modifie ni la lecture ni la position. Effort S.
 
-**Statut et preuves.** Implémenté, en validation sur appareils réels. `npm.cmd run quality` passe avec 576 tests, 95,72 % des lignes, 88,31 % des branches et zéro clone. `npm.cmd run build` passe. `node --test --test-concurrency=1 tests/e2e/*.spec.ts` passe les 40 scénarios Chrome sur le build final en 102,6 s. La QA vérifie l’import unifié hors ligne, l’annulation, la copie et le remplacement, la fusion réitérée d’une même édition avec position et signets, ainsi que l’alignement du sommaire et l’action de dépliage. Les contre-revues vérifient les limites du journal, les signets remappés ou issus d’un autre ouvrage et la récupération d’un suivi ancien sans journal.
+**Preuves.** `npm.cmd run quality` passe avec 576 tests, 95,72 % des lignes, 88,31 % des branches et zéro clone. `npm.cmd run build` passe. `node --test --test-concurrency=1 tests/e2e/*.spec.ts` passe les 40 scénarios Chrome sur le build final en 102,6 s. La QA vérifie l’import unifié hors ligne, l’annulation, la copie et le remplacement, la fusion réitérée d’une même édition avec position et signets, ainsi que l’alignement du sommaire et l’action de dépliage. Les contre-revues vérifient les limites du journal, les signets remappés ou issus d’un autre ouvrage et la récupération d’un suivi ancien sans journal.
 
 **Build de publication.** Le ZIP cumulatif B09–B11 `work/b11-checkpoint/blacture-b11-import-et-sommaire.zip` contient 13 fichiers vérifiés par empreinte, 332 269 octets, bundle `app-Dh9OwCPu.js`. La publication et un checkpoint groupé Windows et Android avec Drive réel restent au propriétaire. Les essais automatisés ont utilisé des données synthétiques et un Drive simulé.
+
+**Décision du 2 décembre 2026.** Retirer la commande dédiée **Choisir un ouvrage à remplacer**. **Importer** reconnaît un ouvrage de même source dont le rendu a changé et peut proposer son remplacement.
+
+**Clôture du 2 décembre 2026.** Le propriétaire a restauré une sauvegarde via **Importer** sur Windows et retrouvé l’ouvrage sur Android. Les scénarios automatisés couvrent le Markdown, le remplacement ou la copie et le réimport idempotent.
+
 
 ## À arbitrer ultérieurement (pas d'implémentation automatique)
 

@@ -137,6 +137,7 @@ export function startReader(
         contents: controls.contents,
         toolbar: header,
         currentFragment: displayed.fragment,
+        preferCurrent: flow.hasExplicitPosition(),
       },
       index,
       navigation.manifest.editionId,
@@ -233,7 +234,7 @@ export function startReader(
       position.index === 0 ? controls.heading : (passageHeading(view) ?? view);
     showPassageTitle(navigation, position.section, view);
     const focused = focusPosition(view, beginning, route);
-    flow.recordPosition();
+    flow.recordPosition(fragment);
     updatePosition(navigation, fragment, position, {
       ...(focused && route.anchor ? { anchor: route.anchor } : {}),
       ...(focused && route.block ? { blockId: route.block } : {}),

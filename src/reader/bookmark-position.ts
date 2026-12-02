@@ -43,10 +43,12 @@ export function visibleBookmarkTarget(
     contents,
     toolbar,
     currentFragment,
+    preferCurrent = false,
   }: {
     contents: HTMLElement;
     toolbar: HTMLElement;
     currentFragment: string;
+    preferCurrent?: boolean;
   },
   index: ReadingIndex,
   editionId: string,
@@ -60,12 +62,19 @@ export function visibleBookmarkTarget(
     bottom: window.innerHeight,
     right: window.innerWidth,
   };
-  const currentBlocks = blocks.filter(
-    ({ fragmentId }) => fragmentId === currentFragment,
+  // When two blocks are equally close to the reading area, prefer the active passage.
+  const candidates = blocks.sort(
+    (first, second) =>
+      Number(second.fragmentId === currentFragment) -
+      Number(first.fragmentId === currentFragment),
   );
-  const candidate =
-    readingCandidate(currentBlocks, viewport) ??
-    readingCandidate(blocks, viewport);
+  const explicit = preferCurrent
+    ? readingCandidate(
+        candidates.filter(({ fragmentId }) => fragmentId === currentFragment),
+        viewport,
+      )
+    : undefined;
+  const candidate = explicit ?? readingCandidate(candidates, viewport);
   const chosen = candidate && blocks.find(({ id }) => id === candidate.id);
   if (!chosen) return;
   const { fragmentId, id, element } = chosen;

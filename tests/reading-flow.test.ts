@@ -5,6 +5,7 @@ import { createReadingFlow } from "../src/reader/reading-flow";
 vi.mock("../src/fragment-preview", () => ({ loadFragmentView: vi.fn() }));
 
 const content = new Map<string, string>();
+const heights = new Map<string, number>();
 const height = 600;
 let container: HTMLElement;
 let toolbar: HTMLElement;
@@ -16,8 +17,15 @@ function mockView(id: string) {
   element.dataset.readerFragment = id;
   element.innerHTML = content.get(id) ?? `<p>${id}</p>`;
   vi.spyOn(element, "getBoundingClientRect").mockImplementation(() => {
-    const index = Array.from(container.children).indexOf(element);
-    return new DOMRect(0, height * index - offset, 400, height);
+    let top =
+      (parseFloat(container.style.getPropertyValue("--reader-flow-before")) ||
+        0) - offset;
+    for (const previous of container.children) {
+      if (previous === element) break;
+      top +=
+        heights.get(previous.getAttribute("data-reader-fragment")!) ?? height;
+    }
+    return new DOMRect(0, top, 400, heights.get(id) ?? height);
   });
   return { element, dispose: vi.fn(() => element.remove()) };
 }
@@ -32,6 +40,7 @@ beforeEach(() => {
   container = document.createElement("article");
   toolbar = document.createElement("header");
   content.clear();
+  heights.clear();
   lookup.mockReset();
   lookup.mockImplementation(async (_, id) => mockView(id));
   vi.stubGlobal("innerHeight", 400);
@@ -115,6 +124,7 @@ it("charge la prose seule puis lit le voisin au bord et signale le passage visib
 });
 
 it("complète une lecture trop courte pour défiler sans charger tout l’ouvrage", async () => {
+  vi.stubGlobal("innerHeight", 1500);
   vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
     1500,
   );
@@ -126,6 +136,270 @@ it("complète une lecture trop courte pour défiler sans charger tout l’ouvrag
     await flow.open("livre", "A", ids, setReferences);
     expect(rendered()).toEqual(["A", "B", "C"]);
   } finally {
+    flow.dispose();
+  }
+});
+
+it("précharge la rubrique suivante quand une courte notice tient dans la zone de lecture", async () => {
+  heights.set("A", 180);
+  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(
+    400,
+  );
+  vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(
+    520,
+  );
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    expect(rendered()).toEqual(["A", "B"]);
+    expect(lookup).toHaveBeenCalledTimes(2);
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("charge la rubrique précédente sur une molette bloquée en haut sans déplacer le texte lu", async () => {
+  document.body.append(container);
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    const passage = await flow.open("livre", "C", ids, setReferences);
+    container.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: -120, bubbles: true }),
+    );
+    await vi.waitFor(() => expect(rendered()).toEqual(["B", "C"]));
+    expect(passage?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    flow.dispose();
+    container.remove();
+  }
+});
+
+it("stabilise les dimensions d’une image avant de monter un passage au-dessus du texte lu", async () => {
+  document.body.append(container);
+  content.set("B", '<img alt="Pont" src="blob:pont">');
+  let finish = () => {};
+  const ready = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const decode = vi.fn(() => ready);
+  lookup.mockImplementation(async (_, id) => {
+    const view = mockView(id);
+    const image = view.element.querySelector("img");
+    if (image) image.decode = decode;
+    return view;
+  });
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    const passage = await flow.open("livre", "C", ids, setReferences);
+    container.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: -120, bubbles: true }),
+    );
+    await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce());
+    expect(rendered()).toEqual(["C"]);
+    heights.set("B", 900);
+    finish();
+    await vi.waitFor(() => expect(rendered()).toEqual(["B", "C"]));
+    expect(passage?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    finish();
+    flow.dispose();
+    container.remove();
+  }
+});
+
+it("utilise le geste tactile pour repartir d’un bord sans événement de défilement", async () => {
+  document.body.append(container);
+  const flow = createReadingFlow(container, toolbar, () => {});
+  function touch(type: string, y: number) {
+    const event = new Event(type, { bubbles: true });
+    Object.defineProperty(event, "touches", { value: [{ clientY: y }] });
+    container.dispatchEvent(event);
+  }
+  try {
+    const passage = await flow.open("livre", "C", ids, setReferences);
+    touch("touchstart", 45);
+    touch("touchmove", 48);
+    touch("touchmove", 90);
+    await vi.waitFor(() => expect(rendered()).toEqual(["B", "C"]));
+    expect(passage?.getBoundingClientRect().top).toBe(0);
+  } finally {
+    flow.dispose();
+    container.remove();
+  }
+});
+
+it("garde la fenêtre bornée quand plusieurs rubriques courtes tiennent toutes dans l’écran", async () => {
+  for (const id of ids) heights.set(id, 50);
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    expect(rendered()).toEqual(["A", "B", "C", "D", "E"]);
+    expect(
+      parseFloat(container.style.getPropertyValue("--reader-flow-after")),
+    ).toBeGreaterThan(50);
+    scroll(55);
+    await vi.waitFor(() =>
+      expect(rendered()).toEqual(["B", "C", "D", "E", "F"]),
+    );
+    expect(flow.get("B")?.getBoundingClientRect().top).toBe(-5);
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("garde une place pour remonter quand la fin du livre tient dans l’écran", async () => {
+  for (const id of ids) heights.set(id, 50);
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    await flow.open("livre", "C", ids, setReferences);
+    expect(rendered()).toEqual(["C", "D", "E", "F", "G"]);
+    const runway = parseFloat(
+      container.style.getPropertyValue("--reader-flow-before"),
+    );
+    expect(runway).toBeGreaterThan(50);
+    scroll(0);
+    await vi.waitFor(() =>
+      expect(rendered()).toEqual(["B", "C", "D", "E", "F"]),
+    );
+    expect(flow.get("C")?.getBoundingClientRect().top).toBe(runway);
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("recalcule la réserve de défilement si les rubriques rétrécissent sans resize de la fenêtre", async () => {
+  document.body.append(container);
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    for (let index = 1; index < 5; index++) {
+      scroll(index * height - 460);
+      await vi.waitFor(() => expect(flow.get(ids[index]!)).toBeDefined());
+    }
+    expect(container.style.getPropertyValue("--reader-flow-after")).toBe("0px");
+    for (const id of ids) heights.set(id, 50);
+    offset = 0;
+    flow.recordPosition();
+    container.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 120, bubbles: true }),
+    );
+    await vi.waitFor(() =>
+      expect(
+        parseFloat(container.style.getPropertyValue("--reader-flow-after")),
+      ).toBeGreaterThan(50),
+    );
+    expect(rendered()).toEqual(["A", "B", "C", "D", "E"]);
+  } finally {
+    flow.dispose();
+    container.remove();
+  }
+});
+
+it("repère la rubrique traversée quand la précédente reste visible en haut", async () => {
+  const active = vi.fn();
+  const flow = createReadingFlow(container, toolbar, active);
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    scroll(155);
+    await vi.waitFor(() => expect(rendered()).toEqual(["A", "B"]));
+    scroll(565);
+    await vi.waitFor(() => expect(active).toHaveBeenLastCalledWith("B"));
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("repère la rubrique suivante quand la ligne de lecture tombe dans la marge qui la précède", async () => {
+  heights.set("A", 150);
+  const active = vi.fn();
+  const flow = createReadingFlow(container, toolbar, active);
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    vi.mocked(flow.get("A")!.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, -40, 400, 205),
+    );
+    vi.mocked(flow.get("B")!.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 210, 400, 130),
+    );
+    scroll(20);
+    await vi.waitFor(() => expect(active).toHaveBeenLastCalledWith("B"));
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("conserve la rubrique centrée même après un pixel de défilement lorsque la précédente couvre le haut de lecture", async () => {
+  heights.set("A", 150);
+  const active = vi.fn();
+  const flow = createReadingFlow(container, toolbar, active);
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    await flow.open("livre", "B", ids, setReferences);
+    flow.recordPosition("B");
+    vi.mocked(flow.get("A")!.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 20, 400, 140),
+    );
+    vi.mocked(flow.get("B")!.getBoundingClientRect).mockReturnValue(
+      new DOMRect(0, 160, 400, 95),
+    );
+    scroll(1);
+    await vi.waitFor(() => expect(flow.hasExplicitPosition()).toBe(false));
+    expect(active).not.toHaveBeenCalled();
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("republie une rubrique après une navigation explicite vers une autre vue déjà montée", async () => {
+  const active = vi.fn();
+  const flow = createReadingFlow(container, toolbar, active);
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    scroll(145);
+    await vi.waitFor(() => expect(rendered()).toEqual(["A", "B"]));
+    expect(active).toHaveBeenLastCalledWith("A");
+    await flow.open("livre", "B", ids, setReferences);
+    offset = 600;
+    flow.recordPosition("B");
+    expect(flow.hasExplicitPosition()).toBe(true);
+    active.mockClear();
+    scroll(400);
+    await vi.waitFor(() => expect(active).toHaveBeenCalledWith("A"));
+    expect(flow.hasExplicitPosition()).toBe(false);
+  } finally {
+    flow.dispose();
+  }
+});
+
+it("traite une inversion de direction pendant la lecture du premier voisin", async () => {
+  const trailing = mockView("D");
+  let release = () => {};
+  const paused = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  lookup.mockImplementation(async (_, id) => {
+    if (id !== "D") return mockView(id);
+    await paused;
+    return trailing;
+  });
+  let runFrame: FrameRequestCallback = () => {};
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+    runFrame = callback;
+    return 1;
+  });
+  const flow = createReadingFlow(container, toolbar, () => {});
+  try {
+    await flow.open("livre", "C", ids, setReferences);
+    scroll(145);
+    runFrame(0);
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2));
+    scroll(10);
+    runFrame(0);
+    release();
+    await vi.waitFor(() => expect(rendered()).toEqual(["B", "C"]));
+    expect(trailing.dispose).toHaveBeenCalledOnce();
+  } finally {
+    release();
     flow.dispose();
   }
 });

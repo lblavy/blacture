@@ -16,6 +16,7 @@ import { progressLabel } from "./reader/progress-session";
 import { setStatusMessage } from "./status-message";
 import {
   listBooks,
+  matchesEditionRender,
   mergeBookBackup,
   replaceEdition,
   replaceWithBookBackup,
@@ -59,6 +60,7 @@ const backupExtension = /\.blacture$/iu;
 const importServices = {
   runImport,
   listBooks,
+  matchesEditionRender,
   saveEdition,
   replaceEdition,
   restoreBookBackup,
@@ -131,7 +133,6 @@ export function startImportScreen(
     progressDisplay.querySelector<HTMLProgressElement>("#import-progress")!;
   const percentText =
     progressDisplay.querySelector<HTMLElement>("#import-percent")!;
-  const replacement = form.querySelector<HTMLButtonElement>("#import-edition")!;
   const choiceDialog = document.querySelector<HTMLDialogElement>(
     "#import-choice-dialog",
   )!;
@@ -141,15 +142,15 @@ export function startImportScreen(
   let progressChange: Promise<void> | undefined;
   let updating = false;
   let importFailed = false;
-  let pickerTrigger: HTMLButtonElement | undefined;
+  let pickerOpen = false;
 
   function importUnavailable() {
     return Boolean(active) || updating || actions.backup?.busy === true;
   }
 
-  function chooseFile(trigger: HTMLButtonElement) {
+  function chooseFile() {
     if (importUnavailable()) return;
-    pickerTrigger = trigger;
+    pickerOpen = true;
     file.value = "";
     file.click();
   }
@@ -372,7 +373,6 @@ export function startImportScreen(
       ...entries.filter(({ key }) => key !== recent?.key).map(bookItem),
     );
     renderLatestReading(recent);
-    replacement.hidden = entries.length === 0;
     updateControls();
     empty.hidden = entries.length > 0;
     if (openBookKey) openBookMenu(openBookKey);
@@ -388,7 +388,6 @@ export function startImportScreen(
   function updateControls() {
     const busy = Boolean(active);
     submit.disabled = importUnavailable();
-    replacement.disabled = submit.disabled;
     file.disabled = submit.disabled;
     for (const surface of bookSurfaces) {
       for (const button of surface.querySelectorAll<HTMLButtonElement>(
@@ -443,11 +442,7 @@ export function startImportScreen(
     };
   }
 
-  async function persistFile(
-    source: File,
-    trigger: HTMLButtonElement,
-    signal: AbortSignal,
-  ) {
+  async function persistFile(source: File, signal: AbortSignal) {
     const start = performance.now();
     const { candidate, importFeedback } = await readImport(source, signal);
     const { book } = candidate;
@@ -466,11 +461,10 @@ export function startImportScreen(
     const outcome = await publishImport(
       candidate,
       {
-        manualReplacement: trigger === replacement,
-        choose(entries, suggested) {
+        choose(candidates) {
           if (updating) return Promise.resolve({ kind: "cancel" });
           progressDisplay.hidden = true;
-          return chooseEdition(choiceDialog, book, entries, suggested, signal);
+          return chooseEdition(choiceDialog, book, candidates, signal);
         },
         writing() {
           writeStart = performance.now();
@@ -506,24 +500,23 @@ export function startImportScreen(
     });
   }
 
-  submit.addEventListener("click", () => chooseFile(submit));
-  replacement.addEventListener("click", () => chooseFile(replacement));
+  submit.addEventListener("click", chooseFile);
   file.addEventListener("cancel", () => {
-    pickerTrigger = undefined;
+    pickerOpen = false;
   });
   file.addEventListener("change", () => {
-    const trigger = pickerTrigger;
-    pickerTrigger = undefined;
+    const wasOpen = pickerOpen;
+    pickerOpen = false;
     const selected = file.files?.item(0);
-    if (!trigger || !selected || importUnavailable()) return;
-    const restoreImporter = document.activeElement === trigger;
+    if (!wasOpen || !selected || importUnavailable()) return;
+    const restoreImporter = document.activeElement === submit;
     const controller = new AbortController();
     active = controller;
     importFailed = false;
     updateControls();
     showDiagnostics(diagnostics, []);
     showProgress("Préparation de l’import…");
-    importing = persistFile(selected, trigger, controller.signal)
+    importing = persistFile(selected, controller.signal)
       .catch((error: unknown) => {
         importFailed = !controller.signal.aborted;
         setStatusMessage(
@@ -540,10 +533,10 @@ export function startImportScreen(
         updateControls();
         if (
           restoreImporter &&
-          !trigger.disabled &&
+          !submit.disabled &&
           document.activeElement === document.body
         ) {
-          trigger.focus({ preventScroll: true });
+          submit.focus({ preventScroll: true });
         }
       });
   });
@@ -561,7 +554,7 @@ export function startImportScreen(
     async prepareUpdate() {
       const waitingForImport = Boolean(active);
       updating = true;
-      pickerTrigger = undefined;
+      pickerOpen = false;
       if (choiceDialog.open) active?.abort();
       updateControls();
       await Promise.all([importing, progressChange]);

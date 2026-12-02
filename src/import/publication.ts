@@ -2,6 +2,7 @@ import type {
   BookBackupSnapshot,
   CatalogEntry,
   listBooks,
+  matchesEditionRender,
   mergeBookBackup,
   replaceEdition,
   replaceWithBookBackup,
@@ -22,6 +23,7 @@ export const importCompleteMessage = "Import terminé.";
 
 export interface PublicationServices {
   listBooks: typeof listBooks;
+  matchesEditionRender: typeof matchesEditionRender;
   saveEdition: typeof saveEdition;
   replaceEdition: typeof replaceEdition;
   restoreBookBackup: typeof restoreBookBackup;
@@ -42,11 +44,7 @@ export interface PublicationOutcome {
 }
 
 interface PublicationControls {
-  manualReplacement: boolean;
-  choose: (
-    entries: readonly CatalogEntry[],
-    suggested: readonly CatalogEntry[],
-  ) => Promise<EditionChoice>;
+  choose: (candidates: readonly CatalogEntry[]) => Promise<EditionChoice>;
   writing: () => void;
 }
 
@@ -168,18 +166,20 @@ export async function publishImport(
   const entries = await services.listBooks();
   signal.throwIfAborted();
   const exact = exactEdition(entries, book, archive !== undefined);
-  if (exact && !controls.manualReplacement) {
-    if (!archive) return alreadyImported(exact);
+  if (
+    exact &&
+    !archive &&
+    (await services.matchesEditionRender(exact.key, book, signal))
+  )
+    return alreadyImported(exact);
+  if (exact && archive) {
     controls.writing();
     const merged = await mergeExisting(exact, archive, services, signal);
     if (merged) return merged;
   }
-  const recommended = exact ? [exact] : likelyEditions(entries, book);
-  const needsChoice = controls.manualReplacement || recommended.length > 0;
-  if (needsChoice) {
-    if (!entries.length)
-      throw new Error("Aucun ouvrage n’est disponible pour le remplacement.");
-    const choice = await controls.choose(entries, recommended);
+  const candidates = exact ? [exact] : likelyEditions(entries, book);
+  if (candidates.length > 0) {
+    const choice = await controls.choose(candidates);
     signal.throwIfAborted();
     if (choice.kind === "cancel") return undefined;
     controls.writing();

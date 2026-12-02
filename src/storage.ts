@@ -862,6 +862,27 @@ function editionRender(book: Omit<ImportedBook, "resources">) {
   ]);
 }
 
+export async function matchesEditionRender(
+  key: string,
+  incoming: ImportedBook,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  const expected = editionRender(incoming);
+  return transact(
+    ["catalog", "manifests", "fragments"],
+    "readonly",
+    (tx, capture, fail) =>
+      readEditionContent(
+        tx,
+        key,
+        (stored) => capture(editionRender(stored) === expected),
+        fail,
+      ),
+    signal,
+  );
+}
+
 export async function replaceEdition(
   key: string,
   incoming: ImportedBook,

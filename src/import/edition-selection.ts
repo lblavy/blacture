@@ -68,8 +68,7 @@ export function independentCopy(
 export function chooseEdition(
   dialog: HTMLDialogElement,
   book: ImportedBook,
-  entries: readonly CatalogEntry[],
-  recommended: readonly CatalogEntry[],
+  candidates: readonly CatalogEntry[],
   signal: AbortSignal,
 ) {
   signal.throwIfAborted();
@@ -86,12 +85,12 @@ export function chooseEdition(
   placeholder.disabled = true;
   select.replaceChildren(
     placeholder,
-    ...entries.map((entry) => new Option(entry.title, entry.key)),
+    ...candidates.map((entry) => new Option(entry.title, entry.key)),
   );
-  select.value = recommended.length === 1 ? recommended[0]!.key : "";
+  select.value = candidates.length === 1 ? candidates[0]!.key : "";
 
   function selected() {
-    return entries.find(({ key }) => key === select.value);
+    return candidates.find(({ key }) => key === select.value);
   }
 
   function renderSelection() {

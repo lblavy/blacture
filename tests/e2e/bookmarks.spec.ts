@@ -116,6 +116,14 @@ test("Chrome touch keeps independently named bookmarks and removes one offline a
     exact: true,
   });
   await addHere.getByText(second, { exact: false }).waitFor({ timeout: 2000 });
+  assert.ok(
+    await addHere.evaluate((button) => {
+      const list = document.querySelector("#reader-bookmark-list")!;
+      return (
+        list.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    }),
+  );
   await addBookmarkHere(page, second);
   const toggle = bookmarkPanel(page).locator(":scope > summary");
   const bounds = await toggle.boundingBox();
@@ -172,10 +180,18 @@ test("Chrome touch keeps independently named bookmarks and removes one offline a
   await reopenOffline(afterRemoval);
   await waitForChapter(afterRemoval, "La passerelle");
   await openBookmarks(afterRemoval);
-  await bookmarkRows(afterRemoval).filter({ hasText: second }).waitFor();
+  const currentBookmark = bookmarkRows(afterRemoval).filter({
+    hasText: second,
+  });
+  await currentBookmark
+    .locator('.bookmark-open[aria-current="location"]')
+    .waitFor();
   assert.equal(await bookmarkRows(afterRemoval).count(), 1);
   await bookmarkPanel(afterRemoval)
-    .getByRole("button", { name: "Retirer ce signet", exact: true })
+    .locator("#reader-bookmark-here")
+    .waitFor({ state: "hidden" });
+  await currentBookmark
+    .getByRole("button", { name: /^Supprimer le signet/u })
     .tap();
   await bookmarkRows(afterRemoval).first().waitFor({ state: "detached" });
   await bookmarkPanel(afterRemoval)

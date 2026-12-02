@@ -122,24 +122,46 @@ export function mountBookmarkPanel(
   let reading: Reading | undefined;
   let currentBook: Book | undefined;
   let rows: BookmarkRow[] = [];
+  const openButtons = new Map<string, HTMLButtonElement>();
+  let currentOpen: HTMLButtonElement | undefined;
   let writing = Promise.resolve();
   let writingNow = false;
   let writeFailure: { key: string; error: unknown } | undefined;
 
+  controls.hereLabel.textContent = "Ajouter un signet ici";
+  here.hidden = true;
+
   function renderCurrent() {
     const target = currentTarget();
-    const existing =
-      target &&
-      rows.find(({ position }) => samePosition(position, target.position));
-    const command = existing ? "Retirer ce signet" : "Ajouter un signet ici";
-    if (controls.hereLabel.textContent !== command)
-      controls.hereLabel.textContent = command;
+    const bookmark = target && bookmarkAt(target.position);
+    highlight(bookmark && openButtons.get(bookmark.id));
+    renderAdd(bookmark ? undefined : target);
+  }
+
+  function highlight(open: HTMLButtonElement | undefined) {
+    if (open === currentOpen) return;
+    currentOpen?.removeAttribute("aria-current");
+    open?.setAttribute("aria-current", "location");
+    currentOpen = open;
+  }
+
+  function renderAdd(target: BookmarkTarget | undefined) {
     const label = target
       ? [target.title, target.excerpt].filter(Boolean).join(" · ")
       : "";
     if (controls.target.textContent !== label)
       controls.target.textContent = label;
+    if (!target && document.activeElement === here) {
+      if (currentOpen && !currentOpen.disabled)
+        currentOpen.focus({ preventScroll: true });
+      else panel.querySelector("summary")?.focus({ preventScroll: true });
+    }
+    here.hidden = !target;
     here.disabled = writingNow || !target;
+  }
+
+  function bookmarkAt(position: ReadingPosition) {
+    return rows.find((row) => samePosition(row.position, position))?.mark;
   }
 
   function currentTarget() {
@@ -158,6 +180,7 @@ export function mountBookmarkPanel(
     const label = bookmarkTitle(title);
     const open = button(label, mark.id, "open");
     open.className = "bookmark-open";
+    openButtons.set(mark.id, open);
     const heading = document.createElement("strong");
     heading.textContent = label;
     const excerpt = document.createElement("small");
@@ -191,7 +214,9 @@ export function mountBookmarkPanel(
       focused instanceof HTMLElement && list.contains(focused)
         ? focused.dataset
         : undefined;
+    openButtons.clear();
     list.replaceChildren(...rows.map(renderRow));
+    renderCurrent();
     if (!previous) return;
     const successor = [
       ...list.querySelectorAll<HTMLButtonElement>("button"),
@@ -230,7 +255,6 @@ export function mountBookmarkPanel(
   }
 
   function render() {
-    renderCurrent();
     renderList();
     resume.disabled = writingNow;
   }
@@ -300,14 +324,10 @@ export function mountBookmarkPanel(
     change((workId) => services.remove(workId, id));
   }
 
-  function toggleCurrent() {
+  function addCurrent() {
     const target = currentTarget();
-    if (!target) return;
-    const known = rows.find(({ position }) =>
-      samePosition(position, target.position),
-    );
-    if (known) removeMark(known.mark.id);
-    else change((workId) => services.add(workId, target));
+    if (!target || bookmarkAt(target.position)) return;
+    change((workId) => services.add(workId, target));
   }
 
   function close() {
@@ -316,8 +336,11 @@ export function mountBookmarkPanel(
     currentBook = undefined;
     reading = undefined;
     rows = [];
+    openButtons.clear();
+    currentOpen = undefined;
     list.replaceChildren();
     resume.hidden = true;
+    here.hidden = true;
     here.disabled = true;
     controls.target.textContent = "";
     setStatusMessage(status, "");
@@ -339,7 +362,7 @@ export function mountBookmarkPanel(
     },
     eventOptions,
   );
-  here.addEventListener("click", toggleCurrent, eventOptions);
+  here.addEventListener("click", addCurrent, eventOptions);
   for (const event of ["scroll", "resize"])
     window.addEventListener(
       event,

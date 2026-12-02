@@ -14,12 +14,16 @@ interface FlowSession {
   controller: AbortController;
   mounted: FragmentView[];
   ready: boolean;
-  loading: boolean;
+  loadingDirection: Direction | undefined;
+  queuedDirection: Direction | undefined;
   lastVisible?: string;
+  explicitPosition?: boolean;
 }
 
 const limit = 5;
 const loadDistance = 160;
+const beforeProperty = "--reader-flow-before";
+const afterProperty = "--reader-flow-after";
 
 function visible(view: FragmentView, top: number) {
   const bounds = view.element.getBoundingClientRect();
@@ -39,22 +43,28 @@ function headingOnly(element: HTMLElement) {
   );
 }
 
-function pageFitsOnScreen() {
-  const { clientHeight, scrollHeight } = document.documentElement;
-  return clientHeight > 0 && scrollHeight <= clientHeight;
+function visiblePassage(session: FlowSession, top: number) {
+  const line = (top + window.innerHeight) / 2;
+  let closest: FragmentView | undefined;
+  let nearest = Infinity;
+  for (const view of session.mounted) {
+    const bounds = view.element.getBoundingClientRect();
+    if (bounds.bottom <= top || bounds.top >= window.innerHeight) continue;
+    const distance = Math.max(bounds.top - line, line - bounds.bottom, 0);
+    if (distance < nearest) {
+      closest = view;
+      nearest = distance;
+    }
+  }
+  return closest;
 }
 
-function visiblePassage(session: FlowSession, top: number) {
-  const focused = document.activeElement;
-  if (focused instanceof HTMLElement) {
-    const selected = session.mounted.find(({ element }) =>
-      element.contains(focused),
-    );
-    const bounds = focused.getBoundingClientRect();
-    if (selected && bounds.bottom > top && bounds.top < window.innerHeight)
-      return selected;
+async function settlePrependImages(element: HTMLElement) {
+  for (const image of element.querySelectorAll<HTMLImageElement>("img")) {
+    if (image.complete || typeof image.decode !== "function") continue;
+    if (image.hasAttribute("width") && image.hasAttribute("height")) continue;
+    await image.decode().catch(() => undefined);
   }
-  return session.mounted.find((view) => visible(view, top));
 }
 
 export function createReadingFlow(
@@ -66,6 +76,8 @@ export function createReadingFlow(
   let current: FlowSession | undefined;
   let frame: number | undefined;
   let lastOffset = window.scrollY;
+  let intended: Direction | undefined;
+  let touchY: number | undefined;
 
   function clear() {
     if (frame !== undefined) window.cancelAnimationFrame(frame);
@@ -73,6 +85,10 @@ export function createReadingFlow(
     current?.controller.abort();
     for (const view of current?.mounted ?? []) view.dispose();
     current = undefined;
+    intended = undefined;
+    touchY = undefined;
+    container.style.removeProperty(beforeProperty);
+    container.style.removeProperty(afterProperty);
     lastOffset = window.scrollY;
   }
 
@@ -80,8 +96,12 @@ export function createReadingFlow(
     return current?.mounted.find((view) => view.id === id)?.element;
   }
 
-  function recordPosition() {
+  function recordPosition(fragment?: string) {
     lastOffset = window.scrollY;
+    if (current && fragment) {
+      current.lastVisible = fragment;
+      current.explicitPosition = true;
+    }
   }
 
   function viewportTop() {
@@ -93,6 +113,26 @@ export function createReadingFlow(
       session.mounted.length < limit ||
       !visible(edge(session, direction > 0 ? -1 : 1), viewportTop())
     );
+  }
+
+  function updateRunways(session: FlowSession) {
+    if (session.mounted.length < limit) return;
+    const first = edge(session, -1);
+    const last = edge(session, 1);
+    const leading = first.element.getBoundingClientRect();
+    const trailing = last.element.getBoundingClientRect();
+    const viewport = window.innerHeight - viewportTop();
+    // At the limit, a window of short passages needs space for an end to leave the viewport.
+    const before =
+      first.index > 0
+        ? Math.ceil(viewport - (trailing.top - leading.top) + 1)
+        : 0;
+    const after =
+      last.index < session.order.length - 1
+        ? Math.ceil(viewport - (trailing.bottom - leading.bottom) + 1)
+        : 0;
+    container.style.setProperty(beforeProperty, `${Math.max(0, before)}px`);
+    container.style.setProperty(afterProperty, `${Math.max(0, after)}px`);
   }
 
   async function load(session: FlowSession, id: string, index: number) {
@@ -129,62 +169,94 @@ export function createReadingFlow(
     lastOffset = window.scrollY;
   }
 
+  function preserveLocation(session: FlowSession, change: () => void) {
+    const top = viewportTop();
+    const anchor = session.mounted.find((candidate) => visible(candidate, top));
+    const offset = anchor?.element.getBoundingClientRect().top;
+    change();
+    keepLocation(anchor, offset);
+  }
+
   function insert(
     session: FlowSession,
     view: FragmentView,
     direction: Direction,
   ) {
-    const anchor = session.mounted.find((candidate) =>
-      visible(candidate, viewportTop()),
-    );
-    const offset = anchor?.element.getBoundingClientRect().top;
-    const full = session.mounted.length === limit;
-    if (direction > 0) {
-      if (full) session.mounted.shift()?.dispose();
-      session.mounted.push(view);
-      container.append(view.element);
-    } else {
-      if (full) session.mounted.pop()?.dispose();
-      session.mounted.unshift(view);
-      container.prepend(view.element);
-    }
-    keepLocation(anchor, offset);
+    preserveLocation(session, () => {
+      const full = session.mounted.length === limit;
+      if (direction > 0) {
+        if (full) session.mounted.shift()?.dispose();
+        session.mounted.push(view);
+        container.append(view.element);
+      } else {
+        if (full) session.mounted.pop()?.dispose();
+        session.mounted.unshift(view);
+        container.prepend(view.element);
+      }
+      updateRunways(session);
+    });
   }
 
   async function extend(session: FlowSession, direction: Direction) {
-    if (session.loading || !room(session, direction)) return;
     const index = edge(session, direction).index + direction;
     const id = session.order[index];
-    if (id === undefined) return;
+    if (id === undefined) return false;
+    if (!room(session, direction)) {
+      // Font size and pane width can change the layout without resizing the window.
+      preserveLocation(session, () => updateRunways(session));
+      return false;
+    }
 
-    session.loading = true;
     try {
       const view = await load(session, id, index);
-      if (!view) return;
-      if (room(session, direction)) insert(session, view, direction);
-      else view.dispose();
+      if (!view) return false;
+      if (direction < 0 && !session.queuedDirection)
+        await settlePrependImages(view.element);
+      if (
+        session.queuedDirection ||
+        session.controller.signal.aborted ||
+        !room(session, direction)
+      ) {
+        view.dispose();
+        return false;
+      }
+      insert(session, view, direction);
+      return true;
     } catch {
       // A failed neighbor leaves the open passage readable. Explicit navigation can show the error.
-    } finally {
-      session.loading = false;
+      return false;
     }
   }
 
-  async function fillReadingArea(session: FlowSession) {
+  async function fillReadingArea(
+    session: FlowSession,
+    direction: Direction,
+    opening = false,
+  ) {
     while (
       !session.controller.signal.aborted &&
-      session.mounted.length < limit
+      !session.queuedDirection &&
+      (!opening || session.mounted.length < limit) &&
+      needsNeighbor(session, direction)
     ) {
-      const previous = edge(session, 1);
-      if (
-        previous.element.dataset.legacyOpening !== "true" &&
-        !headingOnly(previous.element) &&
-        !pageFitsOnScreen()
-      )
-        return;
-      await extend(session, 1);
-      if (edge(session, 1) === previous) return;
+      if (!(await extend(session, direction))) return;
     }
+  }
+
+  async function fillAfterMovement(session: FlowSession, direction: Direction) {
+    if (session.loadingDirection) {
+      session.queuedDirection =
+        session.loadingDirection === direction ? undefined : direction;
+      return;
+    }
+    let next: Direction | undefined = direction;
+    while (next && !session.controller.signal.aborted) {
+      session.loadingDirection = next;
+      session.queuedDirection = undefined;
+      await fillReadingArea(session, next);
+      next = session.queuedDirection;
+    }
+    session.loadingDirection = undefined;
   }
 
   async function open(
@@ -206,7 +278,8 @@ export function createReadingFlow(
       controller: new AbortController(),
       mounted: [],
       ready: false,
-      loading: false,
+      loadingDirection: undefined,
+      queuedDirection: undefined,
     };
     current = session;
     try {
@@ -214,7 +287,7 @@ export function createReadingFlow(
       if (!view) return;
       session.mounted.push(view);
       container.append(view.element);
-      await fillReadingArea(session);
+      await fillReadingArea(session, 1, true);
       if (session.controller.signal.aborted) return;
       session.ready = true;
       return view.element;
@@ -225,11 +298,25 @@ export function createReadingFlow(
     }
   }
 
-  function nearEdge(session: FlowSession, direction: Direction, top: number) {
-    const bounds = edge(session, direction).element.getBoundingClientRect();
-    return direction > 0
-      ? bounds.bottom - window.innerHeight <= loadDistance
-      : top - bounds.top <= loadDistance;
+  function needsNeighbor(session: FlowSession, direction: Direction) {
+    const element = edge(session, direction).element;
+    const bounds = element.getBoundingClientRect();
+    if (direction < 0)
+      return bounds.width > 0 && viewportTop() - bounds.top <= loadDistance;
+    return (
+      (bounds.width > 0 &&
+        bounds.bottom <= window.innerHeight + loadDistance) ||
+      element.dataset.legacyOpening === "true" ||
+      headingOnly(element)
+    );
+  }
+
+  function publishPassage(session: FlowSession) {
+    const passage = visiblePassage(session, viewportTop());
+    if (passage && passage.id !== session.lastVisible) {
+      session.lastVisible = passage.id;
+      onVisible(passage.id);
+    }
   }
 
   function scrolled() {
@@ -237,30 +324,73 @@ export function createReadingFlow(
     const offset = window.scrollY;
     const delta = offset - lastOffset;
     lastOffset = offset;
+    const direction = delta ? (delta > 0 ? 1 : -1) : intended;
+    intended = undefined;
     const session = current;
-    if (!session?.ready || !delta) return;
-    const top = viewportTop();
-    const passage = visiblePassage(session, top);
-    if (passage && passage.id !== session.lastVisible) {
-      session.lastVisible = passage.id;
-      onVisible(passage.id);
+    if (!session?.ready || !direction) return;
+    if (delta) {
+      session.explicitPosition = false;
+      publishPassage(session);
     }
-    if (current !== session) return;
-    const direction = delta > 0 ? 1 : -1;
-    if (nearEdge(session, direction, top)) {
-      void extend(session, direction).then(async () => {
-        if (direction > 0 && current === session)
-          await fillReadingArea(session);
-      });
-    }
+    if (current === session) void fillAfterMovement(session, direction);
   }
 
+  function queueFrame() {
+    frame ??= window.requestAnimationFrame(scrolled);
+  }
+
+  function recordIntent(amount: number) {
+    if (!amount) return;
+    intended = amount > 0 ? 1 : -1;
+    queueFrame();
+  }
+
+  function onReadingSurface(event: Event) {
+    return (
+      event.target instanceof Node &&
+      (container.parentElement ?? container).contains(event.target)
+    );
+  }
+
+  const options = { passive: true, signal: listeners.signal };
+  window.addEventListener("scroll", queueFrame, options);
   window.addEventListener(
-    "scroll",
-    () => {
-      frame ??= window.requestAnimationFrame(scrolled);
+    "wheel",
+    (event) => {
+      if (!event.ctrlKey && onReadingSurface(event)) recordIntent(event.deltaY);
     },
-    { passive: true, signal: listeners.signal },
+    options,
+  );
+  window.addEventListener(
+    "touchstart",
+    (event) => {
+      touchY =
+        onReadingSurface(event) && event.touches.length === 1
+          ? event.touches[0]?.clientY
+          : undefined;
+    },
+    options,
+  );
+  window.addEventListener(
+    "touchmove",
+    (event) => {
+      if (touchY === undefined || event.touches.length !== 1) return;
+      const y = event.touches[0]!.clientY;
+      if (Math.abs(touchY - y) < 6) return;
+      recordIntent(touchY - y);
+      touchY = y;
+    },
+    options,
+  );
+  window.addEventListener(
+    "resize",
+    () => {
+      const session = current;
+      if (!session?.ready) return;
+      preserveLocation(session, () => updateRunways(session));
+      recordIntent(1);
+    },
+    options,
   );
 
   function dispose() {
@@ -268,5 +398,12 @@ export function createReadingFlow(
     clear();
   }
 
-  return { open, clear, dispose, get, recordPosition };
+  return {
+    open,
+    clear,
+    dispose,
+    get,
+    recordPosition,
+    hasExplicitPosition: () => current?.explicitPosition === true,
+  };
 }

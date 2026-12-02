@@ -1,32 +1,13 @@
 import assert from "node:assert/strict";
-import type { Locator, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 
 type TestFile = { name: string; mimeType: string; buffer: Buffer };
 
-async function openFilePicker(page: Page, trigger: Locator) {
+export async function chooseImport(page: Page, file: TestFile) {
   const [chooser] = await Promise.all([
     page.waitForEvent("filechooser"),
-    trigger.click(),
+    page.getByRole("button", { name: "Importer", exact: true }).click(),
   ]);
-  return chooser;
-}
-
-export async function chooseImport(page: Page, file: TestFile) {
-  const chooser = await openFilePicker(
-    page,
-    page.getByRole("button", { name: "Importer", exact: true }),
-  );
-  await chooser.setFiles(file);
-}
-
-export async function chooseRenamedEditionImport(page: Page, file: TestFile) {
-  const chooser = await openFilePicker(
-    page,
-    page.getByRole("button", {
-      name: "Choisir un ouvrage à remplacer",
-      exact: true,
-    }),
-  );
   await chooser.setFiles(file);
 }
 

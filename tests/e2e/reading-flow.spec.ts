@@ -3,7 +3,9 @@ import { after, before, test, type TestContext } from "node:test";
 import type { Browser, Page } from "playwright-core";
 import { launchChrome } from "./chrome-launch.ts";
 import { preview, type PreviewServer } from "vite";
-import { chooseImport } from "./library-actions.ts";
+import { parseReaderRoute } from "../../src/reader/route.ts";
+import { bookOpener, chooseImport } from "./library-actions.ts";
+import { openOutline } from "./reader-actions.ts";
 
 const title = "Carnet des sentiers B08";
 const parent = "Première traversée";
@@ -214,4 +216,113 @@ test("Chrome loads the next chapter on approaching the visible end of a long cha
       heading.getBoundingClientRect().top < innerHeight,
     );
   });
+});
+
+async function scrollUntilMounted(page: Page, heading: string, delta: number) {
+  const found = articleOn(page).getByRole("heading", {
+    name: heading,
+    exact: true,
+  });
+  await page.mouse.move(160, 180);
+  for (let turn = 0; turn < 20 && (await found.count()) === 0; turn++) {
+    const position = await page.evaluate(
+      () =>
+        [
+          scrollY,
+          document.querySelector<HTMLElement>(
+            "#fragment-preview > [data-reader-fragment]",
+          )?.dataset.readerFragment,
+        ] as const,
+    );
+    await page.mouse.wheel(0, delta);
+    await page.waitForFunction(
+      ([y, fragment]) =>
+        scrollY !== y ||
+        document.querySelector<HTMLElement>(
+          "#fragment-preview > [data-reader-fragment]",
+        )?.dataset.readerFragment !== fragment,
+      position,
+    );
+  }
+  await found.waitFor();
+  assert.ok(
+    (await articleOn(page)
+      .locator(":scope > [data-reader-fragment]")
+      .count()) <= 5,
+  );
+  return found;
+}
+
+test("Chrome crosses a short grouping notice and continues through nested short rubrics in both directions", async (t) => {
+  const page = await offlinePage(t);
+  const group = "Série de traductions";
+  const start = "Traduction 1";
+  const late = "Traduction 8";
+  const parts = Array.from({ length: 10 }, (_, index) => {
+    const level = index % 3 === 0 ? "##" : "###";
+    return `${level} Traduction ${index + 1}\n\nUne notice pour cette version.`;
+  });
+  parts[8] += `\n\n${paragraphs("Avant-dernière traduction")}`;
+  await openFixture(
+    page,
+    `# ${group}\n\nNotice du recueil.\n\n${parts.join("\n\n")}`,
+  );
+
+  const article = articleOn(page);
+  const beginning = article.getByRole("heading", { name: group, exact: true });
+  await beginning.waitFor();
+  await article.getByRole("heading", { name: start, exact: true }).waitFor();
+  assert.equal(
+    await article.getByRole("heading", { name: late, exact: true }).count(),
+    0,
+  );
+  await scrollUntilMounted(page, late, 155);
+  await scrollUntilMounted(page, "Traduction 9", 100);
+  const later = article.getByRole("heading", { name: late, exact: true });
+  assert.equal(await beginning.count(), 0);
+
+  const targetFragment = await later.evaluate((heading) => {
+    const wrapper = heading.closest<HTMLElement>("[data-reader-fragment]")!;
+    const { top, height } = wrapper.getBoundingClientRect();
+    const toolbar = document.querySelector("#site-header")!;
+    const header = toolbar.getBoundingClientRect().bottom;
+    const line = (header + innerHeight) / 2;
+    window.scrollBy(0, top + height / 2 - line);
+    return wrapper.dataset.readerFragment!;
+  });
+  const targetBounds = await later.evaluate((heading) => {
+    const wrapper = heading.closest("[data-reader-fragment]")!;
+    const { top, bottom } = wrapper.getBoundingClientRect();
+    const header = document
+      .querySelector("#site-header")!
+      .getBoundingClientRect().bottom;
+    return {
+      top,
+      bottom,
+      line: (header + innerHeight) / 2,
+    };
+  });
+  assert.ok(
+    targetBounds.top <= targetBounds.line &&
+      targetBounds.bottom > targetBounds.line,
+    `La ligne de lecture doit traverser ${late} (${JSON.stringify(targetBounds)})`,
+  );
+  await page.waitForFunction(
+    (fragment) =>
+      new URLSearchParams(location.hash.split("?")[1]).get("fragment") ===
+      fragment,
+    targetFragment,
+  );
+  const outline = await openOutline(page);
+  await outline
+    .getByRole("button", { name: late })
+    .and(outline.locator('[aria-current="location"]'))
+    .waitFor();
+  const saved = parseReaderRoute(new URL(page.url()).hash)?.fragment;
+  assert.ok(saved);
+  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await bookOpener(page, title).click();
+  await later.waitFor();
+  assert.equal(parseReaderRoute(new URL(page.url()).hash)?.fragment, saved);
+  await scrollUntilMounted(page, group, -100);
 });
