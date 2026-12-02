@@ -165,7 +165,7 @@ function packageVersion(manifest: Manifest): EditionPackage["schemaVersion"] {
   return 2;
 }
 
-export function encodeEditionPackage(book: ImportedBook): string {
+function packageFromBook(book: ImportedBook): EditionPackage {
   const { fragments, resources, ...manifest } = book;
   const canonicalManifest = readManifest(manifest);
   canonicalManifest.destinations = Object.fromEntries(
@@ -186,9 +186,33 @@ export function encodeEditionPackage(book: ImportedBook): string {
   };
   validateStructure(pkg.manifest.sections, pkg.fragments);
   validateResources(pkg.resources);
+  return pkg;
+}
+
+export function encodeEditionPackage(book: ImportedBook): string {
+  const pkg = packageFromBook(book);
   const json = JSON.stringify(pkg);
   checkPackageLength(json);
   return json;
+}
+
+export function editionRenderDigest(edition: EditionPackage | ImportedBook) {
+  const pkg = "manifest" in edition ? edition : packageFromBook(edition);
+  const comparable = {
+    ...pkg,
+    manifest: {
+      ...pkg.manifest,
+      title: "",
+      diagnostics: [],
+      destinations: Object.fromEntries(
+        Object.entries(pkg.manifest.destinations).sort(([a], [b]) =>
+          compareKeys(a, b),
+        ),
+      ),
+    },
+    resources: [...pkg.resources].sort((a, b) => compareKeys(a.id, b.id)),
+  };
+  return sha256(new TextEncoder().encode(JSON.stringify(comparable)));
 }
 
 function compareKeys(first: string, second: string) {

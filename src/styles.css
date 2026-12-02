@@ -509,6 +509,17 @@ body:has(#reader:not([hidden])) #library-settings {
   font-size: 0.85rem;
 }
 
+#drive-sync-activity {
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+#drive-sync-activity:empty {
+  position: absolute;
+}
+
 :is(#settings-dialog, #import-choice-dialog) {
   width: min(calc(100% - 2rem), 42rem);
   max-height: min(90dvh, 48rem);
@@ -614,7 +625,7 @@ body:has(#reader:not([hidden])) #library-settings {
   font-size: 0.875rem;
 }
 
-#persistence-status {
+:is(#persistence-status, #app-version) {
   margin-block: 0.85rem 0;
   color: var(--muted);
   font-size: 0.85rem;
@@ -664,13 +675,14 @@ select {
   background: var(--warm-white);
 }
 
-button:disabled {
+button:disabled,
+#drive-sync-now[aria-disabled="true"] {
   cursor: default;
   color: var(--muted);
   opacity: 0.6;
 }
 
-button:not(:disabled):hover,
+button:not(:disabled, [aria-disabled="true"]):hover,
 #catalog .catalog-entry > button:hover {
   background: var(--subtle);
 }
@@ -717,7 +729,10 @@ input:focus-visible {
     display: none;
   }
 
-  .site-status:has(#drive-progress-resume:not([hidden])) {
+  .site-status:has(
+    #drive-progress-resume:not([hidden]),
+    #drive-sync-activity:not(:empty)
+  ) {
     gap: 0.35rem;
   }
 }

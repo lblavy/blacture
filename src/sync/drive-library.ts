@@ -43,6 +43,7 @@ import {
 import { uploadDriveObject, type TransferStore } from "./drive-upload";
 import {
   assembleEditionPackage,
+  editionRenderDigest,
   encodeEditionPackage,
   type EditionPackage,
 } from "./edition-package";
@@ -57,6 +58,17 @@ import type { ProgressJournal } from "./local-progress";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
+const maxRenderProofs = 256;
+type RevisionIdentity = Pick<
+  EditionPackage["manifest"],
+  "workId" | "sourceEditionId" | "replacesEditionId"
+>;
+
+interface VerifiedRender {
+  rendering: string;
+  lineage: RevisionIdentity;
+  size: number;
+}
 
 export interface ConnectedDrive {
   readonly auth: DriveAuthorization;
@@ -72,6 +84,12 @@ export interface DriveReplacementReview {
   readonly title: string;
 }
 
+export class DriveEditionRenderConflict extends Error {
+  constructor(readonly title: string) {
+    super("Cette édition est déjà présente dans Drive avec un autre rendu.");
+  }
+}
+
 interface DriveSyncResult {
   changed: boolean;
   conflicts: number;
@@ -83,6 +101,8 @@ interface AutomaticSyncOptions {
   reviewed?: DriveReplacementReview;
   canReplace?: () => boolean;
   localChanged?: () => void;
+  downloadActivity?: (active: boolean) => void;
+  editionInstalled?: () => void;
 }
 
 interface InstallOptions {
@@ -126,6 +146,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   const syncBookmarks = createDriveBookmarkSync(drive, transferStore);
   const syncLibraryChanges = createDriveLibraryStateSync(drive, transferStore);
   const verifiedEditionWorks = new Map<string, string>();
+  const knownRenders = new Map<string, VerifiedRender>();
   const knownRevisionLinks = new Map<
     string,
     { predecessorHash: string; sourceHash: string }
@@ -142,13 +163,13 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     )
       return file;
     const fromCache = knownRevisionLinks.get(file.digest);
-    if (fromCache) return { ...file, ...fromCache };
+    if (fromCache) return { ...fromCache, ...file };
     try {
       const header = await drive.readEditionHeader(auth, file);
       const links = header && (await revisionLinksFromHeader(header, file));
       if (links) {
         knownRevisionLinks.set(file.digest, links);
-        return { ...file, ...links };
+        return { ...links, ...file };
       }
     } catch {
       auth.signal?.throwIfAborted();
@@ -215,6 +236,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     key: string,
     scope: string,
     files: DriveFile[],
+    preserveLocal?: () => void,
   ) {
     const { accountId, auth } = connection;
     const book = await exportEdition(key, auth.signal);
@@ -222,9 +244,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     const digest = await sha256(bytes);
     const existing = editionFiles(files, scope);
     if (existing.some((file) => file.digest !== digest))
-      throw new Error(
-        "Cette édition est déjà présente dans Drive avec un autre rendu.",
-      );
+      await requireSameRendering(auth, book, existing, preserveLocal);
     const tickets = transferStore(accountId);
     const resources = resourceFiles(files);
     for (const resource of book.resources) {
@@ -518,23 +538,122 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     return { key, pkg, scope };
   }
 
+  async function verifyRendering(auth: DriveAuthorization, file: DriveFile) {
+    auth.signal?.throwIfAborted();
+    const identity = editionIdentity(file);
+    const cached = knownRenders.get(identity);
+    if (cached?.size === file.size) {
+      await verifyRevisionMetadata(file, cached.lineage);
+      return cached;
+    }
+    const { pkg } = await readPackage(auth, file);
+    const { workId, replacesEditionId, sourceEditionId } = pkg.manifest;
+    const lineage = {
+      workId,
+      ...(replacesEditionId === undefined ? {} : { replacesEditionId }),
+      ...(sourceEditionId === undefined ? {} : { sourceEditionId }),
+    };
+    const rendering = await editionRenderDigest(pkg);
+    if (knownRenders.size >= maxRenderProofs) {
+      const oldest = knownRenders.keys().next().value;
+      if (oldest !== undefined) knownRenders.delete(oldest);
+    }
+    const proof = { rendering, lineage, size: file.size };
+    knownRenders.set(identity, proof);
+    return proof;
+  }
+
+  async function sameRendering(
+    auth: DriveAuthorization,
+    variants: readonly DriveFile[],
+    expected: string,
+  ) {
+    for (const variant of variants)
+      if ((await verifyRendering(auth, variant)).rendering !== expected)
+        return false;
+    return true;
+  }
+
+  async function requireSameRendering(
+    auth: DriveAuthorization,
+    local: ImportedBook,
+    variants: readonly DriveFile[],
+    preserveLocal?: () => void,
+  ) {
+    try {
+      if (
+        !(await sameRendering(auth, variants, await editionRenderDigest(local)))
+      )
+        throw new DriveEditionRenderConflict(local.title);
+    } catch (error) {
+      preserveLocal?.();
+      throw error;
+    }
+  }
+
+  async function collapseEquivalentVariants(
+    auth: DriveAuthorization,
+    editions: readonly DriveFile[],
+    result: DriveSyncResult,
+    conflictingLocal: ReadonlyMap<string, string>,
+  ) {
+    const groups = new Map<string, DriveFile[]>();
+    for (const file of editions) {
+      const group = groups.get(file.editionHash!) ?? [];
+      group.push(file);
+      groups.set(file.editionHash!, group);
+    }
+    const equivalent = new Set<string>();
+    const representatives = new Map<string, DriveFile>();
+    for (const [scope, group] of groups) {
+      if (group.length < 2 || conflictingLocal.has(scope)) continue;
+      await independently(auth, result, async () => {
+        const [chosen, ...alternatives] = group.sort((a, b) =>
+          a.digest.localeCompare(b.digest),
+        );
+        const proof = await verifyRendering(auth, chosen!);
+        if (!(await sameRendering(auth, alternatives, proof.rendering))) return;
+        for (const file of alternatives) equivalent.add(file.id);
+        const links = await revisionDigests(proof.lineage);
+        if (links) representatives.set(chosen!.id, { ...chosen!, ...links });
+      });
+    }
+    return editions
+      .filter(({ id }) => !equivalent.has(id))
+      .map((file) => representatives.get(file.id) ?? file);
+  }
+
+  function lineageIdentified(file: DriveFile) {
+    return (
+      Boolean(file.predecessorHash) ||
+      verifiedEditionWorks.has(editionIdentity(file))
+    );
+  }
+
   async function syncLocalEdition(
     connection: ConnectedDrive,
-    key: string,
+    { key }: CatalogEntry,
     scope: string,
     files: DriveFile[],
     tracked: boolean,
     localChanged: () => void,
+    preserveLocal: () => void,
   ) {
     const editions = editionFiles(files, scope);
     if (tracked && editions.length === 0)
       throw new Error("L’ouvrage associé manque dans Google Drive.");
-    if (new Set(editions.map(({ digest }) => digest)).size > 1)
-      throw new Error(
-        "Cette édition est déjà présente dans Drive avec un autre rendu.",
-      );
-    if (!tracked) {
-      await publishEdition(connection, key, scope, files);
+    if (tracked) {
+      if (new Set(editions.map(({ digest }) => digest)).size > 1) {
+        const local = await exportEdition(key, connection.auth.signal);
+        await requireSameRendering(
+          connection.auth,
+          local,
+          editions,
+          preserveLocal,
+        );
+      }
+    } else {
+      await publishEdition(connection, key, scope, files, preserveLocal);
       await trackDriveEdition(connection.accountId, key);
     }
     await syncEditionProgress(connection, key, scope, files, localChanged);
@@ -565,8 +684,27 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     file: DriveFile,
     context: RemoteSyncContext,
   ) {
+    const { files, options, result } = context;
+    options.downloadActivity?.(true);
+    const installed = await receiveRemoteEdition(
+      connection,
+      file,
+      context,
+    ).finally(() => options.downloadActivity?.(false));
+    if (!installed) return;
+    markLocalChanged(result, options);
+    options.editionInstalled?.();
+    if (!installed.adopted)
+      await pullProgress(connection, installed.key, installed.scope, files);
+    await syncBookmarks(connection, installed.workId, files);
+  }
+
+  async function receiveRemoteEdition(
+    { auth, accountId }: ConnectedDrive,
+    file: DriveFile,
+    context: RemoteSyncContext,
+  ) {
     const { files, local, deleted, options, result } = context;
-    const { auth, accountId } = connection;
     const { key, pkg, scope } = await readPackage(auth, file);
     const { workId, replacesEditionId } = pkg.manifest;
     const current = local.get(workId);
@@ -584,9 +722,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       accountId,
       canReplace: options.canReplace,
     });
-    markLocalChanged(result, options);
-    if (!adopted) await pullProgress(connection, key, scope, files);
-    await syncBookmarks(connection, workId, files);
+    return { key, scope, workId, adopted };
   }
 
   function remoteConflict(
@@ -643,18 +779,31 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     );
     const tracked = new Set(trackedKeys);
     const localHashes = new Set<string>();
-    for (const { key } of entries) {
-      const scope = await editionDigest(key);
+    const conflictingLocal = new Map<string, string>();
+    for (const entry of entries) {
+      const scope = await editionDigest(entry.key);
       localHashes.add(scope);
       await independently(auth, result, () =>
-        syncLocalEdition(connection, key, scope, files, tracked.has(key), () =>
-          markLocalChanged(result, options),
+        syncLocalEdition(
+          connection,
+          entry,
+          scope,
+          files,
+          tracked.has(entry.key),
+          () => markLocalChanged(result, options),
+          () => conflictingLocal.set(scope, workIdentity(entry.key)),
         ),
       );
     }
     const resolved = await resolvedEditions(auth, files);
-    const plan = automaticDriveEditions(
+    const distinct = await collapseEquivalentVariants(
+      auth,
       resolved,
+      result,
+      conflictingLocal,
+    );
+    const plan = automaticDriveEditions(
+      distinct,
       localHashes,
       await deletedEditionScopes(resolved, deleted),
     );
@@ -665,7 +814,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       deleted,
       options,
       result,
-      unresolved: new Set(),
+      unresolved: new Set(conflictingLocal.values()),
       uninspectable: false,
     };
     const candidates = [...plan.candidates].sort(
@@ -683,7 +832,8 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       const inspected = await independently(auth, result, () =>
         syncRemoteEdition(connection, file, context),
       );
-      if (!inspected && !file.predecessorHash) context.uninspectable = true;
+      // Only an unidentified package may hide a competing revision of another work.
+      if (!inspected && !lineageIdentified(file)) context.uninspectable = true;
     }
     return result;
   }
@@ -784,7 +934,7 @@ async function independently(
 
 async function verifyRevisionMetadata(
   file: DriveFile,
-  manifest: EditionPackage["manifest"],
+  manifest: RevisionIdentity,
 ) {
   if (!file.predecessorHash && !file.sourceHash) return;
   const links = await revisionDigests(manifest);

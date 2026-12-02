@@ -10,7 +10,11 @@ import {
   setDriveEnabled,
 } from "../src/storage";
 import { startDriveController } from "../src/sync/drive-controller";
-import type { DrivePanelNotice } from "../src/sync/drive-panel";
+import { DriveEditionRenderConflict } from "../src/sync/drive-library";
+import type {
+  DrivePanelNotice,
+  DriveSyncActivity,
+} from "../src/sync/drive-panel";
 import type { DriveAuthorization } from "../src/sync/drive-transport";
 
 const { connect, synchronizeAll, hasPendingDriveProgress } = vi.hoisted(() => ({
@@ -19,7 +23,8 @@ const { connect, synchronizeAll, hasPendingDriveProgress } = vi.hoisted(() => ({
   synchronizeAll: vi.fn(),
   hasPendingDriveProgress: vi.fn<(accountId: string) => Promise<boolean>>(),
 }));
-vi.mock("../src/sync/drive-library", () => ({
+vi.mock("../src/sync/drive-library", async (original) => ({
+  ...(await original<typeof import("../src/sync/drive-library")>()),
   createDriveLibrary: () => ({ connect, synchronizeAll }),
 }));
 vi.mock("../src/storage", async (original) => ({
@@ -286,7 +291,7 @@ it("requires activation for an older profile and honours a disconnect during con
   await controller.settleForUpdate();
 });
 
-it("keeps confirmed local progress visible while disconnected, resumes in one gesture, and clears only after acknowledgement", async () => {
+it("keeps confirmed local progress visible while disconnected and clears the alert once authorized", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(
     page,
     "text/html",
@@ -405,10 +410,34 @@ it("keeps confirmed local progress visible while disconnected, resumes in one ge
   resume();
   expect(requestAccessToken).toHaveBeenCalledTimes(2);
   await vi.waitFor(() => expect(synchronizeAll).toHaveBeenCalledOnce());
-  expect(currentNotice()).toMatchObject({ progressPending: true });
-  expect(currentNotice()).not.toHaveProperty("resume");
+  expect(unsent).toBe(true);
+  expect(currentNotice()).toBeUndefined();
   confirmUpload();
-  await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith());
+  await vi.waitFor(() =>
+    expect(panel.querySelector("#drive-status")?.textContent).toBe(
+      "Bibliothèque et progression synchronisées.",
+    ),
+  );
+  expect(currentNotice()).toBeUndefined();
+
+  synchronizeAll.mockResolvedValueOnce({
+    changed: false,
+    conflicts: 0,
+    failure: new DriveEditionRenderConflict("Carnet du verger"),
+  });
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() =>
+    expect(currentNotice()?.message).toContain(
+      "Conflit de rendu pour « Carnet du verger »",
+    ),
+  );
+  expect(currentNotice()?.resume).toBeUndefined();
+  expect(
+    panel.querySelector<HTMLButtonElement>("#drive-disconnect")!.hidden,
+  ).toBe(false);
+  synchronizeAll.mockResolvedValueOnce({ changed: false, conflicts: 0 });
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(currentNotice()).toBeUndefined());
 
   hidden = true;
   document.dispatchEvent(new Event("visibilitychange"));
@@ -428,4 +457,250 @@ it("keeps confirmed local progress visible while disconnected, resumes in one ge
   window.dispatchEvent(new Event("focus"));
   expect(notify).toHaveBeenLastCalledWith();
   await controller.settleForUpdate();
+});
+
+async function connectedSyncFixture() {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    page,
+    "text/html",
+  ).body.innerHTML;
+  await bindDriveAccount("test-account");
+  await setDriveEnabled(true);
+  let visible = false;
+  let online = true;
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  vi.spyOn(document, "hidden", "get").mockImplementation(() => !visible);
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  const requestLock = vi.fn(
+    (
+      _name: string,
+      _options: LockOptions,
+      callback: (lock: object) => Promise<void>,
+    ) => callback({}),
+  );
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: { request: requestLock },
+  });
+  connect.mockResolvedValue({ accountId: "test-account" });
+  const requestAccessToken = vi.fn();
+  vi.stubGlobal("google", {
+    accounts: {
+      oauth2: {
+        initTokenClient: (configuration: {
+          callback: (credential: unknown) => void;
+        }) => ({
+          requestAccessToken() {
+            requestAccessToken();
+            configuration.callback({
+              access_token: "synthetic-token",
+              expires_in: 3_600,
+              scope: "https://www.googleapis.com/auth/drive.file",
+            });
+          },
+        }),
+      },
+    },
+  });
+  const panel = document.querySelector<HTMLDetailsElement>("#drive-panel")!;
+  const connectButton =
+    panel.querySelector<HTMLButtonElement>("#drive-connect")!;
+  const status = panel.querySelector<HTMLElement>("#drive-status")!;
+  const activity = vi.fn<(activity?: DriveSyncActivity) => void>();
+  const refresh = vi.fn();
+  const notify = vi.fn<(notice?: DrivePanelNotice) => void>();
+  const controller = startDriveController(
+    panel,
+    "synthetic-client",
+    refresh,
+    notify,
+    activity,
+  );
+  await vi.waitFor(() => expect(connectButton.disabled).toBe(false));
+  connectButton.click();
+  await vi.waitFor(() =>
+    expect(status.textContent).toBe("Connecté à Google Drive."),
+  );
+  visible = true;
+  return {
+    controller,
+    panel,
+    status,
+    activity,
+    refresh,
+    notify,
+    requestAccessToken,
+    requestLock,
+    expireCredential() {
+      now += 3_600_001;
+    },
+    goOffline() {
+      online = false;
+      window.dispatchEvent(new Event("offline"));
+    },
+  };
+}
+
+interface SyncFixtureOptions {
+  localChanged: () => void;
+  downloadActivity: (active: boolean) => void;
+  editionInstalled: () => void;
+}
+
+it("updates the activity and catalogue before the automatic exchange is complete", async () => {
+  let options!: SyncFixtureOptions;
+  let complete!: (result: { changed: boolean; conflicts: number }) => void;
+  synchronizeAll.mockImplementation(
+    (_connection, callbacks: SyncFixtureOptions) => {
+      options = callbacks;
+      return new Promise((resolve) => {
+        complete = resolve;
+      });
+    },
+  );
+  const { controller, activity, refresh, status } =
+    await connectedSyncFixture();
+  try {
+    controller.refreshLocal();
+    await vi.waitFor(() => expect(synchronizeAll).toHaveBeenCalledOnce());
+    expect(activity).toHaveBeenLastCalledWith("synchronizing");
+    options.downloadActivity(true);
+    expect(activity).toHaveBeenLastCalledWith("downloading");
+    options.localChanged();
+    options.editionInstalled();
+    expect(refresh).toHaveBeenCalledOnce();
+    options.downloadActivity(false);
+    expect(activity).toHaveBeenLastCalledWith("synchronizing");
+    complete({ changed: true, conflicts: 0 });
+    await vi.waitFor(() =>
+      expect(activity).toHaveBeenLastCalledWith(undefined),
+    );
+    expect(status.textContent).toBe(
+      "Bibliothèque et progression synchronisées.",
+    );
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    complete?.({ changed: false, conflicts: 0 });
+    await controller.settleForUpdate();
+  }
+});
+
+it("starts an immediate manual exchange and queues behind another tab with one request", async () => {
+  let releaseLock: (() => void) | undefined;
+  let complete!: (result: { changed: boolean; conflicts: number }) => void;
+  synchronizeAll.mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+  );
+  const { controller, panel, activity, requestAccessToken, requestLock } =
+    await connectedSyncFixture();
+  requestLock.mockImplementationOnce(
+    (_name, _options, callback) =>
+      new Promise((resolve) => {
+        releaseLock = () => {
+          releaseLock = undefined;
+          resolve(callback({}));
+        };
+      }),
+  );
+  const button = panel.querySelector<HTMLButtonElement>("#drive-sync-now")!;
+  try {
+    controller.refreshLocal();
+    expect(requestLock).not.toHaveBeenCalled();
+    expect(button.hidden).toBe(false);
+    button.click();
+    expect(requestLock).toHaveBeenCalledExactlyOnceWith(
+      "blacture-drive",
+      { signal: expect.any(AbortSignal) },
+      expect.any(Function),
+    );
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.click();
+    expect(requestLock).toHaveBeenCalledOnce();
+    expect(synchronizeAll).not.toHaveBeenCalled();
+    releaseLock!();
+    await vi.waitFor(() => expect(synchronizeAll).toHaveBeenCalledOnce());
+    expect(requestAccessToken).toHaveBeenCalledOnce();
+    expect(activity).toHaveBeenLastCalledWith("synchronizing");
+    complete({ changed: false, conflicts: 0 });
+    await vi.waitFor(() =>
+      expect(button.hasAttribute("aria-disabled")).toBe(false),
+    );
+    expect(activity).toHaveBeenLastCalledWith(undefined);
+    expect(requestLock).toHaveBeenCalledOnce();
+  } finally {
+    releaseLock?.();
+    complete?.({ changed: false, conflicts: 0 });
+    await controller.settleForUpdate();
+  }
+});
+
+it.each(["offline", "failure"] as const)(
+  "clears activity when a manual exchange ends through %s",
+  async (reason) => {
+    let rejectExchange!: (reason: unknown) => void;
+    synchronizeAll.mockImplementation(
+      ({ auth }: { auth: DriveAuthorization }) =>
+        new Promise((_resolve, reject) => {
+          rejectExchange = reject;
+          auth.signal?.addEventListener(
+            "abort",
+            () => reject(auth.signal?.reason),
+            { once: true },
+          );
+        }),
+    );
+    const { controller, panel, activity, notify, goOffline } =
+      await connectedSyncFixture();
+    const button = panel.querySelector<HTMLButtonElement>("#drive-sync-now")!;
+    try {
+      button.click();
+      await vi.waitFor(() => expect(synchronizeAll).toHaveBeenCalledOnce());
+      expect(activity).toHaveBeenLastCalledWith("synchronizing");
+      if (reason === "offline") goOffline();
+      else rejectExchange(new Error("synthetic failure"));
+      await vi.waitFor(() =>
+        expect(activity).toHaveBeenLastCalledWith(undefined),
+      );
+      expect(notify.mock.lastCall?.[0]?.message).toMatch(
+        reason === "offline" ? /Hors ligne/u : /Synchronisation impossible/u,
+      );
+      expect(button.disabled).toBe(reason === "offline");
+    } finally {
+      await controller.settleForUpdate();
+    }
+  },
+);
+
+it("keeps authorization explicit when the token expires before a manual exchange", async () => {
+  const {
+    controller,
+    panel,
+    activity,
+    notify,
+    requestAccessToken,
+    requestLock,
+    expireCredential,
+  } = await connectedSyncFixture();
+  const button = panel.querySelector<HTMLButtonElement>("#drive-sync-now")!;
+  try {
+    expireCredential();
+    button.click();
+    expect(synchronizeAll).not.toHaveBeenCalled();
+    expect(requestLock).not.toHaveBeenCalled();
+    expect(requestAccessToken).toHaveBeenCalledOnce();
+    expect(activity).not.toHaveBeenCalled();
+    expect(button.hidden).toBe(true);
+    expect(notify.mock.lastCall?.[0]?.message).toContain(
+      "Reprenez la connexion",
+    );
+    expect(panel.querySelector("#drive-connect")?.textContent).toContain(
+      "Reprendre la connexion",
+    );
+  } finally {
+    await controller.settleForUpdate();
+  }
 });

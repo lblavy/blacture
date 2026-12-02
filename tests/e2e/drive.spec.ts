@@ -81,6 +81,7 @@ function googleFixture(origin: string) {
   const pending = new Map<string, Descriptor>();
   let nextId = 0;
   let expire = false;
+  let resourceDownload: Promise<void> | undefined;
   const headers = {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
@@ -128,6 +129,19 @@ function googleFixture(origin: string) {
     return route.fulfill({ headers, json: describe({ metadata, body }) });
   }
 
+  async function respondWithFile(route: Route, url: URL) {
+    const file = files.get(url.pathname.split("/").at(-1) ?? "");
+    if (!file) return route.fulfill({ headers, status: 404 });
+    if (url.searchParams.get("alt") !== "media")
+      return route.fulfill({ headers, json: describe(file) });
+    if (file.metadata.appProperties.kind === "resource") await resourceDownload;
+    return route.fulfill({
+      headers,
+      body: file.body,
+      contentType: "application/octet-stream",
+    });
+  }
+
   async function handle(route: Route) {
     const request = route.request();
     const url = new URL(request.url());
@@ -154,15 +168,7 @@ function googleFixture(origin: string) {
         headers,
         json: { files: [...files.values()].map(describe) },
       });
-    const file = files.get(url.pathname.split("/").at(-1) ?? "");
-    if (!file) return route.fulfill({ headers, status: 404 });
-    return url.searchParams.get("alt") === "media"
-      ? route.fulfill({
-          headers,
-          body: file.body,
-          contentType: "application/octet-stream",
-        })
-      : route.fulfill({ headers, json: describe(file) });
+    return respondWithFile(route, url);
   }
   async function attach(context: BrowserContext) {
     await context.route("**/*", async (route) => {
@@ -179,6 +185,16 @@ function googleFixture(origin: string) {
   }
   return {
     attach,
+    pauseResourceDownloads() {
+      let release!: () => void;
+      resourceDownload = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        resourceDownload = undefined;
+        release();
+      };
+    },
     expireNextProgressUpload() {
       expire = true;
     },
@@ -368,6 +384,10 @@ async function resumePendingProgress(page: Page) {
       "Bibliothèque et progression synchronisées.",
   );
   await button.waitFor({ state: "hidden" });
+  await notices
+    .locator(".notification-item > h3")
+    .filter({ hasText: /^Google Drive$/u })
+    .waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() =>
       Reflect.get(window, "driveAuthorizationRequests"),
@@ -586,6 +606,101 @@ async function withDriveFixture(
   }
 }
 
+test("Chrome starts a manual sync and shows each book before the remaining downloads finish", async () => {
+  await withDriveFixture(async (browser, origin, google) => {
+    const [receiver, publisher] = await Promise.all([
+      browser.newContext({
+        viewport: { width: 320, height: 640 },
+        serviceWorkers: "block",
+      }),
+      browser.newContext({ serviceWorkers: "block" }),
+    ]);
+    await google.attach(receiver);
+    await google.attach(publisher);
+    const receiving = await receiver.newPage();
+    const publishing = await publisher.newPage();
+    receiving.setDefaultTimeout(10_000);
+    publishing.setDefaultTimeout(10_000);
+    await receiving.goto(origin);
+    await connect(receiving);
+    const drive = await openDriveSettings(receiving);
+    await receiving.clock.install();
+    await receiving.clock.pauseAt(new Date(Date.now() + 500));
+
+    const first = "Bergerie synthétique";
+    const second = "Galerie synthétique";
+    const image =
+      "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
+    await publishing.goto(origin);
+    for (const [title, body] of [
+      [first, "Un premier texte à recevoir."],
+      [second, `![Image synthétique](data:image/png;base64,${image})`],
+    ] as const) {
+      await chooseImport(publishing, {
+        name: `${title}.md`,
+        mimeType: "text/markdown",
+        buffer: Buffer.from(`# ${title}\n\n${body}`),
+      });
+      await bookOpener(publishing, title).waitFor();
+    }
+    await connect(publishing);
+    assert.equal(google.editions(), 2);
+
+    const release = google.pauseResourceDownloads();
+    try {
+      await receiving.bringToFront();
+      const syncNow = drive.getByRole("button", {
+        name: "Synchroniser maintenant",
+      });
+      await syncNow.waitFor({ timeout: 2_000 });
+      assert.equal(await syncNow.isEnabled(), true);
+      await syncNow.evaluate((button: HTMLButtonElement) => {
+        button.focus();
+        button.click();
+      });
+      await receiving.clock.resume();
+      await drive
+        .locator("#drive-status")
+        .getByText(/récupération de l’ouvrage/iu)
+        .waitFor();
+      assert.equal(await syncNow.isDisabled(), true);
+      assert.equal(
+        await syncNow.evaluate((button) => button === document.activeElement),
+        true,
+      );
+      await closeSettings(receiving);
+      const activity = receiving.locator("#drive-sync-activity");
+      await activity.getByText(/récupération de l’ouvrage/iu).waitFor();
+      assert.equal(
+        await receiving
+          .locator("#notification-list")
+          .getByText(/synchronisation en cours|récupération de l’ouvrage/iu)
+          .count(),
+        0,
+      );
+      await bookOpener(receiving, first).waitFor();
+      assert.equal(await bookOpener(receiving, second).isVisible(), false);
+      assert.equal(
+        await receiving.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        true,
+      );
+    } finally {
+      release();
+    }
+    await bookOpener(receiving, second).waitFor();
+    await receiving
+      .locator("#drive-sync-activity")
+      .waitFor({ state: "hidden" });
+    const settings = await openDriveSettings(receiving);
+    await settings
+      .getByRole("button", { name: "Synchroniser maintenant" })
+      .and(settings.locator('button:enabled:not([aria-disabled="true"])'))
+      .waitFor();
+  });
+});
+
 test(
   "Chrome synchronizes its library, offline progression and bookmark deletions across two profiles",
   { timeout: 60_000 },
@@ -729,6 +844,25 @@ test(
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
       await page.goto(origin);
+      await page.waitForLoadState("networkidle");
+      assert.equal(
+        await page.evaluate(() => Reflect.has(window, "google")),
+        false,
+      );
+      const settings = await openSettings(page);
+      const panel = settings.locator("#drive-panel");
+      await panel.waitFor();
+      assert.equal(
+        await panel.evaluate((element: HTMLDetailsElement) => element.open),
+        true,
+      );
+      await panel.locator("summary").click();
+      await closeSettings(page);
+      await openSettings(page);
+      assert.equal(
+        await panel.evaluate((element: HTMLDetailsElement) => element.open),
+        false,
+      );
       const initial = await openDriveSettings(page);
       await initial
         .getByRole("button", { name: "Connecter Google Drive", exact: true })

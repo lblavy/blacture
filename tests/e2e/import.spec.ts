@@ -443,6 +443,7 @@ test("Chrome dismisses settings by keyboard, close button and backdrop on wide a
   const panel = page.getByRole("dialog", { name: "Paramètres" });
   await page.keyboard.press("Enter");
   await panel.waitFor();
+  await panel.getByText(/^Version \d+\.\d+(?:\.\d+)?$/u).waitFor();
   assert.equal(
     await panel.getByText("Stockage local", { exact: true }).count(),
     0,

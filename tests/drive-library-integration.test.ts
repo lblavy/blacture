@@ -11,6 +11,8 @@ import {
   type ReadingSample,
 } from "../src/domain/progress";
 import { importMarkdown } from "../src/import";
+import { writeExplicitImport } from "../src/import/readd-book";
+import type { ImportedBook } from "../src/import/types";
 import {
   addBookmark,
   deleteBookEverywhere,
@@ -35,7 +37,10 @@ import {
   saveEdition,
   updateProgress,
 } from "../src/storage";
-import { createDriveLibrary } from "../src/sync/drive-library";
+import {
+  createDriveLibrary,
+  DriveEditionRenderConflict,
+} from "../src/sync/drive-library";
 import { createDriveTransport } from "../src/sync/drive-transport";
 import { encodeEditionPackage } from "../src/sync/edition-package";
 
@@ -78,6 +83,19 @@ const libraryScope = createHash("sha256")
   .update(JSON.stringify(["library-state", 1]))
   .digest("hex");
 
+function rerendered(book: ImportedBook): ImportedBook {
+  return {
+    ...book,
+    fragments: book.fragments.map((fragment) => ({
+      ...fragment,
+      html: fragment.html.replace(
+        "Chercher les étoiles",
+        "Compter les étoiles",
+      ),
+    })),
+  };
+}
+
 interface FixtureDescriptor {
   id: string;
   name: string;
@@ -116,11 +134,16 @@ function fixtureDrive() {
     loseProgressAcknowledgment: false,
     corruptResource: false,
     corruptProgress: false,
+    corruptNextEditionDownload: false,
     unknownProgressUnit: false,
     legacyRevisionMetadata: false,
     unknownRevisionIds: new Set<string>(),
   };
-  const counters = { reservations: 0, publications: [] as string[] };
+  const counters = {
+    reservations: 0,
+    publications: [] as string[],
+    editionDownloads: 0,
+  };
 
   function beginUpload(account: string, init: RequestInit | undefined) {
     const descriptor = JSON.parse(String(init?.body)) as FixtureDescriptor;
@@ -233,7 +256,16 @@ function fixtureDrive() {
       body[0] = 0;
     const range = new Headers(init?.headers).get("Range");
     if (range) return readBodyPrefix(body, range);
+    countDownload(kind, body);
     return new Response(body);
+  }
+
+  function countDownload(kind: string, body: Uint8Array) {
+    if (kind !== "edition") return;
+    counters.editionDownloads++;
+    if (!faults.corruptNextEditionDownload) return;
+    faults.corruptNextEditionDownload = false;
+    body[0] = 0;
   }
 
   function readBodyPrefix(body: Uint8Array<ArrayBuffer>, range: string) {
@@ -308,7 +340,31 @@ function fixtureDrive() {
     counters,
     faults,
     addSharedDeletion,
+    addEditionVariant(book: ImportedBook, name = book.title) {
+      const id = `fixture-file-${++counters.reservations}`;
+      const body = new TextEncoder().encode(encodeEditionPackage(book));
+      files.set(id, {
+        account: primaryAccount,
+        body,
+        descriptor: {
+          id,
+          name,
+          size: String(body.byteLength),
+          appProperties: {
+            blacture: "1",
+            kind: "edition",
+            edition: createHash("sha256")
+              .update(JSON.stringify([book.workId, book.editionId]))
+              .digest("hex"),
+            digest: createHash("sha256").update(body).digest("hex"),
+          },
+        },
+      });
+    },
     removeFile: (id: string) => files.delete(id),
+    addDeclaredPredecessor(id: string) {
+      files.get(id)!.descriptor.appProperties.predecessor = "c".repeat(64);
+    },
     editions: () =>
       [...files.values()]
         .filter(({ descriptor }) => descriptor.appProperties.kind === "edition")
@@ -316,6 +372,12 @@ function fixtureDrive() {
           id: descriptor.id,
           hash: createHash("sha256").update(body).digest("hex"),
         })),
+    resourceIds: () =>
+      [...files.values()]
+        .filter(
+          ({ descriptor }) => descriptor.appProperties.kind === "resource",
+        )
+        .map(({ descriptor }) => descriptor.id),
   };
 }
 
@@ -689,6 +751,384 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
     }
   });
 
+  it.each([false, true])(
+    "signale le premier ouvrage pendant la récupération du second (image corrompue %s)",
+    async (corruptResource) => {
+      const fixture = fixtureDrive();
+      const publisher = fixture.createLibrary();
+      const publishing = await publisher.connect(tokens.primary);
+      const plain = "# Plaine\n\nUne nouvelle parcelle.";
+      const slow = await saveEdition(
+        await importMarkdown(corruptResource ? manuscript : plain),
+      );
+      await publisher.synchronizeAll(publishing);
+      const fast = await saveEdition(
+        await importMarkdown(corruptResource ? plain : manuscript),
+      );
+      await publisher.synchronizeAll(publishing);
+
+      useReplica(new IDBFactory());
+      const receiver = fixture.createLibrary();
+      const receiving = await receiver.connect(tokens.primary);
+      const downloadStarted = transferBarrier();
+      const continueDownload = transferBarrier();
+      const normalFetch = fixture.http.getMockImplementation()!;
+      const blockedId = corruptResource
+        ? fixture.resourceIds()[0]!
+        : fixture.editions()[0]!.id;
+      const blockedPath = `${resourcePath}/${blockedId}`;
+      fixture.faults.corruptResource = corruptResource;
+      fixture.http.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.pathname === blockedPath && url.searchParams.has("alt")) {
+          downloadStarted.release();
+          await continueDownload.promise;
+        }
+        return normalFetch(input, init);
+      });
+
+      const activity: (boolean | "installed")[] = [];
+      const options = {
+        localChanged: vi.fn(),
+        downloadActivity: (active: boolean) => activity.push(active),
+        editionInstalled: () => activity.push("installed"),
+      };
+      const receivingBooks = receiver.synchronizeAll(receiving, options);
+      try {
+        await Promise.race([
+          downloadStarted.promise,
+          receivingBooks.then(() => {
+            throw new Error("Le second téléchargement doit rester en cours.");
+          }),
+        ]);
+        expect((await listBooks()).map(({ key }) => key)).toEqual([fast.key]);
+        expect([...activity]).toEqual([true, false, "installed", true]);
+      } finally {
+        continueDownload.release();
+        await receivingBooks;
+      }
+
+      const result = await receivingBooks;
+      expect(Boolean(result.failure)).toBe(corruptResource);
+      expect(activity.slice(4)).toEqual(
+        corruptResource ? [false] : [false, "installed"],
+      );
+      expect(Boolean(await readManifest(slow.key))).toBe(!corruptResource);
+      expect(options.localChanged).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("conserve une édition locale malgré un conflit de rendu et récupère les ouvrages indépendants dans les deux sens", async () => {
+    const windows = new IDBFactory();
+    const android = new IDBFactory();
+    const fixture = fixtureDrive();
+    const original = await importMarkdown(manuscript);
+
+    useReplica(android);
+    const androidLibrary = fixture.createLibrary();
+    const androidConnection = await androidLibrary.connect(tokens.primary);
+    const androidCopy = await saveEdition(original);
+    const sources = await saveEdition(
+      await importMarkdown("# Sources fictives\n\nUne liste de sources."),
+    );
+    await androidLibrary.synchronizeAll(androidConnection);
+
+    useReplica(windows);
+    const windowsLibrary = fixture.createLibrary();
+    const windowsConnection = await windowsLibrary.connect(tokens.primary);
+    const windowsCopy = await saveEdition(rerendered(original));
+    const newBook = await saveEdition(
+      await importMarkdown("# Fougères\n\nUne fougère pousse près du mur."),
+    );
+    await consultBook(newBook.key);
+    const last = (await readProgress(newBook.key)).last;
+    expect(last).toBeDefined();
+    expect(windowsCopy.key).toBe(androidCopy.key);
+    const result = await windowsLibrary.synchronizeAll(windowsConnection);
+    expect(result.failure).toBeInstanceOf(DriveEditionRenderConflict);
+    expect(result.failure).toMatchObject({
+      message: expect.stringContaining("autre rendu"),
+      title: windowsCopy.title,
+    });
+    const sharedKeys = [windowsCopy.key, sources.key, newBook.key].sort();
+    expect((await listBooks()).map(({ key }) => key).sort()).toEqual(
+      sharedKeys,
+    );
+
+    useReplica(android);
+    expect(
+      await androidLibrary.synchronizeAll(androidConnection),
+    ).toMatchObject({ changed: true });
+    expect((await listBooks()).map(({ key }) => key).sort()).toEqual(
+      sharedKeys,
+    );
+    expect((await readProgress(newBook.key)).last).toEqual(last);
+
+    await androidLibrary.synchronizeAll(androidConnection);
+    useReplica(windows);
+    await windowsLibrary.synchronizeAll(windowsConnection);
+    expect((await listBooks()).map(({ key }) => key).sort()).toEqual(
+      sharedKeys,
+    );
+    expect((await readProgress(newBook.key)).last).toEqual(last);
+    expect((await readManifest(windowsCopy.key))?.title).toBe(
+      windowsCopy.title,
+    );
+  });
+
+  it("reconnaît la même édition malgré des titres et diagnostics différents", async () => {
+    const fixture = fixtureDrive();
+    const original = await importMarkdown(manuscript);
+    const android = fixture.createLibrary();
+    await saveEdition(original);
+    await android.synchronizeAll(await android.connect(tokens.primary));
+
+    useReplica(new IDBFactory());
+    const windows = fixture.createLibrary();
+    const connection = await windows.connect(tokens.primary);
+    const local = await saveEdition({
+      ...original,
+      title: "Autre titre de classement",
+      diagnostics: [{ code: "archive", severity: "warning", count: 1 }],
+    });
+    expect(await windows.synchronizeAll(connection)).toEqual({
+      changed: false,
+      conflicts: 0,
+    });
+    expect(fixture.editions()).toHaveLength(1);
+    expect(await listBooks()).toEqual([local]);
+  });
+
+  it("installe une seule variante de métadonnées et réutilise la preuve lors de l’échange suivant", async () => {
+    const fixture = fixtureDrive();
+    const original = await importMarkdown(manuscript);
+    const publisher = fixture.createLibrary();
+    const local = await saveEdition(original);
+    await publisher.synchronizeAll(await publisher.connect(tokens.primary));
+    fixture.addEditionVariant({
+      ...original,
+      title: "Variante du titre affiché",
+    });
+
+    useReplica(new IDBFactory());
+    const client = fixture.createLibrary();
+    const connection = await client.connect(tokens.primary);
+    expect(await client.synchronizeAll(connection)).toEqual({
+      changed: true,
+      conflicts: 0,
+    });
+    expect((await listBooks()).map(({ key }) => key)).toEqual([local.key]);
+    expect(fixture.editions()).toHaveLength(2);
+    const requests = fixture.counters.editionDownloads;
+    expect(await client.synchronizeAll(connection)).toEqual({
+      changed: false,
+      conflicts: 0,
+    });
+    expect(fixture.counters.editionDownloads).toBe(requests);
+
+    fixture.addDeclaredPredecessor(fixture.editions()[1]!.id);
+    const changedMetadata = await client.synchronizeAll(connection);
+    expect(changedMetadata.failure).toMatchObject({
+      message: expect.stringContaining("références de révision"),
+    });
+    expect(fixture.counters.editionDownloads).toBe(requests);
+  });
+
+  it("ne déduplique pas des variantes distantes au rendu différent", async () => {
+    const fixture = fixtureDrive();
+    const original = await importMarkdown(manuscript);
+    fixture.addEditionVariant(original);
+    fixture.addEditionVariant(rerendered(original));
+    const client = fixture.createLibrary();
+    const result = await client.synchronizeAll(
+      await client.connect(tokens.primary),
+    );
+    expect(result.conflicts).toBe(1);
+    expect(await listBooks()).toHaveLength(0);
+    expect(fixture.editions()).toHaveLength(2);
+  });
+
+  it("conserve le conflit lorsque les variantes distantes équivalentes diffèrent du rendu local suivi", async () => {
+    const fixture = fixtureDrive();
+    const localReplica = new IDBFactory();
+    useReplica(localReplica);
+    const original = await importMarkdown(manuscript);
+    const client = fixture.createLibrary();
+    const connection = await client.connect(tokens.primary);
+    const local = await saveEdition(original);
+    await client.synchronizeAll(connection);
+    fixture.removeFile(fixture.editions()[0]!.id);
+    const different = rerendered(original);
+    fixture.addEditionVariant(different);
+    fixture.addEditionVariant({
+      ...different,
+      title: "Variante du titre affiché",
+    });
+
+    useReplica(new IDBFactory());
+    await saveEdition(different);
+    const updated = await replaceEdition(
+      local.key,
+      await importMarkdown(correctedManuscript),
+    );
+    const successor = await exportEdition(updated.key);
+    fixture.addEditionVariant(
+      successor,
+      `${successor.title} · édition mise à jour`,
+    );
+
+    useReplica(localReplica);
+    const result = await client.synchronizeAll(connection);
+    expect(result.failure).toBeInstanceOf(DriveEditionRenderConflict);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([local.key]);
+    expect(encodeEditionPackage(await exportEdition(local.key))).toBe(
+      encodeEditionPackage(original),
+    );
+    expect(fixture.editions()).toHaveLength(3);
+  });
+
+  it("retrouve la filiation de deux variantes héritées dont les métadonnées Drive sont absentes", async () => {
+    const fixture = fixtureDrive();
+    const publisher = fixture.createLibrary();
+    const plain = "# Herbier\n\nLa mousse recouvre la pierre.";
+    const old = await saveEdition(await importMarkdown(plain));
+    await publisher.synchronizeAll(await publisher.connect(tokens.primary));
+    const updated = await replaceEdition(
+      old.key,
+      await importMarkdown(
+        `${plain}\n\n## Rivage\n\nLe sentier descend vers l’eau.`,
+      ),
+    );
+    const successor = await exportEdition(updated.key);
+    fixture.addEditionVariant(successor);
+    fixture.addEditionVariant({
+      ...successor,
+      title: "Variante du titre affiché",
+    });
+
+    useReplica(new IDBFactory());
+    const client = fixture.createLibrary();
+    const result = await client.synchronizeAll(
+      await client.connect(tokens.primary),
+    );
+    expect(result).toEqual({ changed: true, conflicts: 0 });
+    expect((await listBooks()).map(({ key }) => key)).toEqual([updated.key]);
+  });
+
+  it.each([false, true])(
+    "préserve le local si la comparaison de rendu échoue avant le verdict (suivi existant : %s)",
+    async (tracked) => {
+      const fixture = fixtureDrive();
+      const localReplica = new IDBFactory();
+      useReplica(localReplica);
+      const plain = "# Herbier\n\nLa mousse recouvre la pierre.";
+      const original = await importMarkdown(plain);
+      const local = await saveEdition(original);
+      const client = fixture.createLibrary();
+      const connection = await client.connect(tokens.primary);
+      if (tracked) await client.synchronizeAll(connection);
+      fixture.addEditionVariant({
+        ...original,
+        title: "Variante du titre affiché",
+      });
+
+      useReplica(new IDBFactory());
+      await saveEdition(original);
+      const revised = await replaceEdition(
+        local.key,
+        await importMarkdown(
+          `${plain}\n\n## Rivage\n\nLe sentier descend vers l’eau.`,
+        ),
+      );
+      const successor = await exportEdition(revised.key);
+      fixture.addEditionVariant(
+        successor,
+        `${successor.title} · édition mise à jour`,
+      );
+      const independent = await importMarkdown(
+        "# Forêt\n\nLe sous-bois s’épaissit.",
+      );
+      fixture.addEditionVariant(independent);
+
+      useReplica(localReplica);
+      fixture.faults.corruptNextEditionDownload = true;
+      const result = await client.synchronizeAll(connection);
+      expect(result.failure).toMatchObject({
+        message: "L’empreinte du fichier Drive ne correspond pas.",
+      });
+      expect(await readManifest(local.key)).toBeDefined();
+      expect(await readManifest(revised.key)).toBeUndefined();
+      expect(await listBooks()).toHaveLength(2);
+    },
+  );
+
+  it("continue une révision fiable lorsqu’un autre ouvrage identifié échoue au téléchargement", async () => {
+    const source = new IDBFactory();
+    const target = new IDBFactory();
+    const fixture = fixtureDrive();
+    const plain = "# Herbier\n\nLa mousse recouvre la pierre.";
+    useReplica(source);
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const original = await saveEdition(await importMarkdown(plain));
+    await publisher.synchronizeAll(publishing);
+
+    useReplica(target);
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    await receiver.synchronizeAll(receiving);
+
+    useReplica(source);
+    const withMissingImage = await saveEdition(
+      await importMarkdown(manuscript),
+    );
+    const revised = await replaceEdition(
+      original.key,
+      await importMarkdown(
+        `${plain}\n\n## Rivage\n\nLe sentier descend vers l’eau.`,
+      ),
+    );
+    await publisher.synchronizeAll(publishing);
+
+    useReplica(target);
+    fixture.faults.corruptResource = true;
+    const result = await receiver.synchronizeAll(receiving);
+    expect(result.failure).toBeDefined();
+    expect(result.conflicts).toBe(0);
+    expect((await listBooks()).map(({ key }) => key)).toEqual([revised.key]);
+    expect(await readManifest(withMissingImage.key)).toBeUndefined();
+  });
+
+  it("applique une ancienne suppression partagée à la réimportation faite avant le premier échange", async () => {
+    const fixture = fixtureDrive();
+    const book = await importMarkdown(manuscript);
+    fixture.addSharedDeletion(book.workId);
+    const library = fixture.createLibrary();
+    const connection = await library.connect(tokens.primary);
+    const imported = await saveEdition(book);
+    expect(await listBooks()).toEqual([imported]);
+
+    await library.synchronizeAll(connection);
+    expect(await listBooks()).toHaveLength(0);
+    expect(await readLibraryChanges()).toEqual({
+      pending: [],
+      records: [{ kind: "delete", workId: book.workId }],
+    });
+    expect(fixture.counters.publications).not.toContain("edition");
+
+    const restored = await writeExplicitImport(
+      book,
+      (candidate) => saveEdition(candidate),
+      new AbortController().signal,
+    );
+    expect(restored.key).not.toBe(imported.key);
+    await library.synchronizeAll(connection);
+    useReplica(new IDBFactory());
+    const receiver = fixture.createLibrary();
+    await receiver.synchronizeAll(await receiver.connect(tokens.primary));
+    expect(await listBooks()).toEqual([restored]);
+  });
+
   it("conserve le suivi de l’édition reçue lorsque la lecture du journal échoue", async () => {
     const fixture = fixtureDrive();
     const publisher = fixture.createLibrary();
@@ -710,6 +1150,7 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
 
     fixture.faults.corruptProgress = false;
     expect((await receiver.synchronizeAll(receiving)).failure).toBeDefined();
+    expect((await listBooks()).map(({ key }) => key)).toEqual([book.key]);
     expect(fixture.editions()).toHaveLength(0);
     expect(
       fixture.counters.publications.filter((kind) => kind === "edition"),

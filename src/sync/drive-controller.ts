@@ -8,6 +8,7 @@ import {
 } from "../storage";
 import {
   createDriveLibrary,
+  DriveEditionRenderConflict,
   type ConnectedDrive,
   type DriveReplacementReview,
 } from "./drive-library";
@@ -15,6 +16,7 @@ import {
   mountDrivePanel,
   type DrivePanelNotice,
   type DrivePanelResult,
+  type DriveSyncActivity,
 } from "./drive-panel";
 import { createDriveSession } from "./drive-session";
 import { DriveHttpError } from "./drive-transport";
@@ -43,10 +45,6 @@ const knownErrors = new Map([
     "Ce profil est associé à un autre compte Drive. Choisissez le compte associé.",
   ],
   [
-    "Cette édition est déjà présente dans Drive avec un autre rendu.",
-    "Cette édition a un autre rendu sur Drive. Les copies sont conservées.",
-  ],
-  [
     "Une autre édition de cet ouvrage est déjà présente dans la bibliothèque.",
     conflictMessage,
   ],
@@ -61,6 +59,8 @@ const knownErrors = new Map([
 ]);
 
 function failure(error: unknown): string {
+  if (error instanceof DriveEditionRenderConflict)
+    return `Conflit de rendu pour « ${error.title} ». Drive est connecté et les copies sont conservées.`;
   if (error instanceof DriveHttpError) {
     if (error.status === 403)
       return "Google Drive refuse l’accès ou le quota est atteint. Les données locales sont conservées.";
@@ -78,6 +78,7 @@ export function startDriveController(
   clientId: string,
   refreshCatalog: () => void,
   notify?: (notice?: DrivePanelNotice) => void,
+  onSyncActivity?: (activity?: DriveSyncActivity) => void,
 ) {
   const session = createDriveSession(clientId);
   const library = createDriveLibrary();
@@ -99,6 +100,7 @@ export function startDriveController(
   let repeatPendingCheck = false;
   let background:
     { controller: AbortController; task: Promise<void> } | undefined;
+  let syncActivity: DriveSyncActivity | undefined;
   let replacementReview: DriveReplacementReview | undefined;
   let approvedReview: DriveReplacementReview | undefined;
   const preferences =
@@ -126,7 +128,7 @@ export function startDriveController(
     approvedReview = undefined;
     queued = false;
     clearTimer();
-    background?.controller.abort();
+    abortExchange();
   }
 
   function disableSync() {
@@ -353,6 +355,7 @@ export function startDriveController(
       authorize,
       disconnect,
       review,
+      synchronizeNow: () => run(true),
     },
     notify,
   );
@@ -385,10 +388,22 @@ export function startDriveController(
       });
   }
 
-  async function synchronize(signal: AbortSignal) {
+  function setSyncActivity(activity?: DriveSyncActivity) {
+    if (activity === syncActivity) return;
+    syncActivity = activity;
+    panel.setSyncActivity(activity);
+    onSyncActivity?.(activity);
+  }
+
+  function abortExchange() {
+    background?.controller.abort();
+    setSyncActivity();
+  }
+
+  async function synchronize(signal: AbortSignal, manual: boolean) {
     await navigator.locks.request(
       lockName,
-      { ifAvailable: true },
+      manual ? { signal } : { ifAvailable: true },
       async (lock) => {
         if (!lock || signal.aborted) return;
         if (!(await readDriveEnablement()).enabled) {
@@ -404,7 +419,7 @@ export function startDriveController(
         }
         const reviewed = approvedReview;
         approvedReview = undefined;
-        panel.reportActivity("Synchronisation de la bibliothèque…");
+        setSyncActivity("synchronizing");
         let changed = false;
         try {
           const result = await library.synchronizeAll(current, {
@@ -414,6 +429,11 @@ export function startDriveController(
             localChanged() {
               changed = true;
             },
+            downloadActivity(active) {
+              if (!signal.aborted)
+                setSyncActivity(active ? "downloading" : "synchronizing");
+            },
+            editionInstalled: refreshCatalog,
           });
           if (!signal.aborted) showResult(result);
         } finally {
@@ -424,20 +444,29 @@ export function startDriveController(
     );
   }
 
-  function run() {
-    timer = undefined;
-    if (
-      frozen ||
-      !accountId ||
-      background ||
-      !navigator.onLine ||
-      document.hidden
-    )
+  function canRun() {
+    return (
+      !frozen &&
+      accountId !== undefined &&
+      !background &&
+      navigator.onLine &&
+      !document.hidden
+    );
+  }
+
+  function run(manual = false) {
+    if (!manual) timer = undefined;
+    if (!canRun()) return;
+    if (manual) clearTimer();
+    if (!session.active()) {
+      panel.report(reconnect());
+      refreshPendingProgress();
       return;
+    }
     queued = false;
     const controller = new AbortController();
     const { signal } = controller;
-    const task = synchronize(signal)
+    const task = synchronize(signal, manual)
       .catch((error: unknown) => {
         if (signal.aborted) return;
         if (error instanceof DriveHttpError && error.status === 401) {
@@ -447,9 +476,11 @@ export function startDriveController(
       })
       .finally(() => {
         background = undefined;
+        setSyncActivity();
         if (queued) schedule();
       });
     background = { controller, task };
+    if (manual) setSyncActivity("synchronizing");
   }
 
   function schedule() {
@@ -478,7 +509,7 @@ export function startDriveController(
 
   function onOffline() {
     clearTimer();
-    background?.controller.abort();
+    abortExchange();
     panel.cancelAutomatic();
     if (accountId) reportProblem(offline);
     else if (syncEnabled) panel.report({ state: "reconnect", notice: offline });
@@ -599,7 +630,7 @@ export function startDriveController(
       frozen = true;
       panelElement.inert = true;
       clearTimer();
-      background?.controller.abort();
+      abortExchange();
       panel.cancel();
       await Promise.all([background?.task, panel.settled(), preferenceWrite]);
       return () => {

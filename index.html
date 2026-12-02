@@ -76,6 +76,7 @@
         </button>
         <p id="install-status" role="status"></p>
         <p id="offline-status" role="status"></p>
+        <span id="drive-sync-activity" role="status"></span>
         <button type="button" id="update" hidden>Mettre à jour</button>
         <button
           type="button"
@@ -221,6 +222,9 @@
               <button type="button" id="drive-connect" disabled>
                 Connecter Google Drive
               </button>
+              <button type="button" id="drive-sync-now" hidden disabled>
+                Synchroniser maintenant
+              </button>
               <button type="button" id="drive-disconnect" hidden>
                 Déconnecter Google Drive
               </button>
@@ -232,6 +236,7 @@
           </details>
         </div>
         <p id="persistence-status" role="status"></p>
+        <p id="app-version">Version __BLACTURE_VERSION__</p>
       </dialog>
       <section id="reader" class="reader" aria-labelledby="reader-title" hidden>
         <div id="reader-layout" class="reader-layout">

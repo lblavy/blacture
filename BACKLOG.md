@@ -8,12 +8,12 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B10 | Bibliothèque commune aux appareils | En validation | L | — | Élevé | Bouton et état de synchronisation à vérifier sur Android |
 
 ### Tickets terminés
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B10 | Bibliothèque commune aux appareils | Terminé | L | — | Élevé | Bibliothèque partagée et synchronisation manuelle validées sur Android |
 | B15 | Progression du contenu parcouru | Terminé | M | Élevée | Moyen | Lecture et affichage `< 1 %` validés sur la 0.6.2 |
 | B16 | Simplification des corrections de progression | Terminé | M | Élevée | Moyen | Remise à zéro Android → Windows validée, convergence vérifiée en simulation |
 | B09 | Reprise et signets dans le lecteur | Terminé | S pour la reprise, M à L pour les signets | — | — | Signets et échange Drive confirmés |
@@ -626,6 +626,8 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ## B10 — Bibliothèque commune aux appareils (F01, F11, F12)
 
+**Statut** Terminé.
+
 **Validé par le propriétaire le 30 novembre 2026.** Remplacer le retrait par appareil par une suppression confirmée sur tous les appareils. Partager l’ouvrage mis en avant dans **Dernière consultation**. Effort L, risque élevé sur les suppressions hors ligne, l’échange d’états et la reprise avec des appareils décalés. Réalisation sur le candidat B09 et checkpoint commun sur appareils réels.
 
 **Acceptation.** Après ouverture d’un ouvrage sur un appareil, les profils synchronisés mettent en tête le même ouvrage, y compris si l’ouverture reprend exactement le même passage. Après annulation de la confirmation, l’ouvrage reste disponible. Après confirmation hors ligne, il disparaît localement et les autres appareils le retirent à leur prochaine synchronisation. Une édition, des lectures ou des signets provenant d’un appareil en retard ne recréent pas l’ouvrage. Un profil neuf converge vers la même bibliothèque. Les ouvrages voisins et les sauvegardes exportées restent disponibles. Un import ou une restauration volontaire peut recréer une entrée indépendante.
@@ -636,8 +638,31 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Build de publication.** Le ZIP cumulatif B09/B10 `work/b10-checkpoint/blacture-b10-bibliotheque-commune.zip` contient 13 fichiers statiques vérifiés par empreinte, 329 804 octets, bundle `app-jpI_CkgN.js`. Le propriétaire réalise la publication et le checkpoint groupé Windows et Android avec un ouvrage synthétique et Google Drive réel.
 
+**Retour du 2 décembre 2026.** Sur le candidat publié, « Sources » arrive tardivement sur Android. Le propriétaire constate ensuite qu’« editorial », importé sous Windows et jamais supprimé par lui, n’apparaît sur aucun des deux appareils. La notification concerne un conflit de rendu distinct de la connexion. Les essais simulés reproduisent l’import Windows pendant les connexions successives dans un ordre différent et confirment la convergence. L’absence d’un ouvrage du listing Drive conserve sa copie locale. Une suppression partagée de même identité reproduit une disparition en laboratoire, sans preuve qu’une telle suppression existe sur le compte du propriétaire. La cause réelle reste ouverte. Une régression indépendante est corrigée. L’échec de téléchargement d’un ouvrage identifié ne bloque plus une révision d’un autre ouvrage. L’alerte de rendu indique désormais le titre de l’ouvrage concerné.
+
+**Candidat de contrôle.** Le ZIP `work/b16-correctifs/blacture-b16-correctifs.zip` réunit B13–B16 et ces retouches de B09/B10. Il contient 13 fichiers vérifiés par empreinte et affiche la version `46529610374a` dans les paramètres. Build Vite, typage, ESLint, Prettier, 659 tests Vitest, 44 scénarios Chrome séquentiels (89,5 s), Gitleaks et mesure de duplication réussis. Couverture de 95,85 % des lignes et 88,78 % des branches. La revue indépendante confirme l’isolation des révisions identifiées et le maintien du garde-fou pour un paquet inconnu. Après publication, vérifier d’abord que les deux appareils affichent le même identifiant, puis qu’un nouvel ouvrage fictif importé sous Windows y reste et arrive sur Android. L’essai réel avec la nouvelle version reste à faire.
+
+**Retour sur le candidat de contrôle.** Le nouvel ouvrage fictif et les signets se sont synchronisés selon le propriétaire. Une alerte de conflit de rendu du même ouvrage persiste sur les deux appareils. Les tests reproduisent l’alerte pour des paquets qui diffèrent seulement par le titre ou les avertissements d’import. Un rapprochement compare désormais le rendu après validation des empreintes, de l’identité et de la filiation. Il préserve les paquets existants et l’échange de progression lorsqu’ils sont équivalents. Le conflit reste signalé si le rendu diffère. L’activation d’une révision reste bloquée lorsqu’elle partirait d’un rendu différent de la copie locale. L’origine exacte de l’alerte du compte réel reste à vérifier avec la version 0.5.
+
+**Version 0.5.** Les paramètres affichent désormais un numéro de version lisible. L’empreinte du cache reste interne. Le ZIP `work/release-0.5/blacture-0.5.zip` contient 13 fichiers vérifiés par empreinte. Build, TypeScript, ESLint, Prettier, 668 tests Vitest sur 47 suites, Gitleaks et mesure de duplication réussis. Couverture de 95,89 % des lignes et 88,89 % des branches. Les 44 scénarios Chrome passent, puis les 3 scénarios Drive réussissent à nouveau après la dernière protection de filiation. La contre-revue vérifie qu’un paquet invalide bloque seulement l’adoption de sa lignée et laisse les autres ouvrages se synchroniser. Après publication, contrôler la version affichée et l’alerte de l’ouvrage déjà présent, sur les deux appareils.
+
+**Diagnostic après publication.** Les deux appareils affichent la version 0.5. La validation et la comparaison locales en lecture seule des deux sauvegardes confirment une source et une identité d’édition communes. Une copie contient des délimiteurs Pandoc anciens enregistrés comme texte. L’autre contient le rendu qui les interprète. La comparaison retrouve le même texte éditorial après retrait analytique des délimiteurs. Une simulation avec le moteur de migration conserve la position et la progression sur le texte. Seule l’observation portant sur un délimiteur est écartée. La réparation de l’édition partagée reste à valider séparément. La présence et le contenu des variantes dans Drive restent à confirmer.
+
+**Réparation ponctuelle retenue.** Le propriétaire accepte de repartir sans progression sur cet ouvrage. Le parcours de suppression partagée puis de restauration du bon rendu depuis la sauvegarde Windows a été exécuté intégralement avec les deux archives en mémoire, deux IndexedDB isolées et un Drive simulé. Le conflit initial est reproduit sur les deux profils. Après propagation de la suppression, la restauration via **Importer** crée une identité indépendante. Les deux profils convergent ensuite vers une seule entrée au rendu corrigé, avec une progression initiale vide et aucun conflit. Les anciens objets Drive simulés sont conservés. Le propriétaire fait les deux opérations sur son compte réel, avec contrôle de la disparition sur Android avant la restauration.
+
+**Essai réel.** La suppression lancée sur Windows s’est propagée à Android après un délai perceptible. Après restauration de la sauvegarde Windows, l’ouvrage est réapparu sur Android au bout d’environ deux à trois minutes selon le propriétaire, même après retour au premier plan et relance. Le propriétaire a confirmé la disparition de l’alerte. La réparation ponctuelle de l’ouvrage est validée.
+
+**Décision validée.** Indiquer dans le bandeau quand l’échange Drive est actif et quand un ouvrage est en cours de récupération. Ajouter **Synchroniser maintenant** dans **Paramètres → Google Drive**. Le bouton lance le cycle existant avec le compte connecté et se désactive pendant un échange. Afficher chaque ouvrage dès son enregistrement local complet. Effort S à M, complexité moyenne et risque moyen sur l’ordonnancement entre onglets et le rafraîchissement du lecteur. Les deux à trois minutes rapportées concernent le cycle complet et ne permettent pas de mesurer chaque étape.
+
+**Version 0.6 en validation.** Le ZIP `work/release-0.6/blacture-0.6.zip` contient 13 fichiers vérifiés par empreinte. Build, TypeScript, ESLint, Prettier, 677 tests Vitest sur 47 suites, 45 scénarios Chrome séquentiels (88,4 s), Gitleaks et mesure de duplication réussis. Couverture de 96,05 % des lignes et 89,09 % des branches. Le scénario Chrome à 320 px suspend les images du second ouvrage pour vérifier que le premier est déjà visible, que le bandeau signale la récupération et que le bouton désactivé conserve le focus. Les contrôles indépendants couvrent aussi le paquet de texte ralenti, le verrou entre fenêtres, l’expiration de l’autorisation et l’abandon hors ligne. Après publication, contrôler le bouton et le bandeau en un échange sur Android avec Drive réel.
+
+**Retouche 0.6.1.** Google Drive est déplié à la première ouverture des paramètres. Le repli volontaire est conservé pendant la session. Le scénario Chrome confirme l’ouverture initiale, le repli conservé et le chargement de la connexion Google à l’ouverture pour un profil neuf. Les quatre scénarios Chrome Drive, le typage, ESLint et Prettier ciblés passent. Le ZIP `work/release-0.6.1/blacture-0.6.1.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
 **Checkpoint du 2 décembre 2026.** Le propriétaire confirme la propagation de la suppression puis la restauration d’un ouvrage entre Windows et Android. Sur la version 0.6.1 publiée, il confirme l’ouverture initiale du panneau Google Drive. Le bouton **Synchroniser maintenant** et l’indication d’activité restent à vérifier ensemble sur Android avec Drive réel.
 
+**Clôture du 2 décembre 2026.** Le propriétaire confirme le contrôle de synchronisation sur Android avec Drive réel après publication de la 0.6.2. Le scénario de récupération progressive, les cas d’expiration d’autorisation et les conflits de rendu sont en complément vérifiés avec Drive simulé.
+
+**Contrôles de clôture B10.** Build Vite, typage, ESLint, Prettier et 677 tests Vitest réussis sur le contenu destiné à `main`. Couverture de 96,06 % des lignes et 89,05 % des branches. Zéro clone détecté par `jscpd`. Les 16 scénarios Chrome Drive simulé et bibliothèque passent en 34,8 s.
 
 ## B11 — Import unifié des ouvrages et sauvegardes (F01, F02, F03, F14)
 

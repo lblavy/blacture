@@ -22,6 +22,7 @@ function fixture(overrides: Partial<DrivePanelActions> = {}) {
       .mockResolvedValue(connected),
     disconnect: vi.fn<DrivePanelActions["disconnect"]>().mockResolvedValue(),
     review: vi.fn<DrivePanelActions["review"]>(),
+    synchronizeNow: vi.fn(),
     ...overrides,
   };
   const notice = vi.fn<(notice?: DrivePanelNotice) => void>();
@@ -83,6 +84,63 @@ it("propose de réessayer après un chargement indisponible", async () => {
   button("load").click();
   await vi.waitFor(() => expect(button("connect").disabled).toBe(false));
   expect(prepare).toHaveBeenCalledTimes(3);
+});
+
+it("autorise la synchronisation manuelle seulement quand la connexion est disponible", async () => {
+  const { actions, button, connect, mounted, panel } = fixture();
+  const synchronize = button("sync-now");
+  expect(synchronize.hidden).toBe(true);
+  await connect();
+  expect(synchronize.hidden).toBe(false);
+  expect(synchronize.disabled).toBe(false);
+
+  const online = vi.spyOn(navigator, "onLine", "get");
+  try {
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+    expect(synchronize.disabled).toBe(true);
+    synchronize.click();
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event("online"));
+    expect(synchronize.disabled).toBe(false);
+    panel.inert = true;
+    synchronize.click();
+    expect(actions.synchronizeNow).not.toHaveBeenCalled();
+    panel.inert = false;
+    synchronize.click();
+    expect(actions.synchronizeNow).toHaveBeenCalledOnce();
+
+    mounted.report({ state: "reconnect" });
+    expect(synchronize.hidden).toBe(true);
+    expect(button("connect").hidden).toBe(false);
+  } finally {
+    mounted.dispose();
+    online.mockRestore();
+  }
+});
+
+it("affiche l’activité et bloque un nouveau clic pendant un échange Drive", async () => {
+  const { actions, button, connect, mounted, notice, status } = fixture();
+  await connect();
+  const synchronize = button("sync-now");
+
+  mounted.setSyncActivity("synchronizing");
+  expect(status.textContent).toBe("Synchronisation en cours");
+  expect(synchronize.getAttribute("aria-disabled")).toBe("true");
+  synchronize.click();
+  expect(actions.synchronizeNow).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenLastCalledWith();
+
+  mounted.setSyncActivity("downloading");
+  expect(status.textContent).toBe("Récupération de l’ouvrage");
+  const failure = "Une image manque dans Google Drive.";
+  mounted.report({ state: "connected", message: failure, notice: failure });
+  expect(notice).toHaveBeenLastCalledWith({ message: failure });
+  mounted.setSyncActivity();
+  expect(status.textContent).toBe(failure);
+  expect(synchronize.disabled).toBe(false);
+  expect(synchronize.hasAttribute("aria-disabled")).toBe(false);
+  mounted.dispose();
 });
 
 it("annule le consentement et ignore un résultat OAuth tardif", async () => {
@@ -155,6 +213,21 @@ it("libère la reprise manuelle après le délai d’une tentative automatique",
   mounted.dispose();
 });
 
+it("efface l’échec de préparation après une reconnexion automatique réussie", async () => {
+  const { mounted, notice, status } = fixture({
+    prepare: vi.fn().mockResolvedValue(false),
+  });
+  mounted.report({ state: "reconnect" });
+  await mounted.prepare();
+  expect(notice).toHaveBeenLastCalledWith({
+    message: "Connexion Google indisponible. Vous pouvez réessayer.",
+  });
+  expect(mounted.attemptAutomatic(async () => connected)).toBe(true);
+  await mounted.settled();
+  expect(status.textContent).toBe("Connecté à Google Drive.");
+  expect(notice).toHaveBeenLastCalledWith();
+});
+
 it("présente l’état hors ligne et les exceptions en texte, sans injonction de transfert", async () => {
   const { actions, button, connect, mounted, notice, status } = fixture();
   await connect();
@@ -169,8 +242,12 @@ it("présente l’état hors ligne et les exceptions en texte, sans injonction d
   });
   expect(status.textContent).toBe(message);
   expect(notice).toHaveBeenLastCalledWith({ message });
+  mounted.setProgressPending(true);
   mounted.reportActivity("Synchronisation de la bibliothèque…");
-  expect(notice).toHaveBeenLastCalledWith({ message });
+  expect(notice).toHaveBeenLastCalledWith({
+    message: expect.stringContaining(message),
+    progressPending: true,
+  });
   expect(button("adopt").hidden).toBe(false);
   button("adopt").click();
   expect(actions.review).toHaveBeenCalledOnce();

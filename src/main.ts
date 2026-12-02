@@ -9,7 +9,11 @@ import { mountReaderSplit } from "./reader/split-pane";
 import { setStatusMessage } from "./status-message";
 import { startStoragePersistence } from "./storage-persistence";
 import type { startDriveController } from "./sync/drive-controller";
-import { resumeProgressLabel, type DrivePanelNotice } from "./sync/drive-panel";
+import {
+  driveSyncActivityLabels,
+  resumeProgressLabel,
+  type DrivePanelNotice,
+} from "./sync/drive-panel";
 import { registerOfflineWorker } from "./worker-client";
 
 function element<T extends HTMLElement = HTMLElement>(id: string): T {
@@ -19,9 +23,17 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
 }
 
 const settingsDialog = element<HTMLDialogElement>("settings-dialog");
-element("library-settings").addEventListener("click", () => {
+let settingsOpened = false;
+function showSettings() {
+  if (settingsDialog.open) return;
+  if (!settingsOpened) {
+    const drivePanel = element<HTMLDetailsElement>("drive-panel");
+    if (!drivePanel.hidden) drivePanel.open = true;
+    settingsOpened = true;
+  }
   settingsDialog.showModal();
-});
+}
+element("library-settings").addEventListener("click", showSettings);
 
 const notificationPanel = element<HTMLDetailsElement>("notifications");
 const notificationToggle = element("notifications-toggle");
@@ -197,10 +209,11 @@ if (import.meta.env.PROD) {
     const clientId = driveClient;
     const panel = element<HTMLDetailsElement>("drive-panel");
     const progressResume = element<HTMLButtonElement>("drive-progress-resume");
+    const activityStatus = element("drive-sync-activity");
     panel.hidden = false;
     function openDriveSettings() {
       panel.open = true;
-      if (!settingsDialog.open) settingsDialog.showModal();
+      showSettings();
       panel.querySelector("summary")?.focus();
       void loadDrive();
     }
@@ -257,6 +270,11 @@ if (import.meta.env.PROD) {
               announceLibraryChange();
             },
             publishDriveNotice,
+            (activity) => {
+              const label = activity ? driveSyncActivityLabels[activity] : "";
+              if (activityStatus.textContent !== label)
+                activityStatus.textContent = label;
+            },
           );
           return drive;
         })

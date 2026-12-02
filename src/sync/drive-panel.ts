@@ -10,7 +10,15 @@ export interface DrivePanelActions {
   authorize(signal: AbortSignal): Promise<DrivePanelResult>;
   disconnect(): Promise<void>;
   review(): void;
+  synchronizeNow(): void;
 }
+
+export type DriveSyncActivity = "synchronizing" | "downloading";
+
+export const driveSyncActivityLabels: Record<DriveSyncActivity, string> = {
+  synchronizing: "Synchronisation en cours",
+  downloading: "Récupération de l’ouvrage",
+};
 
 export interface DrivePanelNotice {
   message: string;
@@ -48,10 +56,13 @@ export function mountDrivePanel(
   const load = element<HTMLButtonElement>("load");
   const connect = element<HTMLButtonElement>("connect");
   const disconnect = element<HTMLButtonElement>("disconnect");
+  const synchronize = element<HTMLButtonElement>("sync-now");
   const cancelButton = element<HTMLButtonElement>("cancel");
   const review = panel.querySelector<HTMLButtonElement>("#drive-adopt");
   const status = element("status");
   let result: DrivePanelResult = { state: "disconnected" };
+  let statusMessage = messages.disconnected;
+  let syncActivity: DriveSyncActivity | undefined;
   let ready = false;
   let preparing = false;
   let prepareFailed = false;
@@ -73,7 +84,30 @@ export function mountDrivePanel(
     disconnect.disabled = busy;
     cancelButton.hidden = !busy;
     cancelButton.disabled = operation?.signal.aborted === true;
+    renderSynchronizeButton();
     renderNotices(busy);
+  }
+
+  function renderSynchronizeButton() {
+    synchronize.hidden = result.state !== "connected";
+    synchronize.disabled =
+      synchronize.hidden || !!operation || !navigator.onLine;
+    // Keep keyboard focus while the exchange temporarily blocks a second click.
+    if (syncActivity) synchronize.setAttribute("aria-disabled", "true");
+    else synchronize.removeAttribute("aria-disabled");
+  }
+
+  function renderStatus() {
+    const message =
+      syncActivity && !operation && result.state === "connected"
+        ? driveSyncActivityLabels[syncActivity]
+        : statusMessage;
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function setStatus(message: string) {
+    statusMessage = message;
+    renderStatus();
   }
 
   function renderNotices(busy: boolean) {
@@ -98,10 +132,13 @@ export function mountDrivePanel(
 
   function describeNotice(): DrivePanelNotice | undefined {
     const detail = notificationMessage();
-    if (!progressPending) return detail ? { message: detail } : undefined;
+    const waiting = !navigator.onLine;
+    if (
+      !progressPending ||
+      (result.state === "connected" && !waiting && !detail)
+    )
+      return detail ? { message: detail } : undefined;
     const message = [pendingProgressMessage, detail].filter(Boolean).join(" ");
-    const waiting =
-      !navigator.onLine || (result.state === "connected" && !detail);
     return { message, progressPending, ...(waiting ? { waiting: true } : {}) };
   }
 
@@ -116,14 +153,15 @@ export function mountDrivePanel(
   function report(next: DrivePanelResult) {
     if (operation || signal.aborted) return;
     result = next;
-    status.textContent = next.message ?? messages[next.state];
+    if (next.state === "connected") prepareFailed = false;
+    setStatus(next.message ?? messages[next.state]);
     renderControls();
   }
 
   async function prepare() {
     if (ready || preparing || result.state === "connected") return;
     preparing = true;
-    status.textContent = "Chargement de la connexion Google…";
+    setStatus("Chargement de la connexion Google…");
     renderControls();
     try {
       ready = await actions.prepare();
@@ -134,9 +172,7 @@ export function mountDrivePanel(
     }
     if (signal.aborted) return;
     prepareFailed = !ready;
-    status.textContent = ready
-      ? (result.message ?? messages[result.state])
-      : unavailable;
+    setStatus(ready ? (result.message ?? messages[result.state]) : unavailable);
     renderControls();
   }
 
@@ -175,7 +211,7 @@ export function mountDrivePanel(
     const controller = new AbortController();
     operation = controller;
     automaticOperation = automatic;
-    status.textContent = message;
+    setStatus(message);
     renderControls();
     // run invokes the actual GIS call in the original click gesture.
     pending = run(controller, task);
@@ -195,7 +231,7 @@ export function mountDrivePanel(
   function cancel() {
     if (!operation || operation.signal.aborted) return;
     operation.abort();
-    status.textContent = "Annulation en cours…";
+    setStatus("Annulation en cours…");
     renderControls();
   }
 
@@ -208,6 +244,21 @@ export function mountDrivePanel(
   );
   load.addEventListener("click", () => void prepare(), { signal });
   connect.addEventListener("click", authorize, { signal });
+  synchronize.addEventListener(
+    "click",
+    () => {
+      if (
+        !panel.inert &&
+        !synchronize.disabled &&
+        !syncActivity &&
+        navigator.onLine
+      )
+        actions.synchronizeNow();
+    },
+    { signal },
+  );
+  window.addEventListener("online", renderSynchronizeButton, { signal });
+  window.addEventListener("offline", renderSynchronizeButton, { signal });
   review?.addEventListener("click", actions.review, { signal });
   disconnect.addEventListener(
     "click",
@@ -258,7 +309,13 @@ export function mountDrivePanel(
       renderControls();
     },
     reportActivity(message: string) {
-      if (!operation && !signal.aborted) status.textContent = message;
+      if (!operation && !signal.aborted) setStatus(message);
+    },
+    setSyncActivity(activity?: DriveSyncActivity) {
+      if (signal.aborted || syncActivity === activity) return;
+      syncActivity = activity;
+      renderStatus();
+      renderSynchronizeButton();
     },
     dispose() {
       listeners.abort();

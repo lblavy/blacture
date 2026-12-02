@@ -7,6 +7,9 @@ import { defineConfig } from "vitest/config";
 const project = import.meta.dirname;
 const publicDirectory = resolve(project, "public");
 const workerName = "service-worker.js";
+const { version } = JSON.parse(
+  readFileSync(resolve(project, "package.json"), "utf8"),
+) as { version: string };
 
 function bindPrecache(): Plugin {
   return {
@@ -55,13 +58,19 @@ function bindPrecache(): Plugin {
   };
 }
 
+const applicationVersion: Plugin = {
+  name: "blacture-application-version",
+  transformIndexHtml: (html) =>
+    html.replace("__BLACTURE_VERSION__", version.replace(/\.0$/u, "")),
+};
+
 export default defineConfig({
   base: "./",
   // The Markdown entity decoder provides a DOM-free export for Web Workers.
   resolve: {
     conditions: ["module", "worker", "browser", "development|production"],
   },
-  plugins: [bindPrecache()],
+  plugins: [applicationVersion, bindPrecache()],
   build: {
     rolldownOptions: {
       input: {
