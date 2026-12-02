@@ -187,6 +187,170 @@ test("Chrome fills and resizes the outline and keeps the preference after reload
   assert.ok(Math.abs((await outline.boundingBox())!.width - preferred) < 2);
 });
 
+test("Chrome filters collapsed outline branches by title and restores the previous expansions", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1100, height: 800 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet synthétique du littoral";
+  const westernPassage = "Le phare occidental s’allume parmi les dunes.";
+  await loadShell(page);
+  await importBook(
+    page,
+    title,
+    Buffer.from(
+      [
+        "# Introduction",
+        "Le carnet décrit les deux rives.",
+        "# Inventaire",
+        "## Balises",
+        "La bouée signale le passage.",
+        "# Côte orientale",
+        "## Écho du port",
+        "Le phare oriental domine les quais.",
+        "## Moulin",
+        "Les ailes du moulin tournent.",
+        "# Côte occidentale",
+        "## Écho du port",
+        westernPassage,
+      ].join("\n\n"),
+    ),
+  );
+  await bookOpener(page, title).click();
+  await reading(page).getByText("Le carnet décrit les deux rives.").waitFor();
+  const outline = await openOutline(page);
+  const inventaire = outline.getByRole("button", {
+    name: "Sous-sections de Inventaire",
+    exact: true,
+  });
+  await inventaire.click();
+  await outline.getByRole("button", { name: "Balises", exact: true }).waitFor();
+  const westernDisclosure = outline.getByRole("button", {
+    name: "Sous-sections de Côte occidentale",
+    exact: true,
+  });
+  assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "false");
+
+  const filter = outline.getByRole("searchbox", { name: "Filtrer les titres" });
+  await outline.locator(":scope > summary").focus();
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await filter.evaluate((field) => field === document.activeElement),
+    true,
+  );
+  const initialUrl = page.url();
+  await filter.pressSequentially("Cho dU PoR");
+  const matches = outline.getByRole("button", {
+    name: "Écho du port",
+    exact: true,
+  });
+  const westernBranch = outline
+    .getByRole("button", { name: "Côte occidentale", exact: true })
+    .locator("../..");
+  await matches.nth(1).waitFor();
+  assert.equal(await matches.count(), 2);
+  assert.equal(
+    await westernBranch
+      .getByRole("button", { name: "Écho du port", exact: true })
+      .count(),
+    1,
+  );
+  assert.equal(
+    await outline
+      .getByRole("button", { name: "Moulin", exact: true })
+      .isVisible(),
+    false,
+  );
+
+  await filter.fill("balises");
+  await outline.getByRole("button", { name: "Balises", exact: true }).waitFor();
+  await filter.fill("bouée");
+  await outline
+    .getByRole("status")
+    .filter({ hasText: "Aucun titre ne correspond." })
+    .waitFor();
+  assert.equal(page.url(), initialUrl);
+  await filter.press("Escape");
+  assert.equal(await filter.inputValue(), "");
+  assert.equal(await inventaire.getAttribute("aria-expanded"), "true");
+  assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "false");
+
+  await filter.fill("echo du port");
+  const westernMatch = westernBranch.getByRole("button", {
+    name: "Écho du port",
+    exact: true,
+  });
+  await westernMatch.press("Enter");
+  await reading(page).getByText(westernPassage, { exact: true }).waitFor();
+  await page.waitForURL((url) => url.href !== initialUrl);
+  await westernMatch
+    .and(outline.locator('[aria-current="location"]'))
+    .waitFor();
+  await filter.press("Escape");
+  await westernMatch
+    .and(outline.locator('[aria-current="location"]'))
+    .waitFor();
+  assert.equal(await inventaire.getAttribute("aria-expanded"), "true");
+  assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "true");
+});
+
+test("Chrome uses the outline filter by touch at 320 pixels while offline", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 320, height: 560 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet synthétique des montagnes";
+  const ridgeText = "Le sentier franchit la crête et descend vers le col.";
+  await loadShell(page);
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
+  await importBook(
+    page,
+    title,
+    Buffer.from(
+      [
+        "# Introduction",
+        "Le carnet rassemble trois promenades.",
+        "# Itinéraires",
+        "## La crête 山",
+        ridgeText,
+        "## Le rivage 水",
+        "Le sentier longe une rivière.",
+      ].join("\n\n"),
+    ),
+  );
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await bookOpener(page, title).tap();
+  const outline = await openOutline(page);
+  const filter = outline.getByRole("searchbox", { name: "Filtrer les titres" });
+  await filter.tap();
+  await filter.fill("山");
+  const match = outline.getByRole("button", {
+    name: "La crête 山",
+    exact: true,
+  });
+  await match.waitFor();
+  assert.ok(
+    await filter.evaluate((field) => {
+      const { left, right, top, bottom } = field.getBoundingClientRect();
+      return (
+        left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight
+      );
+    }),
+  );
+  await outline.getByRole("button", { name: "Effacer le filtre" }).tap();
+  assert.equal(await filter.inputValue(), "");
+  assert.equal(await match.isVisible(), false);
+  await filter.fill("山");
+  await match.tap();
+  await reading(page).getByText(ridgeText, { exact: true }).waitFor();
+  await filter.waitFor({ state: "hidden" });
+});
+
 test("Chrome opens the outline on wide windows and keeps reading clear on narrow windows", async (t) => {
   const context = await browser.newContext({
     viewport: { width: 1100, height: 850 },

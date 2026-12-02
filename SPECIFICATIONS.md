@@ -34,6 +34,8 @@ Les marges extérieures restent réduites dans la bibliothèque et le lecteur. L
 
 Lorsque le sommaire est ouvert, il occupe la hauteur disponible sous la barre de lecture et défile indépendamment du texte. En vue large, une séparation entre le sommaire et le texte règle la largeur à la souris, au toucher ou au clavier. La largeur préférée est conservée sur l’appareil et limitée par l’espace disponible pour le texte. En vue étroite, le sommaire s’ouvre sous la barre en utilisant la largeur et la hauteur disponibles. Le triangle de dépliage figure avant le rond de progression, à gauche du titre. Une ligne sans sous-sections réserve cette colonne pour garder les ronds alignés au même niveau de l’arborescence.
 
+Le champ **Filtrer les titres** affiche les rubriques dont le titre contient la saisie, indépendamment de la casse et des accents. Le résultat conserve l’ordre et les rubriques parentes pour situer les titres, même lorsqu’ils se répètent. Choisir un titre ouvre son passage. **Effacer le filtre** restaure les dépliages précédents et révèle le passage courant si la rubrique a changé pendant le filtrage. La touche Échap dans le champ efface également la saisie. Le filtre fonctionne hors ligne avec le sommaire de l’ouvrage ouvert.
+
 **F06 — Deux reprises (confirmé).** Enregistrer indépendamment par ouvrage :
 
 - Le titre en bibliothèque ouvre la dernière consultation, y compris si le passage est déjà lu.

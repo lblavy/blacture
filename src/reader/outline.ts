@@ -11,6 +11,52 @@ interface ProgressIndicators {
   reset: HTMLButtonElement;
 }
 
+function createOutlineTree(visible?: ReadonlySet<string>) {
+  return {
+    list: document.createElement("ul"),
+    buttons: new Map<string, HTMLButtonElement>(),
+    indicators: new Map<string, ProgressIndicators>(),
+    branches: new Map<string, () => void>(),
+    visible,
+  };
+}
+
+type OutlineTree = ReturnType<typeof createOutlineTree>;
+
+function sectionTitle(section: ImportedSection) {
+  return section.title || "Section sans titre";
+}
+
+function normalizeTitle(title: string) {
+  return title
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+}
+
+function mountTitleFilter(container: HTMLElement) {
+  const controls = document.createElement("div");
+  controls.className = "outline-filter";
+  const field = document.createElement("input");
+  field.type = "search";
+  field.placeholder = "Filtrer les titres";
+  field.setAttribute("aria-label", field.placeholder);
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  const clear = document.createElement("button");
+  clear.type = "button";
+  clear.textContent = "×";
+  clear.setAttribute("aria-label", "Effacer le filtre");
+  clear.hidden = true;
+  const status = document.createElement("p");
+  status.className = "outline-filter-status";
+  status.setAttribute("role", "status");
+  controls.append(field, clear);
+  container.before(controls, status);
+  return { field, clear, status };
+}
+
 export function createOutline(
   container: HTMLElement,
   panel: HTMLDetailsElement,
@@ -19,9 +65,13 @@ export function createOutline(
 ) {
   const children = new Map<string | null, ImportedSection[]>();
   const byId = new Map<string, ImportedSection>();
-  const buttons = new Map<string, HTMLButtonElement>();
-  const indicators = new Map<string, ProgressIndicators>();
-  const branches = new Map<string, () => void>();
+  const titles = new Map<string, string>();
+  const filter = mountTitleFilter(container);
+  let fullTree = createOutlineTree();
+  let shownTree = fullTree;
+  let query = "";
+  let unfilteredScroll = 0;
+  let unfilteredCurrent: string | undefined;
   let current: string | undefined;
   let statuses: Readonly<
     Record<string, Pick<CatalogProgress, "status" | "percent">>
@@ -31,34 +81,112 @@ export function createOutline(
   function show(sections: ImportedSection[]) {
     children.clear();
     byId.clear();
-    buttons.clear();
-    indicators.clear();
-    branches.clear();
+    titles.clear();
     statuses = {};
     modes = {};
     current = undefined;
+    query = "";
+    filter.field.value = "";
+    filter.clear.hidden = true;
+    filter.status.textContent = "";
+    fullTree = createOutlineTree();
+    shownTree = fullTree;
     for (const section of sections) addSection(section);
-    container.replaceChildren(renderList(children.get(null) ?? []));
+    renderList(fullTree, children.get(null) ?? [], fullTree.list);
+    container.replaceChildren(fullTree.list);
+    container.scrollTop = 0;
   }
 
   function addSection(section: ImportedSection) {
     byId.set(section.id, section);
+    titles.set(section.id, normalizeTitle(sectionTitle(section)));
     const group = children.get(section.parentId) ?? [];
     group.push(section);
     children.set(section.parentId, group);
   }
 
-  function renderList(
-    sections: ImportedSection[],
-    list = document.createElement("ul"),
-  ) {
-    for (const section of sections) list.append(renderSection(section));
-    return list;
+  function matchingTitles(term: string) {
+    const visible = new Set<string>();
+    for (const [id, title] of titles) {
+      if (!title.includes(term)) continue;
+      for (
+        let section = byId.get(id);
+        section && !visible.has(section.id);
+        section = byId.get(section.parentId ?? "")
+      ) {
+        visible.add(section.id);
+      }
+    }
+    return visible;
   }
 
-  function renderSection(section: ImportedSection) {
+  function restoreOutline() {
+    shownTree = fullTree;
+    for (const [id, indicator] of fullTree.indicators)
+      renderProgress(id, indicator);
+    filter.status.textContent = "";
+    container.replaceChildren(fullTree.list);
+    container.scrollTop = unfilteredScroll;
+    if (current !== unfilteredCurrent) revealCurrent();
+  }
+
+  function applyFilter() {
+    filter.clear.hidden = filter.field.value === "";
+    const term = normalizeTitle(filter.field.value);
+    if (query === term) return;
+    query = term;
+    if (!term) {
+      restoreOutline();
+      return;
+    }
+    if (shownTree === fullTree) {
+      unfilteredScroll = container.scrollTop;
+      unfilteredCurrent = current;
+    }
+    const visible = matchingTitles(term);
+    const result = createOutlineTree(visible);
+    renderList(result, children.get(null) ?? [], result.list);
+    for (const expand of result.branches.values()) expand();
+    shownTree = result;
+    filter.status.textContent = visible.size
+      ? ""
+      : "Aucun titre ne correspond.";
+    container.replaceChildren(result.list);
+    container.scrollTop = 0;
+  }
+
+  function clearFilter() {
+    filter.field.focus({ preventScroll: true });
+    filter.field.value = "";
+    applyFilter();
+  }
+
+  filter.field.addEventListener("input", (event) => {
+    if (!(event instanceof InputEvent && event.isComposing)) applyFilter();
+  });
+  filter.field.addEventListener("compositionend", applyFilter);
+  filter.field.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.isComposing || !filter.field.value)
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearFilter();
+  });
+  filter.clear.addEventListener("click", clearFilter);
+
+  function renderList(
+    tree: OutlineTree,
+    sections: ImportedSection[],
+    list: HTMLUListElement,
+  ) {
+    for (const section of sections)
+      if (!tree.visible || tree.visible.has(section.id))
+        list.append(renderSection(tree, section));
+  }
+
+  function renderSection(tree: OutlineTree, section: ImportedSection) {
     const item = document.createElement("li");
-    const title = section.title || "Section sans titre";
+    const title = sectionTitle(section);
     const fragment = section.fragmentIds[0];
     const button = document.createElement("button");
     button.type = "button";
@@ -66,19 +194,24 @@ export function createOutline(
     button.disabled = !fragment;
     if (fragment) button.addEventListener("click", () => goTo(fragment));
     if (section.id === current) button.setAttribute("aria-current", "location");
-    buttons.set(section.id, button);
-    const entry = renderEntry(section.id, title, button);
+    tree.buttons.set(section.id, button);
+    const entry = renderEntry(tree, section.id, title, button);
     item.append(entry);
     const subsections = children.get(section.id);
-    if (subsections?.length) {
-      const { toggle, list } = makeBranch(section.id, title, subsections);
+    if (subsections?.some(({ id }) => !tree.visible || tree.visible.has(id))) {
+      const { toggle, list } = makeBranch(tree, section.id, title, subsections);
       entry.prepend(toggle);
       item.append(list);
     }
     return item;
   }
 
-  function renderEntry(id: string, title: string, button: HTMLButtonElement) {
+  function renderEntry(
+    tree: OutlineTree,
+    id: string,
+    title: string,
+    button: HTMLButtonElement,
+  ) {
     const entry = document.createElement("div");
     entry.className = "outline-entry";
     const check = document.createElement("button");
@@ -105,13 +238,13 @@ export function createOutline(
 
     const description = document.createElement("span");
     description.className = "outline-progress-description";
-    description.id = `section-progress-${indicators.size}`;
+    description.id = `section-progress-${tree.indicators.size}`;
     description.hidden = true;
     check.setAttribute("aria-describedby", description.id);
     button.setAttribute("aria-describedby", description.id);
     const reset = resetButton(id, title);
     const progress = { check, mark, percent, description, reset };
-    indicators.set(id, progress);
+    tree.indicators.set(id, progress);
     renderProgress(id, progress);
     entry.append(check, button, reset, description);
     return entry;
@@ -141,12 +274,13 @@ export function createOutline(
   }
 
   function makeBranch(
+    tree: OutlineTree,
     id: string,
     title: string,
     subsections: ImportedSection[],
   ) {
     const list = document.createElement("ul");
-    list.id = `outline-subsections-${branches.size}`;
+    list.id = `outline-subsections-${tree.branches.size}`;
     list.className = "outline-subsections";
     list.hidden = true;
     const toggle = document.createElement("button");
@@ -156,36 +290,48 @@ export function createOutline(
     toggle.setAttribute("aria-controls", list.id);
     toggle.setAttribute("aria-expanded", "false");
     function setExpanded(expanded: boolean) {
-      if (expanded && !list.childElementCount) renderList(subsections, list);
+      if (expanded && !list.childElementCount)
+        renderList(tree, subsections, list);
       list.hidden = !expanded;
       toggle.setAttribute("aria-expanded", String(expanded));
     }
     toggle.addEventListener("click", () => setExpanded(list.hidden === true));
-    branches.set(id, () => setExpanded(true));
+    tree.branches.set(id, () => setExpanded(true));
     return { toggle, list };
   }
 
   function revealCurrent() {
     if (!current || !panel.open) return;
+    if (shownTree.visible && !shownTree.visible.has(current)) return;
+    revealAncestors(current);
+    const button = shownTree.buttons.get(current);
+    if (button) scrollEntryIntoView(container, button);
+  }
+
+  function revealAncestors(sectionId: string) {
     const ancestors = new Set<string>();
     for (
-      let id = byId.get(current)?.parentId;
+      let id = byId.get(sectionId)?.parentId;
       id && !ancestors.has(id);
       id = byId.get(id)?.parentId
     )
       ancestors.add(id);
-    for (const id of Array.from(ancestors).reverse()) branches.get(id)?.();
-    const button = buttons.get(current);
-    if (button) scrollEntryIntoView(container, button);
+    for (const id of Array.from(ancestors).reverse())
+      shownTree.branches.get(id)?.();
   }
 
   panel.addEventListener("toggle", revealCurrent);
   function select(id: string) {
     if (current === id) return;
-    if (current) buttons.get(current)?.removeAttribute("aria-current");
+    updateCurrent(fullTree, id);
+    if (shownTree !== fullTree) updateCurrent(shownTree, id);
     current = id;
-    buttons.get(id)?.setAttribute("aria-current", "location");
     revealCurrent();
+  }
+
+  function updateCurrent(tree: OutlineTree, id: string) {
+    if (current) tree.buttons.get(current)?.removeAttribute("aria-current");
+    tree.buttons.get(id)?.setAttribute("aria-current", "location");
   }
 
   function renderProgress(
@@ -214,7 +360,8 @@ export function createOutline(
   ) {
     statuses = sections;
     modes = explicitModes;
-    for (const [id, progress] of indicators) renderProgress(id, progress);
+    for (const [id, progress] of shownTree.indicators)
+      renderProgress(id, progress);
   }
 
   return { show, select, setProgress };

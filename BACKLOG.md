@@ -13,6 +13,7 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B21 | Filtrage du sommaire | Terminé | S à M | Moyenne | Moyen | Filtre validé sur Windows et Android en 0.6.3 |
 | B10 | Bibliothèque commune aux appareils | Terminé | L | — | Élevé | Bibliothèque partagée et synchronisation manuelle validées sur Android |
 | B15 | Progression du contenu parcouru | Terminé | M | Élevée | Moyen | Lecture et affichage `< 1 %` validés sur la 0.6.2 |
 | B16 | Simplification des corrections de progression | Terminé | M | Élevée | Moyen | Remise à zéro Android → Windows validée, convergence vérifiée en simulation |
@@ -685,19 +686,29 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **Clôture du 2 décembre 2026.** Le propriétaire a restauré une sauvegarde via **Importer** sur Windows et retrouvé l’ouvrage sur Android. Les scénarios automatisés couvrent le Markdown, le remplacement ou la copie et le réimport idempotent.
 
 
+## B21 — Filtrage du sommaire
+
+**Statut** Terminé. Le propriétaire priorise B21 après B10 le 2 décembre 2026. Effort S à M, complexité moyenne, risque moyen pour les arborescences profondes et le clavier.
+
+**Acceptation** Filtrer les titres de tout le sommaire au fil de la saisie, indépendamment de la casse et des accents. Conserver l’ordre et les parents utiles pour situer chaque résultat. La sélection d’un titre ouvre la rubrique correspondante. La saisie seule conserve le passage courant et sa progression. Effacer le filtre restaure l’arborescence et ses dépliages. Vérifier les titres imbriqués ou répétés, les titres en chinois, l’absence de résultat, le clavier et la vue étroite tactile. Utiliser les titres déjà chargés par le lecteur afin de permettre le filtrage hors ligne.
+
+**Mise en œuvre** Le filtre reste visible au-dessus de la liste qui défile. Les résultats conservent les indicateurs et les commandes de progression. Le champ accepte la composition de caractères et Échap efface la saisie. Si l’utilisateur a navigué pendant le filtrage, l’effacement révèle la rubrique courante et conserve les autres dépliages.
+
+**Sonde sur gros sommaire** Avec 4 200 titres synthétiques répartis sous 42 rubriques, Chrome sur Windows en vue tactile simulée de 390 × 844 affiche la recherche `etape 42` en 23 ms après deux images. La requête `e`, qui affiche les 4 242 entrées, prend 166 ms dans le gestionnaire de saisie et 188 ms jusqu’à la seconde image. Mesures exploratoires d’un seul passage, avant l’ajustement des marges du panneau.
+
+**Contrôles du 2 décembre 2026.** Build Vite, typage, ESLint, Prettier, 681 tests Vitest sur 47 suites et zéro clone détecté par `jscpd`. V8 mesure 96,10 % des lignes et 89,03 % des branches. Les trois premiers tests unitaires B21 ont échoué avant implémentation. La revue indépendante et les tests Chrome ont relevé un écart de hauteur en vue étroite qui a été corrigé et revérifié. Les 47 scénarios Chrome passent en 116,9 s sur le candidat final. Ils couvrent le clavier, les titres répétés, l’effacement et la navigation hors ligne en mode tactile simulé à 320 px. L’archive `work/release-0.6.3-final/blacture-0.6.3.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Clôture du 2 décembre 2026.** Le propriétaire confirme que le filtre fonctionne sur Windows et Android avec le candidat 0.6.3. Les scénarios automatisés couvrent aussi les titres répétés, le clavier, l’effacement et la navigation hors ligne.
+
 ## À arbitrer ultérieurement (pas d'implémentation automatique)
 
-Les six sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent le résultat attendu et les estimations restent provisoires.
+Les sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent le résultat attendu et les estimations restent provisoires.
 
 ### Recherche dans le texte de l’ouvrage
 
 Rechercher dans tout l’ouvrage ouvert, y compris dans les chapitres encore hors écran. Afficher le nombre total d’occurrences, le rang de l’occurrence active et les commandes **Précédente** et **Suivante**. Chaque commande ouvre le passage et met en évidence le résultat. Afficher un état explicite quand la recherche ne trouve rien.
 
 À évaluer sur des ouvrages volumineux, hors ligne sous Windows et Android. Comparer le balayage des fragments à un index local selon la latence, la mémoire et le coût après import ou remplacement. Définir les règles pour la casse, les accents, le texte chinois et les notes éditoriales. Effort M à L, complexité élevée, risque élevé sur la fluidité.
-
-### Filtrage du sommaire
-
-Filtrer les titres du sommaire au fil de la saisie. Garder les parents nécessaires pour situer chaque résultat dans l’arborescence. La sélection d’un résultat ouvre la section. Effacer le filtre restaure l’arborescence et ses dépliages. Vérifier les titres imbriqués ou répétés, la navigation clavier et la vue étroite. Effort S à M, complexité moyenne, risque moyen.
 
 ### Choix du thème
 

@@ -798,7 +798,7 @@ body:has(#reader:not([hidden])) .reader-toolbar {
 
 .reader-settings-panel,
 .reader-bookmarks-panel,
-.reader-toolbar > .reader-outline > nav {
+.reader-toolbar > .reader-outline > .reader-outline-body {
   position: absolute;
   top: calc(100% + 0.25rem);
   width: min(100%, 24rem);
@@ -903,13 +903,13 @@ body:has(#reader:not([hidden])) .reader-toolbar {
   justify-content: space-between;
 }
 
-.reader-toolbar > .reader-outline > #reader-toc {
+.reader-toolbar > .reader-outline > .reader-outline-body {
   position: fixed;
   inset-block-start: var(--reader-header-bottom);
   inset-inline: var(--page-gutter);
   inline-size: auto;
   block-size: var(--reader-pane-height);
-  padding: 0.2rem 0.3rem max(0.3rem, env(safe-area-inset-bottom));
+  padding: 0.2rem 0.3rem 0;
 }
 
 .reader-sheet > h2 {
@@ -945,11 +945,58 @@ body:has(#reader:not([hidden])) .reader-toolbar {
   font-weight: 600;
 }
 
+.reader-outline-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.outline-filter {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.2rem 0.3rem;
+}
+
+.outline-filter input {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--warm-white);
+  color: inherit;
+  font: inherit;
+}
+
+.outline-filter input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.outline-filter button {
+  inline-size: 2.75rem;
+  padding: 0;
+  color: var(--accent);
+  font-size: 1.15rem;
+}
+
+.outline-filter-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.outline-filter-status:not(:empty) {
+  padding: 0.35rem 0.6rem;
+}
+
 #reader-toc {
   --outline-control-size: 1.5rem;
+  flex: 1;
+  min-block-size: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 0.1rem 0.3rem 0.5rem;
+  padding: 0.1rem 0.3rem max(0.5rem, env(safe-area-inset-bottom));
 }
 
 #reader-toc ul ul {
@@ -1247,7 +1294,7 @@ html:has(#reader:not([hidden])) {
     height: 2.75rem;
   }
 
-  .reader-layout > .reader-outline > #reader-toc {
+  .reader-layout > .reader-outline > .reader-outline-body {
     position: absolute;
     inset: 2.75rem 0 0;
   }

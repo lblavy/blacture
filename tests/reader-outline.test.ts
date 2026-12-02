@@ -29,6 +29,155 @@ function outline(open = true) {
   };
 }
 
+function filterTitles(
+  panel: HTMLDetailsElement,
+  query: string,
+  isComposing = false,
+) {
+  const field = panel.querySelector<HTMLInputElement>(
+    '[aria-label="Filtrer les titres"]',
+  )!;
+  field.value = query;
+  field.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing }));
+  return field;
+}
+
+function titles(nav: HTMLElement) {
+  return Array.from(
+    nav.querySelectorAll(".outline-title"),
+    (label) => label.firstChild?.textContent,
+  );
+}
+
+it("filtre les titres imbriqués et répétés en conservant leurs ancêtres et leurs actions", () => {
+  const view = outline();
+  view.show([
+    section("Partie I"),
+    section("Poésie", "Partie I"),
+    { ...section("source-a", "Poésie"), title: "Étude 道" },
+    section("Annexe", "Partie I"),
+    section("Partie II"),
+    { ...section("source-b", "Partie II"), title: "Étude 道" },
+  ]);
+  expect(titles(view.nav)).toEqual(["Partie I", "Partie II"]);
+
+  const field = filterTitles(view.panel, "  ETUDE 道  ", true);
+  expect(titles(view.nav)).toEqual(["Partie I", "Partie II"]);
+  field.dispatchEvent(
+    new CompositionEvent("compositionend", { bubbles: true, data: "道" }),
+  );
+  expect(titles(view.nav)).toEqual([
+    "Partie I",
+    "Poésie",
+    "Étude 道",
+    "Partie II",
+    "Étude 道",
+  ]);
+  expect(view.nav.querySelectorAll('[aria-expanded="true"]')).toHaveLength(3);
+  expect(view.goTo).not.toHaveBeenCalled();
+  view.select("source-b");
+  view.setProgress({ "source-b": { status: "partial", percent: 0.4 } });
+  const current = view.nav.querySelector<HTMLButtonElement>(
+    'button[aria-current="location"]',
+  )!;
+  expect(current.textContent).toBe("Étude 道 (< 1 %)");
+  current
+    .parentElement!.querySelector<HTMLButtonElement>('[role="checkbox"]')!
+    .click();
+  expect(view.markRead).toHaveBeenCalledExactlyOnceWith("source-b", "read");
+  current.click();
+  expect(view.goTo).toHaveBeenCalledExactlyOnceWith("source-b-fragment");
+});
+
+it("efface le filtre au clavier ou au bouton et restaure les dépliages et le défilement", () => {
+  const view = outline();
+  document.body.append(view.panel);
+  try {
+    view.show([
+      section("Partie I"),
+      section("Introduction", "Partie I"),
+      section("Partie II"),
+      section("Conclusion", "Partie II"),
+    ]);
+    const expanded = view.nav.querySelector<HTMLButtonElement>(
+      '[aria-label="Sous-sections de Partie I"]',
+    )!;
+    expanded.click();
+    view.nav.scrollTop = 42;
+
+    const field = filterTitles(view.panel, "conclusion");
+    const clear = view.panel.querySelector<HTMLButtonElement>(
+      '[aria-label="Effacer le filtre"]',
+    )!;
+    expect(titles(view.nav)).toEqual(["Partie II", "Conclusion"]);
+    expect(clear.hidden).toBe(false);
+    view.setProgress({ Introduction: { status: "partial", percent: 5 } });
+    clear.click();
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("");
+    expect(titles(view.nav)).toEqual(["Partie I", "Introduction", "Partie II"]);
+    expect(view.nav.querySelector('[aria-expanded="true"]')).toBe(expanded);
+    expect(view.nav.scrollTop).toBe(42);
+    expect(
+      view.nav
+        .querySelector('[aria-label="Lecture de Introduction"]')
+        ?.getAttribute("aria-checked"),
+    ).toBe("mixed");
+
+    filterTitles(view.panel, "introuvable");
+    expect(titles(view.nav)).toEqual([]);
+    const status = view.panel.querySelector('[role="status"]')!;
+    expect(status.textContent).toBe("Aucun titre ne correspond.");
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+    expect(field.value).toBe("");
+    expect(status.textContent).toBe("");
+    expect(clear.hidden).toBe(true);
+  } finally {
+    view.panel.remove();
+  }
+});
+
+it("réinitialise le filtre à l’ouverture d’un autre ouvrage", () => {
+  const view = outline();
+  view.show([section("Introduction")]);
+  const field = filterTitles(view.panel, "introuvable");
+  view.show([section("Nouvelle préface")]);
+  expect(field.value).toBe("");
+  expect(titles(view.nav)).toEqual(["Nouvelle préface"]);
+  expect(view.panel.querySelector('[role="status"]')!.textContent).toBe("");
+});
+
+it("révèle le chemin de la rubrique choisie pendant le filtrage en conservant les autres dépliages", () => {
+  const view = outline();
+  view.show([
+    section("Partie I"),
+    section("Introduction", "Partie I"),
+    section("Partie II"),
+    section("Conclusion", "Partie II"),
+    section("Annexes"),
+    section("Sources", "Annexes"),
+  ]);
+  view.select("Introduction");
+  filterTitles(view.panel, "conclusion");
+  view.select("Conclusion");
+  filterTitles(view.panel, "");
+  expect(view.nav.querySelector('[aria-current="location"]')?.textContent).toBe(
+    "Conclusion",
+  );
+  expect(
+    Array.from(view.nav.querySelectorAll(".outline-disclosure"), (toggle) => [
+      toggle.getAttribute("aria-label"),
+      toggle.getAttribute("aria-expanded"),
+    ]),
+  ).toEqual([
+    ["Sous-sections de Partie I", "true"],
+    ["Sous-sections de Partie II", "true"],
+    ["Sous-sections de Annexes", "false"],
+  ]);
+});
+
 it("présente un indicateur compact et annonce la progression sans modifier le titre accessible", () => {
   const view = outline();
   view.show([
