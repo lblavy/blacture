@@ -14,6 +14,8 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B15 | Progression du contenu parcouru | Terminé | M | Élevée | Moyen | Lecture et affichage `< 1 %` validés sur la 0.6.2 |
+| B16 | Simplification des corrections de progression | Terminé | M | Élevée | Moyen | Remise à zéro Android → Windows validée, convergence vérifiée en simulation |
 | B09 | Reprise et signets dans le lecteur | Terminé | S pour la reprise, M à L pour les signets | — | — | Signets et échange Drive confirmés |
 | B11 | Import unifié des ouvrages et sauvegardes | Terminé | L | — | Élevé | Restauration réelle, remplacement et fusion vérifiés |
 | B13 | Défilement continu entre les rubriques | Terminé | M | Moyenne | Moyen | Lecteur et défilement validés au checkpoint |
@@ -34,6 +36,54 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 
 Évaluer l'effort relatif, la complexité technique et l'incertitude/risque des tâches significatives. L'effort suit l'échelle XS (trivial et localisé), S (simple, solution connue), M (plusieurs composants ou tests significatifs), L (intégrations ou investigations importantes), XL (à décomposer). Utiliser faible, moyen ou élevé pour les deux autres dimensions. Affiner les estimations à mesure que les preuves arrivent. Consigner les durées réellement mesurées lorsqu'elles éclairent une décision.
 
+## B15 — Progression du contenu parcouru (F06–F09)
+
+**Statut** Terminé. Effort M, complexité élevée pour identifier le contenu parcouru dans un lecteur qui charge des passages à la demande, risque moyen pour la reprise et la compatibilité des progressions existantes.
+
+**Décision validée** Le pourcentage représente le contenu parcouru à un rythme normal. Le changement de rubrique, les ronds du sommaire et les deux façons de reprendre restent utilisables. Le critère principal du checkpoint devient le parcours habituel, sans pause imposée à titre de test.
+
+**Acceptation** Parcourir un tableau éditorial, une rubrique illustrée et du texte jusqu’à la rubrique suivante et voir leurs pourcentages monter. Le suivi couvre l’ensemble du contenu éditorial et inclut une image seule. Suivre un renvoi ou sauter via le sommaire et retrouver le passage intermédiaire avec **Continuer ma lecture**. Vérifier qu’une relecture, une correction manuelle, un changement de taille du texte ou une reprise sur l’autre appareil préservent les portions acquises. Vérifier aussi un bloc haut, une rubrique volumineuse et la convergence des observations hors ligne sur deux appareils.
+
+**Mise en œuvre** Le suivi utilise les mêmes unités éditoriales et les mêmes lots de progression que B04–B11. Le parcours séquentiel acquiert les portions visibles d’un bloc par bandes, et le sommaire progresse à partir de la première portion positive. Le seuil historique de complétion s’applique aux unités intégralement acquises. Le défilement natif et la dernière consultation restent indépendants de l’écriture de ces portions. Les écritures régulières sont groupées avec au plus deux enregistrements par seconde, et un nouvel essai peut reprendre les mêmes portions après une erreur de stockage.
+
+**Affichage des faibles progressions** Le sommaire et la bibliothèque affichent **< 1 %** dès qu’une lecture est détectée et que la part acquise reste inférieure à 1 %. L’ouverture d’un ouvrage recalcule son pourcentage de bibliothèque à partir des observations conservées.
+
+**Vérification de l’affichage** Après l’ajustement, TypeScript, ESLint, Prettier et 620 tests Vitest réussissent. Les tests couvrent 0 %, une part positive inférieure à 1 %, le passage à 1 %, l’affichage en bibliothèque et le recalcul d’un ancien pourcentage arrondi. Le ZIP du checkpoint a été reconstruit avec 13 fichiers vérifiés, bundle `app-DLw7Wahs.js`.
+
+**Preuves** Le cas du tableau à 0 % a été reproduit dans l’ancien build. Le parcours Chrome sur le nouveau build valide un tableau entier, une rubrique composée d’une image intégrée et l’avancement du texte, puis un saut par le sommaire et la reprise au premier passage omis. Une sonde Chrome à 390 × 844 avec gestes tactiles simulés a également réussi. Le test d’intégration de fusion Windows–Android vérifie que des observations complémentaires du même bloc convergent et que la reprise garde le passage sauté. La revue indépendante confirme le traitement de la molette lorsque Chrome a déjà déplacé le contenu, et la réémission après un échec IndexedDB. Le préfiltre réduit les mesures géométriques de 80 % dans une simulation JSDOM de cinq fragments de 1 000 blocs, mesure distincte de la fluidité sur téléphone.
+
+**Contrôles du 1er décembre 2026** Build Vite, typage, ESLint, Prettier, 619 tests Vitest sur 47 suites, 43 scénarios Chrome séquentiels en 79,1 s et Gitleaks réussis. Couverture de 95,80 % des lignes et 88,41 % des branches. `jscpd` Node.js 4.3.0 mesure 0 % de duplication sur TypeScript, CSS et HTML au seuil du dépôt. Le candidat `work/b15-checkpoint/blacture-b13-b15-progression.zip` réunit B13, B15 et la correction du bandeau déjà intégrée au candidat précédent. Ses 13 fichiers ont été vérifiés par empreinte. Essais de fluidité, de tactile et de reprise sur téléphone réel au checkpoint groupé.
+
+**Suivi du checkpoint** Examiner séparément le cas « Sources et auteurs » si son pourcentage reste absent avec le suivi automatique actif. La simplification des corrections de progression est suivie en B16.
+
+**Retour après remise à zéro sur Android.** Sous Windows, le chapitre et les rubriques parentes du passage courant montrent un rond à moitié plein avec **0 %**. Cet état se reproduit quand une observation de visibilité est enregistrée avant d’atteindre le seuil de crédit du bloc. Le sommaire et la bibliothèque affichent désormais **< 1 %** pour toute lecture commencée sous 1 %, y compris dans cet état. Une rubrique non commencée reste sans pourcentage. Le calcul du contenu parcouru, la reprise et la fusion Drive conservent leurs règles. Les régressions du sommaire et de la bibliothèque échouent avant la correction et passent après.
+
+**Candidat 0.6.2.** Typage, ESLint, Prettier et 677 tests Vitest réussis. Couverture de 96,06 % des lignes et 89,05 % des branches. Le ZIP `work/release-0.6.2/blacture-0.6.2.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks réussit sur le build.
+
+**Clôture du 2 décembre 2026.** Le propriétaire confirme que les effets de la lecture se propagent. Sur la 0.6.2 publiée, le sommaire affiche **< 1 %** pour le passage courant et ses rubriques parentes. Le propriétaire valide la clôture. Les tests Chrome synthétiques documentés couvrent le parcours du texte, d’une image et d’un tableau, ainsi que la reprise après un saut.
+
+## B16 — Simplification des corrections de progression (F09, F12)
+
+**Statut** Terminé. Effort M, complexité élevée et risque moyen pour la compatibilité des progressions existantes et la synchronisation d’une remise à zéro.
+
+**Besoin** Décocher le rond d’une rubrique terminée masque aujourd’hui les pourcentages sous cette rubrique tant que le mode manuel non lu est actif. Le propriétaire souhaite une progression unique qui recommence à avancer aussitôt lors d’une nouvelle lecture.
+
+**Règles retenues** Sur une rubrique sans sous-rubrique, cocher marque comme lu et décocher remet la progression à zéro immédiatement. Pour une branche, le même rond déclenche une confirmation avant la remise à zéro. La confirmation nomme la branche et indique le nombre de sous-rubriques concernées. La règle s’applique dès la première sous-rubrique. Le suivi automatique reprend après la remise à zéro et la dernière consultation et les signets sont conservés.
+
+**Acceptation** Annuler la confirmation conserve la progression de toute la branche. Confirmer remet uniquement la branche concernée à zéro et la lecture suivante fait de nouveau avancer son pourcentage. Les anciennes observations reçues d’un appareil resté hors ligne ne doivent pas restaurer la progression remise à zéro. Préserver les observations déjà masquées par le mode non lu lors de la mise à jour. Utiliser `tests/fixtures/b02/editorial.md` pour les essais manuels qui modifient une progression. [Aide Kobo](https://help.kobo.com/hc/en-us/articles/360018102733-Manage-books-in-your-Kobo-account) · [Aide Readwise Reader](https://docs.readwise.io/reader/docs/faqs#how-do-i-return-to-my-previous-location-after-skimming-ahead-or-backward)
+
+**Mise en œuvre** La remise à zéro s’applique aussi à l’ouvrage entier depuis son menu, avec confirmation. Les commandes historiques de retour au suivi automatique apparaissent pour les anciennes corrections forcées. Deux appareils simulés convergent même lorsqu’une ancienne observation arrive avec une horloge supérieure à la remise à zéro. Une sauvegarde fusionnée conserve ses lectures encore effectives et respecte les remises à zéro locales. L’adoption d’une révision conserve les remises à zéro connues des rubriques intactes et de l’ouvrage entier. Les rubriques remaniées et les remises à zéro de l’ancienne édition découvertes après adoption restent soumises aux limites décrites dans `ARCHITECTURE.md`.
+
+**Mesures synthétiques** Sur Windows i7-1365U, Node 24 et IndexedDB simulée, la médiane de la transaction « marquer comme lu » est de 7,6 ms pour 3 000 blocs et 50,1 ms pour 20 000 blocs. La transaction de remise à zéro prend respectivement 3,2 ms et 23,0 ms et ajoute un seul événement. Une coche de 20 000 blocs transfère 1,78 Mo ou 2,82 Mo après remise à zéro, et huit cycles synthétiques atteignent 20,48 Mio de journal. Le moteur actuel relit les lots de progression lors des échanges. Affiner la mesure sur les appareils réels si l’usage de la coche globale sur de gros ouvrages le justifie.
+
+**Contrôles du 1er décembre 2026** Build Vite, TypeScript, ESLint, Prettier, 655 tests Vitest sur 47 suites et 44 scénarios Chrome séquentiels en 97,5 s réussis. Couverture de 95,81 % des lignes et 88,59 % des branches. `jscpd` Node.js 4.3.0 mesure 0 % sur TypeScript, CSS et HTML au seuil du dépôt. Gitleaks réussit sur les changements de source et les fichiers de publication. Les revues indépendantes, les tests de sécurité et la QA ont vérifié le parcours, notamment l’observation en attente lors d’une remise à zéro, la fusion des sauvegardes et l’adoption d’une révision. Le candidat `work/b16-checkpoint/blacture-b13-b16.zip` contient 13 fichiers vérifiés par empreinte, bundle `app-Def_qa0c.js`. Publication et essai Google Drive réel en attente du checkpoint propriétaire.
+
+**Checkpoint groupé B13–B16** Mettre à jour Windows et Android avant une première remise à zéro synchronisée. Dans l’ouvrage synthétique, vérifier le geste direct sur une feuille, l’annulation puis la confirmation sur une branche, le retour de la progression à la relecture et la conservation du signet et de la dernière consultation. Garder l’autre appareil hors ligne au moment de la remise à zéro, puis vérifier que la reconnexion conserve la remise à zéro et partage la nouvelle lecture. Vérifier également le défilement tactile et le pourcentage du contenu parcouru dans les scénarios B13 et B15.
+
+**Clôture du 2 décembre 2026.** Le propriétaire a décoché un chapitre sur Android et a constaté l’état mis à jour sous Windows après synchronisation. Il valide la clôture. L’annulation, la reprise de la progression à la relecture et le rejet d’anciennes observations hors ligne sont couverts par les tests automatisés.
+
+**Contrôles communs de clôture B15 et B16.** Le candidat destiné à `main` passe le build Vite, TypeScript, ESLint, Prettier et 657 tests Vitest sur 47 suites. V8 mesure 95,83 % de couverture des lignes et 88,67 % des branches. `jscpd` détecte 0 % de duplication. La première suite Chrome passe 43 scénarios sur 44. Le scénario de remise à zéro supposait que la branche était repliée. Après adaptation du test pour respecter l’état initial du sommaire, les 10 scénarios Chrome de progression et de Drive simulé passent. La contre-revue vérifie les anciens formats de lots et l’isolation des retouches de B10.
+
 ## B13 — Défilement continu entre les rubriques (F04, F05)
 
 **Statut** Terminé. Effort M, complexité et risque moyens pour la fluidité et la stabilité de la position de lecture.
@@ -48,7 +98,7 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 
 **Mise en œuvre et preuves** Le lecteur précharge les rubriques voisines dans les deux sens, conserve au plus cinq passages montés et stabilise le passage visible lors d’un ajout au-dessus. Après défilement, le sommaire, la reprise et la cible du signet se repèrent au centre de la zone de lecture. Un signet posé juste après un saut cible le passage ouvert. Les tests de régression et la revue indépendante couvrent les rubriques courtes, les changements de direction, le redimensionnement et les sauts depuis le sommaire. Les scénarios Chrome de défilement dans les deux sens, reprise et restauration de l’édition précédente ont réussi.
 
-**Clôture du 2 décembre 2026.** Le propriétaire trouve le lecteur et le défilement satisfaisants sur la version publiée. Les scénarios Chrome vérifient l’enchaînement dans les deux sens et les tests automatisés couvrent le geste tactile. Le checkpoint consacré au calcul et aux corrections de progression se poursuit au titre de B15 et B16.
+**Clôture du 2 décembre 2026.** Le propriétaire trouve le lecteur et le défilement satisfaisants sur la version publiée. Les scénarios Chrome vérifient l’enchaînement dans les deux sens et les tests automatisés couvrent le geste tactile. Le checkpoint consacré au calcul et aux corrections de progression est consigné dans B15 et B16.
 
 **Contrôles communs de clôture B09, B11 et B13.** L’instantané préparé pour `main` passe le build Vite, TypeScript, ESLint, Prettier et 605 tests Vitest sur 47 suites. V8 mesure 95,78 % de couverture des lignes et 88,59 % des branches. Les 42 scénarios Chrome séquentiels passent en 83,8 s. `jscpd` détecte 0 % de duplication sur TypeScript, CSS et HTML. La contre-revue vérifie les dépendances entre signets, import et défilement. La version 0.6.1 déjà publiée contient aussi les changements des tickets encore en validation.
 

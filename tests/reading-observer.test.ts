@@ -302,3 +302,290 @@ it("does not count the text underneath expanded notifications or settings", () =
     settings.remove();
   }
 });
+
+function scrollFixture() {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const visibility = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("visible");
+  vi.spyOn(window, "innerHeight", "get").mockReturnValue(500);
+  vi.spyOn(window, "innerWidth", "get").mockReturnValue(400);
+  let offset = 0;
+  let layoutShift = 0;
+  vi.spyOn(window, "scrollY", "get").mockImplementation(() => offset);
+  const toolbar = document.createElement("header");
+  vi.spyOn(toolbar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 100),
+  );
+  const contents = document.createElement("article");
+  const definitions = [
+    { id: "notice", tag: "p", top: 110, height: 45, fragment: "first" },
+    { id: "table", tag: "table", top: 160, height: 1_200, fragment: "first" },
+    { id: "end", tag: "p", top: 1_550, height: 60, fragment: "next" },
+  ];
+  for (const { id, tag, top, height, fragment } of definitions) {
+    let wrapper = contents.querySelector(
+      `[data-reader-fragment="${fragment}"]`,
+    );
+    if (!wrapper) {
+      wrapper = document.createElement("section");
+      wrapper.setAttribute("data-reader-fragment", fragment);
+      contents.append(wrapper);
+    }
+    const element = document.createElement(tag);
+    element.dataset.blockId = id;
+    wrapper.append(element);
+    vi.spyOn(element, "getBoundingClientRect").mockImplementation(
+      () => new DOMRect(0, top + layoutShift - offset, 400, height),
+    );
+  }
+  for (const wrapper of contents.children) {
+    const fragment = wrapper.getAttribute("data-reader-fragment");
+    const blocks = definitions.filter((item) => item.fragment === fragment);
+    const top = blocks[0]!.top;
+    const last = blocks.at(-1)!;
+    vi.spyOn(wrapper, "getBoundingClientRect").mockImplementation(
+      () =>
+        new DOMRect(
+          0,
+          top + layoutShift - offset,
+          400,
+          last.top + last.height - top,
+        ),
+    );
+  }
+  document.body.append(contents);
+  const traversal = vi.fn();
+  const stop = watchReading(
+    contents,
+    toolbar,
+    [],
+    vi.fn(),
+    (fragment) =>
+      definitions
+        .filter((item) => item.fragment === fragment)
+        .map(({ id }) => ({ id, weight: 30 })),
+    toolbar,
+    traversal,
+  );
+  return {
+    traversal,
+    visibility,
+    contents,
+    touch(type: string, y?: number) {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "touches", {
+        value: y === undefined ? [] : [{ clientY: y }],
+      });
+      contents.dispatchEvent(event);
+    },
+    wheel(deltaY: number) {
+      contents.dispatchEvent(
+        new WheelEvent("wheel", { deltaY, bubbles: true }),
+      );
+    },
+    move(delta: number) {
+      offset += delta;
+    },
+    scroll(delta: number, shift = 0) {
+      offset += delta;
+      layoutShift += shift;
+      window.dispatchEvent(new Event("scroll"));
+    },
+    stop() {
+      stop();
+      contents.remove();
+    },
+  };
+}
+
+it("credits a sequential wheel movement across a notice and visible bands of a long editorial table without waiting", () => {
+  const reader = scrollFixture();
+  try {
+    vi.advanceTimersByTime(2_000);
+    expect(reader.traversal).not.toHaveBeenCalled();
+    reader.wheel(220);
+    reader.scroll(220);
+    vi.advanceTimersByTime(300);
+    expect(
+      reader.contents.querySelector('[data-block-id="end"]')!
+        .getBoundingClientRect,
+    ).not.toHaveBeenCalled();
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "notice", fragmentId: "first", coverage: 15 },
+      { id: "table", fragmentId: "first", coverage: 0b0011 },
+    ]);
+    reader.wheel(310);
+    reader.scroll(310);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(200);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "table", fragmentId: "first", coverage: 0b0110 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});
+
+it("reports revisited coverage again so a failed storage write can be retried", () => {
+  const reader = scrollFixture();
+  try {
+    reader.wheel(100);
+    reader.scroll(100);
+    vi.advanceTimersByTime(550);
+    reader.wheel(-100);
+    reader.scroll(-100);
+    vi.advanceTimersByTime(550);
+    expect(reader.traversal).toHaveBeenCalledTimes(2);
+    expect(reader.traversal.mock.calls[0]).toEqual(
+      reader.traversal.mock.calls[1],
+    );
+  } finally {
+    reader.stop();
+  }
+});
+
+it("excludes jumps, loss of focus, and DOM anchoring from the coverage recorded during wheel movements", () => {
+  const reader = scrollFixture();
+  try {
+    reader.scroll(30);
+    reader.wheel(1_200);
+    reader.scroll(1_200);
+    reader.wheel(80);
+    reader.scroll(80, 80);
+    reader.wheel(80);
+    reader.contents.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    reader.scroll(80);
+    reader.visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    reader.wheel(40);
+    reader.scroll(40);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).not.toHaveBeenCalled();
+  } finally {
+    reader.stop();
+  }
+});
+
+it("delivers the last traversal when closing or jumping before the scheduled batch", () => {
+  const reader = scrollFixture();
+  reader.wheel(100);
+  reader.scroll(100);
+  reader.stop();
+  expect(reader.traversal).toHaveBeenCalledWith([
+    { id: "notice", fragmentId: "first", coverage: 15 },
+    { id: "table", fragmentId: "first", coverage: 0b0001 },
+  ]);
+});
+
+it("keeps traversal acquired before page suspension", () => {
+  const reader = scrollFixture();
+  try {
+    reader.wheel(100);
+    reader.scroll(100);
+    reader.visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("pagehide"));
+    expect(reader.traversal).toHaveBeenCalledTimes(1);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "notice", fragmentId: "first", coverage: 15 },
+      { id: "table", fragmentId: "first", coverage: 0b0001 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});
+
+it("keeps small wheel impulses from crediting a rapid multi-screen sweep", () => {
+  const reader = scrollFixture();
+  try {
+    for (let step = 0; step < 9; step++) {
+      reader.wheel(150);
+      reader.scroll(150);
+      vi.advanceTimersByTime(20);
+    }
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).not.toHaveBeenCalled();
+    reader.wheel(80);
+    reader.scroll(80);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "end", fragmentId: "next", coverage: 15 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});
+
+it("keeps the previous viewport when a passive wheel callback arrives after the compositor moved it", () => {
+  const reader = scrollFixture();
+  try {
+    reader.move(220);
+    reader.wheel(220);
+    reader.scroll(0);
+    vi.advanceTimersByTime(550);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "notice", fragmentId: "first", coverage: 15 },
+      { id: "table", fragmentId: "first", coverage: 0b0011 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});
+
+it("starts late wheel coverage from the viewport reached by a prior inactive jump", () => {
+  const reader = scrollFixture();
+  try {
+    reader.scroll(850);
+    vi.advanceTimersByTime(120);
+    reader.move(220);
+    reader.wheel(220);
+    reader.scroll(0);
+    vi.advanceTimersByTime(550);
+    expect(reader.traversal).toHaveBeenCalledTimes(1);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "table", fragmentId: "first", coverage: 0b1000 },
+      { id: "end", fragmentId: "next", coverage: 0b0001 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});
+
+it("recognizes sequential touch and PageDown without counting touch inertia or a navigation key", () => {
+  const reader = scrollFixture();
+  try {
+    reader.touch("touchstart", 350);
+    reader.touch("touchmove", 130);
+    reader.scroll(220);
+    reader.touch("touchend");
+    vi.advanceTimersByTime(100);
+    reader.scroll(310);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).toHaveBeenCalledTimes(1);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "notice", fragmentId: "first", coverage: 15 },
+      { id: "table", fragmentId: "first", coverage: 0b0011 },
+    ]);
+    reader.contents.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+    );
+    reader.scroll(350);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).toHaveBeenCalledTimes(1);
+    reader.contents.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "PageDown", bubbles: true }),
+    );
+    reader.scroll(300);
+    vi.advanceTimersByTime(300);
+    expect(reader.traversal).toHaveBeenCalledTimes(2);
+    expect(reader.traversal).toHaveBeenLastCalledWith([
+      { id: "table", fragmentId: "first", coverage: 0b1000 },
+      { id: "end", fragmentId: "next", coverage: 0b1111 },
+    ]);
+  } finally {
+    reader.stop();
+  }
+});

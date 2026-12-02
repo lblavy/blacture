@@ -52,6 +52,31 @@ async function readingIndex(markdown: string): Promise<ReadingIndex> {
 }
 
 describe("edition progress migration", () => {
+  it("carries resets of intact scopes and the book across a new edition", () => {
+    const previous: ReadingIndex = {
+      sections: [
+        { id: section, parentId: null, fragmentIds: ["main"] },
+        { id: child, parentId: section, fragmentIds: ["child"] },
+      ],
+      fragments: { main: blocks(alpha), child: blocks(beta) },
+    };
+    const next = {
+      ...previous,
+      fragments: { ...previous.fragments, main: blocks(alpha, gamma) },
+    };
+    const result = migrateEditionProgress(previous, next, {
+      observations: { [beta]: partial },
+      modes: { [BOOK_SCOPE]: "auto", [section]: "auto", [child]: "auto" },
+      resets: { [BOOK_SCOPE]: "book", [section]: "changed", [child]: "intact" },
+    });
+    expect(result.progress).toEqual({
+      observations: { [beta]: partial },
+      modes: { [BOOK_SCOPE]: "auto", [child]: "auto" },
+      resets: { [BOOK_SCOPE]: "book", [child]: "intact" },
+      inheritedResets: { [BOOK_SCOPE]: true, [child]: true },
+    });
+    expect(result.omitted).toBe(1);
+  });
   it("recovers unchanged observations and follows a block across fragment boundaries", () => {
     const previous = flat({ original: blocks(alpha, beta, gamma) });
     const next = flat({

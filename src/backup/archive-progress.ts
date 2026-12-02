@@ -11,6 +11,7 @@ import {
   readProgressMode,
   readProgressObservation,
   readProgressPosition,
+  readProgressResetId,
 } from "../sync/progress-batches";
 import {
   authoredAnchorFragments,
@@ -69,8 +70,18 @@ function editionReferences({ manifest, fragments }: EditionPackage) {
 
 type References = ReturnType<typeof editionReferences>;
 
+function readInheritedResets(value: unknown, resets: ProgressState["resets"]) {
+  return Object.fromEntries<true>(
+    Object.entries(record(value)).map(([id, inherited]) => {
+      if (inherited !== true || !resets || !Object.hasOwn(resets, id))
+        invalidProgress();
+      return [id, inherited];
+    }),
+  );
+}
+
 function readState(value: unknown, references: References): ProgressState {
-  const { observations, modes, last } = record(value);
+  const { observations, modes, resets, inheritedResets, last } = record(value);
   const state: ProgressState = {
     observations: Object.fromEntries(
       Object.entries(record(observations)).map(([id, observation]) => {
@@ -85,6 +96,15 @@ function readState(value: unknown, references: References): ProgressState {
       }),
     ),
   };
+  if (resets !== undefined)
+    state.resets = Object.fromEntries(
+      Object.entries(record(resets)).map(([id, resetId]) => {
+        references.requireScope(id);
+        return [id, readProgressResetId(resetId)];
+      }),
+    );
+  if (inheritedResets !== undefined)
+    state.inheritedResets = readInheritedResets(inheritedResets, state.resets);
   if (last !== undefined) {
     state.last = readProgressPosition(last);
     references.requirePosition(state.last);
@@ -101,6 +121,7 @@ function validateEventReferences(event: ProgressEvent, references: References) {
         references.requireBlock(sample.unitId);
       break;
     case "mode":
+    case "reset":
       references.requireScope(event.scopeId);
       break;
     case "visit":

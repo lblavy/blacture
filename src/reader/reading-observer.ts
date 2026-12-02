@@ -1,12 +1,13 @@
 import type { ReadingUnit } from "../domain/progress";
 import { excludedReadingRegions } from "../reading-index";
+import {
+  readingBandMidpoints,
+  watchTraversal,
+  type ReadingBounds as Bounds,
+  type TraversalSample,
+} from "./reading-traversal";
 
-interface Bounds {
-  top: number;
-  bottom: number;
-  left: number;
-  right: number;
-}
+export type { TraversalSample } from "./reading-traversal";
 
 interface Target {
   id: string;
@@ -30,11 +31,7 @@ const fullCoverage = (1 << bandCount) - 1;
 function visibleBands(box: Bounds, top: number, bottom: number) {
   const height = box.bottom - box.top;
   const slice = height / bandCount;
-  let coverage = 0;
-  for (let band = 0; band < bandCount; band++) {
-    const midpoint = box.top + (band + 0.5) * slice;
-    if (top <= midpoint && midpoint <= bottom) coverage |= 1 << band;
-  }
+  const coverage = readingBandMidpoints(box, top, bottom);
   const centralBand = Math.floor(((top + bottom) / 2 - box.top) / slice);
   return coverage || 1 << centralBand;
 }
@@ -81,6 +78,7 @@ interface ObservedElement {
   element: HTMLElement;
   disclosures: HTMLDetailsElement[];
   fragmentId?: string;
+  region?: Element;
 }
 
 type MountedUnits = (fragmentId: string) => readonly ReadingUnit[];
@@ -104,7 +102,7 @@ function collectElements(
     elements.set(id, {
       element,
       disclosures,
-      ...(fragmentId === undefined ? {} : { fragmentId }),
+      ...(fragmentId === undefined ? {} : { fragmentId, region: contents }),
     });
   }
 }
@@ -126,10 +124,36 @@ function observeElements(
   return elements;
 }
 
-function* measuredTargets(elements: Map<string, ObservedElement>) {
-  for (const [id, { element, disclosures }] of elements) {
-    if (disclosures.every(({ open }) => open))
-      yield { id, box: element.getBoundingClientRect() };
+function nearbyRegions(viewport: Bounds) {
+  const margin = viewport.bottom - viewport.top;
+  const measured = new Map<Element, boolean>();
+  return (region: Element) => {
+    const known = measured.get(region);
+    if (known !== undefined) return known;
+    const { top, bottom } = region.getBoundingClientRect();
+    const nearby =
+      bottom > viewport.top - margin && top < viewport.bottom + margin;
+    measured.set(region, nearby);
+    return nearby;
+  };
+}
+
+function* measuredTargets(
+  elements: Map<string, ObservedElement>,
+  viewport: Bounds,
+) {
+  const withinRange = nearbyRegions(viewport);
+  for (const [id, { element, disclosures, fragmentId, region }] of elements) {
+    if (
+      (!region || withinRange(region)) &&
+      disclosures.every(({ open }) => open)
+    )
+      yield {
+        id,
+        element,
+        box: element.getBoundingClientRect(),
+        ...(fragmentId === undefined ? {} : { fragmentId }),
+      };
   }
 }
 
@@ -148,6 +172,7 @@ export function watchReading(
   onSample: (sample: ReadingSample) => void,
   mountedUnits?: MountedUnits,
   header = toolbar,
+  onTraversal?: (samples: readonly TraversalSample[]) => void,
 ) {
   const source = mountedUnits ?? units;
   const overlays = Array.from(
@@ -163,6 +188,42 @@ export function watchReading(
     previous = undefined;
   }
 
+  function viewport() {
+    return {
+      top: Math.max(0, header.getBoundingClientRect().bottom),
+      bottom: window.innerHeight,
+      left: 0,
+      right: window.innerWidth,
+    };
+  }
+
+  function eligible() {
+    return (
+      canRead(toolbar) && !overlays.some(({ open, hidden }) => open && !hidden)
+    );
+  }
+
+  const traversal =
+    onTraversal &&
+    watchTraversal({
+      contents,
+      viewport,
+      measure: (bounds) => measuredTargets(elements, bounds),
+      eligible,
+      report: onTraversal,
+      signal: listeners.signal,
+    });
+
+  function resetContext() {
+    reset();
+    traversal?.invalidate();
+  }
+
+  function suspendContext() {
+    resetContext();
+    traversal?.flush();
+  }
+
   function refresh() {
     const next = observeElements(contents, source);
     if (
@@ -174,20 +235,12 @@ export function watchReading(
   }
 
   function sample() {
-    if (
-      !canRead(toolbar) ||
-      overlays.some(({ open, hidden }) => open && !hidden)
-    ) {
+    if (!eligible()) {
       reset();
       return;
     }
-    const viewport = {
-      top: Math.max(0, header.getBoundingClientRect().bottom),
-      bottom: window.innerHeight,
-      left: 0,
-      right: window.innerWidth,
-    };
-    const chosen = readingCandidate(measuredTargets(elements), viewport);
+    const bounds = viewport();
+    const chosen = readingCandidate(measuredTargets(elements, bounds), bounds);
     if (!chosen) {
       reset();
       return;
@@ -207,32 +260,34 @@ export function watchReading(
     });
   }
 
-  for (const event of [
-    "scroll",
-    "resize",
-    "blur",
-    "focus",
-    "pagehide",
-    "pageshow",
-  ]) {
-    window.addEventListener(event, reset, {
+  for (const event of ["resize", "blur", "focus", "pageshow"]) {
+    window.addEventListener(event, resetContext, {
       signal: listeners.signal,
       passive: true,
     });
   }
-  document.addEventListener("visibilitychange", reset, {
+  window.addEventListener("scroll", reset, {
+    signal: listeners.signal,
+    passive: true,
+  });
+  window.addEventListener("pagehide", suspendContext, {
     signal: listeners.signal,
   });
-  contents.addEventListener("toggle", reset, {
+  document.addEventListener("visibilitychange", suspendContext, {
+    signal: listeners.signal,
+  });
+  contents.addEventListener("toggle", resetContext, {
     signal: listeners.signal,
     capture: true,
   });
-  toolbar.addEventListener("toggle", reset, {
+  toolbar.addEventListener("toggle", resetContext, {
     signal: listeners.signal,
     capture: true,
   });
   for (const overlay of overlays)
-    overlay.addEventListener("toggle", reset, { signal: listeners.signal });
+    overlay.addEventListener("toggle", resetContext, {
+      signal: listeners.signal,
+    });
   const observer = mountedUnits ? new MutationObserver(refresh) : undefined;
   observer?.observe(contents, { childList: true });
   const timer = window.setInterval(sample, sampleInterval);
@@ -240,5 +295,6 @@ export function watchReading(
     listeners.abort();
     observer?.disconnect();
     window.clearInterval(timer);
+    traversal?.close();
   };
 }

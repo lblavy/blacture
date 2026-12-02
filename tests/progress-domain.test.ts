@@ -6,10 +6,13 @@ import {
   FULL_COVERAGE,
   READING_TIME_MS,
   changeMode,
+  completedScopeSamples,
   effectiveMode,
   isUnitComplete,
   observeReading,
   observeReadings,
+  readingSamplesWithReset,
+  resetReading,
   setLastConsultation,
   summarizeProgress,
   type ProgressState,
@@ -37,6 +40,59 @@ const basic: ReadingIndex = {
 function complete(index: ReadingIndex, state: ProgressState, unitId: string) {
   return observeReading(index, state, unitId, READING_TIME_MS, FULL_COVERAGE);
 }
+
+describe("réinitialisation d’une rubrique", () => {
+  it("efface les observations et forçages de la branche et préserve le reste de l’ouvrage", () => {
+    const forced = changeMode(basic, EMPTY_PROGRESS, BOOK_SCOPE, "read");
+    const position = { fragmentId: "junior", blockId: "passage" };
+    const original = setLastConsultation(
+      basic,
+      observeReadings(basic, forced, completedScopeSamples(basic, "parent")),
+      position,
+    );
+    const reset = resetReading(basic, original, "child", "first");
+    expect(Object.keys(original.observations)).toEqual([
+      "main",
+      "end",
+      "detail",
+      "passage",
+    ]);
+    expect(Object.keys(reset.observations)).toEqual(["main", "end"]);
+    expect(reset.modes).toEqual({ [BOOK_SCOPE]: "read", child: "auto" });
+    expect(reset.last).toEqual(position);
+    expect(summarizeProgress(basic, reset).sections.grandchild?.status).toBe(
+      "unstarted",
+    );
+  });
+
+  it("marque chaque observation avec le dernier reset qui concerne son bloc", () => {
+    const source = completedScopeSamples(basic, BOOK_SCOPE);
+    expect(source.map(({ unitId }) => unitId)).toEqual([
+      "main",
+      "end",
+      "detail",
+      "passage",
+    ]);
+    const parent = resetReading(basic, EMPTY_PROGRESS, "parent", "first");
+    const child = resetReading(basic, parent, "child", "second");
+    const tagged = readingSamplesWithReset(basic, child, source);
+    expect(tagged.map(({ afterReset }) => afterReset)).toEqual([
+      "first",
+      "first",
+      "second",
+      "second",
+    ]);
+    const reset = resetReading(basic, child, "parent", "third");
+    expect(reset.resets).toEqual({ parent: "third" });
+    expect(
+      readingSamplesWithReset(basic, reset, tagged).map(
+        ({ afterReset }) => afterReset,
+      ),
+    ).toEqual(source.map(() => "third"));
+    expect(resetReading(basic, reset, "unknown", "fourth")).toBe(reset);
+    expect(completedScopeSamples(basic, "blank")).toEqual([]);
+  });
+});
 
 describe("observations de lecture", () => {
   it("cumule huit secondes et exige le passage dans les quatre bandes d’un bloc long", () => {
@@ -105,6 +161,88 @@ describe("observations de lecture", () => {
 });
 
 describe("agrégation du contenu propre et des descendants", () => {
+  it("crédite les bandes parcourues d’un bloc long et conserve la reprise sur ce bloc", () => {
+    const state = observeReading(
+      basic,
+      EMPTY_PROGRESS,
+      "main",
+      READING_TIME_MS,
+      0b0101,
+    );
+    const summary = summarizeProgress(basic, state);
+    expect(summary.sections.parent).toMatchObject({
+      status: "partial",
+      ownReadWeight: 47.5,
+      percent: 7,
+    });
+    expect(summary.firstUnread).toEqual({
+      fragmentId: "preface",
+      blockId: "main",
+    });
+  });
+
+  it("garde la part exacte sous un pour cent et arrondit à l’entier à partir de un pour cent", () => {
+    const state = observeReading(
+      basic,
+      EMPTY_PROGRESS,
+      "end",
+      READING_TIME_MS,
+      0b0001,
+    );
+    expect(summarizeProgress(basic, state).book).toMatchObject({
+      status: "partial",
+      readWeight: 1.25,
+      percent: (100 * 1.25) / 600,
+    });
+    const boundary: ReadingIndex = {
+      sections: [{ id: "parent", parentId: null, fragmentIds: ["preface"] }],
+      fragments: {
+        preface: [
+          { id: "start", weight: 4 },
+          { id: "next", weight: 6 },
+          { id: "rest", weight: 90 },
+        ],
+      },
+    };
+    for (const [unitId, coverage, percent] of [
+      ["start", 0b0001, 1],
+      ["next", 0b0001, 1],
+      ["start", 0b0011, 2],
+    ] as const) {
+      const observed = observeReading(
+        boundary,
+        EMPTY_PROGRESS,
+        unitId,
+        READING_TIME_MS,
+        coverage,
+      );
+      expect(summarizeProgress(boundary, observed).book.percent).toBe(percent);
+    }
+  });
+
+  it("garde la reprise lorsqu’une couverture partielle porte la part parcourue au-delà de 95 %", () => {
+    const index: ReadingIndex = {
+      sections: [{ id: "parent", parentId: null, fragmentIds: ["preface"] }],
+      fragments: {
+        preface: [
+          { id: "main", weight: 94 },
+          { id: "end", weight: 6 },
+        ],
+      },
+    };
+    const state = observeReading(
+      index,
+      complete(index, EMPTY_PROGRESS, "main"),
+      "end",
+      READING_TIME_MS,
+      0b0011,
+    );
+    expect(summarizeProgress(index, state)).toMatchObject({
+      book: { status: "partial", percent: 97 },
+      firstUnread: { fragmentId: "preface", blockId: "end" },
+    });
+  });
+
   it("applique le seuil de 95 % au contenu propre sans masquer les descendants encore à lire", () => {
     expect(COMPLETION_RATIO).toBe(0.95);
     const ownComplete = complete(basic, EMPTY_PROGRESS, "main");

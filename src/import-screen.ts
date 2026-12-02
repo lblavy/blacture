@@ -18,6 +18,7 @@ import {
   listBooks,
   matchesEditionRender,
   mergeBookBackup,
+  readProgress,
   replaceEdition,
   replaceWithBookBackup,
   restoreBookBackup,
@@ -61,6 +62,7 @@ const importServices = {
   runImport,
   listBooks,
   matchesEditionRender,
+  readProgress,
   saveEdition,
   replaceEdition,
   restoreBookBackup,
@@ -196,6 +198,13 @@ export function startImportScreen(
 
   function changeBookMode(entry: CatalogEntry, mode: ReadingMode) {
     if (progressChange || importUnavailable()) return;
+    if (
+      mode === "unread" &&
+      !window.confirm(
+        `Remettre à zéro toute la progression de « ${entry.title} » ?`,
+      )
+    )
+      return;
     setStatusMessage(status, "");
     progressChange = actions
       .setBookMode(entry, mode)
@@ -244,6 +253,7 @@ export function startImportScreen(
         run();
       });
       menu.append(button);
+      return button;
     }
     details.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && details.open) close();
@@ -268,9 +278,25 @@ export function startImportScreen(
         addAction("mark-unread", "Marquer comme non lu", () =>
           changeBookMode(entry, "unread"),
         );
-      addAction("automatic-progress", "Revenir au suivi automatique", () =>
-        changeBookMode(entry, "auto"),
+      const legacy = addAction(
+        "automatic-progress",
+        "Revenir au suivi automatique",
+        () => changeBookMode(entry, "auto"),
       );
+      legacy.hidden = true;
+      details.addEventListener("toggle", () => {
+        if (!details.open) return;
+        void services.readProgress(entry.key).then(
+          ({ modes }) => {
+            legacy.hidden = !Object.values(modes).some(
+              (mode) => mode === "read" || mode === "unread",
+            );
+          },
+          () => {
+            legacy.hidden = true;
+          },
+        );
+      });
     }
 
     function addBackupActions() {

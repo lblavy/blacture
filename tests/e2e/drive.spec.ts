@@ -187,11 +187,11 @@ function googleFixture(origin: string) {
         ({ metadata }) => metadata.appProperties.kind === "edition",
       ).length;
     },
-    hasUnreadChange() {
+    hasProgressReset() {
       return [...files.values()].some(
         ({ metadata, body }) =>
           metadata.appProperties.kind === "progress" &&
-          body.toString("utf8").includes('"mode":"unread"'),
+          body.toString("utf8").includes('"kind":"reset"'),
       );
     },
     bookmarkUploads() {
@@ -311,12 +311,16 @@ async function publishUnreadSection(
   await expectSectionProgress(page, "Deuxième passage", /^Non commencé$/u);
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
   await focus(page);
-  for (let attempt = 0; attempt < 100 && !google.hasUnreadChange(); attempt++) {
+  for (
+    let attempt = 0;
+    attempt < 100 && !google.hasProgressReset();
+    attempt++
+  ) {
     await new Promise((done) => setTimeout(done, 100));
   }
   assert.ok(
-    google.hasUnreadChange(),
-    "The simulated Drive received the manual section change",
+    google.hasProgressReset(),
+    "The simulated Drive received the section reset",
   );
 }
 

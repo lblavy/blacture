@@ -123,7 +123,7 @@ function collectFragmentChecks(
     if ("samples" in event) {
       if (event.samples.some(({ unitId }) => !references.units.has(unitId)))
         invalidReference();
-    } else if (event.kind === "mode") {
+    } else if (event.kind === "mode" || event.kind === "reset") {
       if (
         event.scopeId !== BOOK_SCOPE &&
         !references.sections.has(event.scopeId)

@@ -4,12 +4,14 @@ import {
   EMPTY_PROGRESS,
   FULL_COVERAGE,
   READING_TIME_MS,
+  changeMode,
   effectiveMode,
   summarizeProgress,
   type ReadingIndex,
 } from "../src/domain/progress";
 import {
   mergeProgressEvents,
+  restoreResetTracking,
   type ProgressEvent,
 } from "../src/domain/progress-sync";
 
@@ -39,6 +41,252 @@ function observe(
     samples: [{ unitId, elapsedMs, coverage }],
   };
 }
+
+describe("réinitialisation de la progression B16", () => {
+  const reset = {
+    kind: "reset",
+    deviceId: "windows",
+    clock: 3,
+    scopeId: "section-30",
+    resetId: "first",
+  } satisfies ProgressEvent;
+
+  it("retains real reads of the new edition after migration but excludes obsolete snapshots", () => {
+    const inherited = {
+      ...reset,
+      clock: 60,
+      inherited: { deviceId: "original", clock: 9 },
+    } satisfies ProgressEvent;
+    const actual = observe("android", 1, "passage-30", 1234, 1);
+    const old = observe("android", 50, "passage-30");
+    const postReset = {
+      ...observe("windows", 61, "passage-30", 2021, 2),
+      kind: "migrate",
+      samples: [
+        {
+          unitId: "passage-30",
+          elapsedMs: 2021,
+          coverage: 2,
+          afterReset: reset.resetId,
+        },
+      ],
+    } satisfies ProgressEvent;
+    const events = [
+      inherited,
+      actual,
+      postReset,
+      { ...old, kind: "migrate" as const },
+      { ...old, clock: 51, kind: "recover" as const },
+    ];
+    const result = mergeProgressEvents(index, events);
+    expect(result.inheritedResets).toEqual({ "section-30": true });
+    expect(result.observations).toEqual({
+      "passage-30": { elapsedMs: 3255, coverage: 3 },
+    });
+    const cleared = mergeProgressEvents(index, [
+      ...events,
+      { ...reset, resetId: "native" },
+    ]);
+    expect(cleared.resets).toEqual({ "section-30": "native" });
+    expect(cleared.inheritedResets).toBeUndefined();
+    expect(cleared.observations).toEqual({});
+  });
+
+  it("retains new readings recorded on a device with an earlier inherited reset", () => {
+    const previous = {
+      ...reset,
+      inherited: { deviceId: "original", clock: 9 },
+    } satisfies ProgressEvent;
+    const latest = {
+      ...previous,
+      clock: 4,
+      resetId: "latest",
+      inherited: { deviceId: "original", clock: 10 },
+    } satisfies ProgressEvent;
+    const sample = {
+      unitId: "passage-30",
+      elapsedMs: 1200,
+      coverage: 1,
+      afterReset: previous.resetId,
+    };
+    const actual = {
+      kind: "observe",
+      deviceId: "android",
+      clock: 30,
+      samples: [sample],
+    } satisfies ProgressEvent;
+    const migrated = {
+      ...actual,
+      kind: "migrate",
+      clock: 29,
+      samples: [{ ...sample, coverage: 15 }],
+    } satisfies ProgressEvent;
+    const result = mergeProgressEvents(index, [
+      latest,
+      actual,
+      migrated,
+      previous,
+    ]);
+    expect(result.observations).toEqual({
+      "passage-30": { elapsedMs: 1200, coverage: 1 },
+    });
+  });
+
+  it("uses the original reset order when devices adopt the edition in reverse order", () => {
+    const child = {
+      ...reset,
+      clock: 33,
+      inherited: { deviceId: "original", clock: 2 },
+    } satisfies ProgressEvent;
+    const parent = {
+      ...reset,
+      clock: 1,
+      scopeId: "part",
+      resetId: "parent",
+      inherited: { deviceId: "original", clock: 3 },
+    } satisfies ProgressEvent;
+    const result = mergeProgressEvents(index, [parent, child]);
+    expect(result).toEqual(mergeProgressEvents(index, [child, parent]));
+    expect(result.resets).toEqual({ part: "parent" });
+    expect(result.inheritedResets).toEqual({ part: true });
+    expect(() =>
+      mergeProgressEvents(index, [
+        child,
+        { ...child, inherited: { ...child.inherited, clock: 4 } },
+      ]),
+    ).toThrow(/identité/u);
+  });
+
+  it("keeps a newer-edition child reset when an older ancestor has a greater clock", () => {
+    const ancestor = {
+      ...reset,
+      scopeId: "part",
+      resetId: "ancestor",
+      inherited: { deviceId: "older", clock: 100, distance: 2 },
+    } satisfies ProgressEvent;
+    const child = {
+      ...reset,
+      clock: 1,
+      inherited: { deviceId: "newer", clock: 2, distance: 1 },
+    } satisfies ProgressEvent;
+    const proof = {
+      ...observe("android", 3, "passage-30", 1234, 1),
+      kind: "migrate",
+      samples: [
+        {
+          unitId: "passage-30",
+          elapsedMs: 1234,
+          coverage: 1,
+          afterReset: child.resetId,
+        },
+      ],
+    } satisfies ProgressEvent;
+    const result = mergeProgressEvents(index, [child, proof, ancestor]);
+    expect(result).toEqual(
+      mergeProgressEvents(index, [ancestor, proof, child]),
+    );
+    expect(result.resets).toEqual({
+      part: ancestor.resetId,
+      "section-30": child.resetId,
+    });
+    expect(result.observations).toEqual({
+      "passage-30": { elapsedMs: 1234, coverage: 1 },
+    });
+  });
+
+  it("rétablit le suivi automatique local après modification d’un ancien réglage", () => {
+    const resetState = mergeProgressEvents(index, [reset]);
+    const forced = changeMode(index, resetState, "part", "read");
+    const corrected = restoreResetTracking(index, forced);
+    expect(corrected.modes).toEqual({ part: "read", "section-30": "auto" });
+    expect(effectiveMode(index, corrected, "section-35")).toBe("read");
+  });
+
+  it("écarte migration, restauration et lecture périmées, même reçues après le reset", () => {
+    const stale = observe("android", 10, "passage-30");
+    const fresh = observe("windows", 4, "passage-30", 1234, 1);
+    const events = [
+      stale,
+      { ...stale, clock: 11, kind: "migrate" as const },
+      { ...stale, clock: 12, kind: "recover" as const },
+      reset,
+      {
+        ...fresh,
+        samples: [{ ...fresh.samples[0]!, afterReset: reset.resetId }],
+      },
+      observe("android", 1, "passage-35"),
+      {
+        kind: "mode",
+        clock: 13,
+        deviceId: "android",
+        scopeId: "section-30",
+        mode: "read",
+      },
+      {
+        kind: "visit",
+        clock: 14,
+        deviceId: "android",
+        position: { fragmentId: "fragment-30" },
+      },
+      reset,
+    ] satisfies ProgressEvent[];
+    const result = mergeProgressEvents(index, events);
+    expect(result).toEqual(mergeProgressEvents(index, [...events].reverse()));
+    expect(result.resets).toEqual({ "section-30": reset.resetId });
+    expect(result.modes).toEqual({ "section-30": "auto" });
+    expect(result.last).toEqual({ fragmentId: "fragment-30" });
+    expect(result.observations).toEqual({
+      "passage-30": { elapsedMs: 1234, coverage: 1 },
+      "passage-35": { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+    });
+  });
+
+  it("départage deux resets simultanés et ne rétablit pas la lecture liée au mauvais reset", () => {
+    const parent = {
+      ...reset,
+      scopeId: "part",
+      deviceId: "android",
+      resetId: "second",
+    };
+    const parentReading = observe("android", 6, "passage-30");
+    const siblingReading = observe("android", 7, "passage-35");
+    const childReading = observe("windows", 8, "passage-30", 1234, 1);
+    const tagged = (event: ReturnType<typeof observe>, afterReset: string) => ({
+      ...event,
+      samples: [{ ...event.samples[0]!, afterReset }],
+    });
+    const events = [
+      parent,
+      reset,
+      tagged(parentReading, parent.resetId),
+      tagged(siblingReading, parent.resetId),
+      tagged(childReading, reset.resetId),
+    ];
+    const result = mergeProgressEvents(index, events);
+    expect(result).toEqual(mergeProgressEvents(index, [...events].reverse()));
+    expect(result.resets).toEqual({
+      part: parent.resetId,
+      "section-30": reset.resetId,
+    });
+    expect(result.observations).toEqual({
+      "passage-30": { elapsedMs: 1234, coverage: 1 },
+      "passage-35": { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+    });
+    expect(
+      mergeProgressEvents(index, [tagged(childReading, reset.resetId)])
+        .observations,
+    ).toEqual({});
+    expect(() =>
+      mergeProgressEvents(index, [
+        tagged(childReading, reset.resetId),
+        tagged(childReading, parent.resetId),
+      ]),
+    ).toThrow(/identité/u);
+    expect(() =>
+      mergeProgressEvents(index, [reset, { ...reset, resetId: "other" }]),
+    ).toThrow(/identité/u);
+  });
+});
 
 describe("projection du journal de lecture B06", () => {
   it("conserve les deux passages acquis hors ligne dans chaque ordre d’arrivée", () => {

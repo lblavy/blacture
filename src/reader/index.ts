@@ -561,6 +561,7 @@ export function startReader(
         return true;
       }
     }
+    if (book) await progress.refresh();
     await bookmarks.refresh();
     return false;
   }

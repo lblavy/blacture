@@ -10,6 +10,7 @@ import {
 import type { ProgressEvent } from "../src/domain/progress-sync";
 import {
   fingerprintProgressIndex,
+  nextProgressBatch,
   projectProgressBatches,
 } from "../src/sync/progress-batches";
 
@@ -49,16 +50,56 @@ function reading(
   clock: number,
   unitId: string,
   elapsedMs = READING_TIME_MS,
+  coverage = FULL_COVERAGE,
 ): ProgressEvent {
   return {
     kind: "observe",
     deviceId,
     clock,
-    samples: [{ unitId, elapsedMs, coverage: FULL_COVERAGE }],
+    samples: [{ unitId, elapsedMs, coverage }],
   };
 }
 
 describe("échange de lots de progression entre deux appareils simulés", () => {
+  it("réunit les portions d’un même bloc parcourues hors ligne et conserve la reprise après un saut", async () => {
+    const windowsBatch = encodeBatch(windows, [
+      reading(windows, 1, "passage-30", READING_TIME_MS, 0b0011),
+    ]);
+    const androidBatch = encodeBatch(android, [
+      reading(android, 1, "passage-30", READING_TIME_MS, 0b1100),
+      {
+        kind: "visit",
+        deviceId: android,
+        clock: 2,
+        position: { fragmentId: "fragment-35", blockId: "passage-35" },
+      },
+    ]);
+    for (const batch of [windowsBatch, androidBatch]) {
+      const local = await projectProgressBatches(index, editionKey, [batch]);
+      expect(
+        summarizeProgress(index, local).sections["chapter-30"],
+      ).toMatchObject({
+        status: "partial",
+        percent: 50,
+      });
+    }
+    const merged = await projectProgressBatches(index, editionKey, [
+      androidBatch,
+      windowsBatch,
+      windowsBatch,
+    ]);
+    expect(merged).toEqual(
+      await projectProgressBatches(index, editionKey, [
+        windowsBatch,
+        androidBatch,
+      ]),
+    );
+    expect(merged.last?.fragmentId).toBe("fragment-35");
+    const summary = summarizeProgress(index, merged);
+    expect(summary.sections["chapter-30"]?.percent).toBe(100);
+    expect(summary.firstUnread?.fragmentId).toBe("fragment-31");
+  });
+
   it("retrouve les chapitres 30 et 35 après livraison désordonnée et rejouement", async () => {
     const windowsIndex = structuredClone(index);
     const androidIndex = structuredClone(index);
@@ -158,6 +199,113 @@ describe("échange de lots de progression entre deux appareils simulés", () => 
       "chapter-30": "auto",
     });
     expect(state.observations["passage-30"]?.elapsedMs).toBe(READING_TIME_MS);
+  });
+
+  it("converge après une remise à zéro, un ancien lot hors ligne et une nouvelle lecture", async () => {
+    const windowsIndex: ReadingIndex = {
+      ...index,
+      sections: [
+        { id: "part", parentId: null, fragmentIds: [] },
+        ...index.sections.map((section) => ({
+          ...section,
+          parentId: section.id === "chapter-35" ? null : "part",
+        })),
+      ],
+    };
+    const androidIndex = structuredClone(windowsIndex);
+    const fingerprint = await fingerprintProgressIndex(windowsIndex);
+    const position = { fragmentId: "fragment-35", blockId: "passage-35" };
+    const resetId = "83a4e0a2-4bf4-4a01-847d-e8ce417e86b6";
+    const reset: ProgressEvent = {
+      kind: "reset",
+      deviceId: windows,
+      clock: 4,
+      scopeId: "part",
+      resetId,
+    };
+    const windowsEvents = [
+      reading(windows, 1, "passage-30"),
+      reading(windows, 2, "passage-35"),
+      { kind: "visit", deviceId: windows, clock: 3, position },
+      reset,
+    ] satisfies ProgressEvent[];
+    const androidEvents = [reading(android, 11, "passage-31")];
+    const reread: ProgressEvent = {
+      kind: "observe",
+      deviceId: android,
+      clock: 12,
+      samples: [
+        {
+          unitId: "passage-30",
+          elapsedMs: READING_TIME_MS,
+          coverage: 1,
+          afterReset: resetId,
+        },
+      ],
+    };
+
+    function upload(
+      deviceId: string,
+      events: ProgressEvent[],
+      sentThrough: number,
+      expectedVersion: number,
+    ) {
+      const batch = nextProgressBatch(
+        editionKey,
+        fingerprint,
+        { deviceId, events },
+        { sentThrough },
+      );
+      const body = new TextDecoder().decode(batch?.bytes);
+      expect(JSON.parse(body)).toHaveProperty("schemaVersion", expectedVersion);
+      return body;
+    }
+
+    const history = upload(windows, windowsEvents.slice(0, -1), 0, 1);
+    const resetBatch = upload(windows, windowsEvents, 3, 4);
+    const offline = upload(android, androidEvents, 0, 1);
+    const androidBefore = await projectProgressBatches(
+      androidIndex,
+      editionKey,
+      [history, offline],
+    );
+    expect(
+      summarizeProgress(androidIndex, androidBefore).sections.part?.status,
+    ).toBe("complete");
+
+    const windowsAfter = await projectProgressBatches(
+      windowsIndex,
+      editionKey,
+      [history, resetBatch, offline],
+    );
+    expect(windowsAfter.last).toEqual(position);
+    expect(windowsAfter.observations).toEqual({
+      "passage-35": { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+    });
+    expect(
+      summarizeProgress(windowsIndex, windowsAfter).sections.part,
+    ).toMatchObject({ status: "unstarted", percent: 0 });
+
+    const afterReset = upload(android, [...androidEvents, reread], 11, 4);
+    const androidAfter = await projectProgressBatches(
+      androidIndex,
+      editionKey,
+      [history, offline, resetBatch, afterReset],
+    );
+    const windowsSynchronized = await projectProgressBatches(
+      windowsIndex,
+      editionKey,
+      [afterReset, history, offline, resetBatch, afterReset],
+    );
+    expect(windowsSynchronized).toEqual(androidAfter);
+    expect(windowsSynchronized.last).toEqual(position);
+    expect(
+      summarizeProgress(windowsIndex, windowsSynchronized).sections,
+    ).toMatchObject({
+      "chapter-30": { status: "partial", percent: 25 },
+      "chapter-31": { status: "unstarted", percent: 0 },
+      "chapter-35": { status: "complete", percent: 100 },
+    });
   });
 
   it("permet de rejouer un transfert interrompu sans modifier la projection locale", async () => {

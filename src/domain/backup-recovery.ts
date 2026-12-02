@@ -1,6 +1,7 @@
 import {
   BOOK_SCOPE,
   observeReadings,
+  readingSamplesWithReset,
   type ProgressState,
   type ReadingIndex,
   type ReadingSample,
@@ -26,6 +27,19 @@ function archivedSamples(state: ProgressState): ReadingSample[] {
   }));
 }
 
+function recoverableSamples(
+  index: ReadingIndex,
+  current: ProgressState,
+  archived: ProgressState,
+) {
+  const samples = archivedSamples(archived);
+  const effective = readingSamplesWithReset(index, archived, samples);
+  return readingSamplesWithReset(index, current, samples).filter(
+    ({ afterReset }, offset) =>
+      afterReset === undefined || afterReset === effective[offset]?.afterReset,
+  );
+}
+
 export function archiveContributions(
   index: ReadingIndex,
   current: ProgressState,
@@ -37,7 +51,7 @@ export function archiveContributions(
     const restored = observeReadings(
       index,
       current,
-      archivedSamples(archived),
+      recoverableSamples(index, current, archived),
       true,
     );
     observations = Object.fromEntries(
@@ -67,7 +81,7 @@ export function mergeArchivedSnapshot(
       modes: { ...fallback.modes, ...current.modes },
       ...(fallback.last ? { last: fallback.last } : {}),
     },
-    archivedSamples(archived),
+    recoverableSamples(index, current, archived),
     true,
   );
 }

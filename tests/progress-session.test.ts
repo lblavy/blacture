@@ -4,11 +4,13 @@ import {
   BOOK_SCOPE,
   FULL_COVERAGE,
   READING_TIME_MS,
+  resetReading,
 } from "../src/domain/progress";
 import { mergeProgressEvents } from "../src/domain/progress-sync";
 import { createProgressSession } from "../src/reader/progress-session";
 import * as observer from "../src/reader/reading-observer";
 import * as storage from "../src/storage";
+import { readProgressEvent } from "../src/sync/progress-batches";
 import type { ImportedBook } from "../src/import";
 
 function controls() {
@@ -19,7 +21,7 @@ function controls() {
   };
 }
 
-async function edition(title: string) {
+async function edition(title: string, firstBlocks: readonly string[] = ["a1"]) {
   const book: ImportedBook = {
     schemaVersion: 1,
     workId: title,
@@ -45,8 +47,10 @@ async function edition(title: string) {
       {
         id: "a",
         sectionId: "first",
-        html: '<p data-block-id="a1">Premier chemin.</p>',
-        blockIds: ["a1"],
+        html: firstBlocks
+          .map((id) => `<p data-block-id="${id}">Premier chemin.</p>`)
+          .join(""),
+        blockIds: [...firstBlocks],
         resourceIds: [],
       },
       {
@@ -71,7 +75,7 @@ async function progressEvents(key: string) {
   return journal?.events;
 }
 
-it("writes the book modes from the library with the stored summary and Drive journal", async () => {
+it("marks and resets a book from the library while retaining the last consultation", async () => {
   const { entry, manifest } = await edition("Suivi depuis le catalogue");
   const view = controls();
   const notify = vi.fn(() => progressEvents(entry.key));
@@ -84,7 +88,6 @@ it("writes the book modes from the library with the stored summary and Drive jou
     watch.mock.calls[0]![3]({ id: "a1", elapsedMs: 500, coverage: 15 });
     session.close();
     await session.settled();
-    const observations = (await storage.readProgress(entry.key)).observations;
     const consultationBefore = (await storage.listBooks()).find(
       ({ key }) => key === entry.key,
     )?.localConsultationOrder;
@@ -96,19 +99,17 @@ it("writes the book modes from the library with the stored summary and Drive jou
       progress: { status: "complete", percent: 100, hasLast: true },
     });
     await session.setBookMode(entry, "unread");
-    await session.setBookMode(entry, "auto");
     expect(await storage.readProgress(entry.key)).toMatchObject({
-      observations,
-      modes: { [BOOK_SCOPE]: "auto" },
+      observations: {},
       last: { fragmentId: "a", blockId: "a1" },
     });
-    expect((await notify.mock.results.at(-1)?.value)?.slice(-3)).toMatchObject(
-      ["read", "unread", "auto"].map((mode) => ({
-        kind: "mode",
-        scopeId: BOOK_SCOPE,
-        mode,
-      })),
-    );
+    expect(await storage.readProgress(entry.key)).toHaveProperty("resets", {
+      [BOOK_SCOPE]: expect.any(String),
+    });
+    expect((await notify.mock.results.at(-1)?.value)?.slice(-2)).toMatchObject([
+      { kind: "observe" },
+      { kind: "reset", scopeId: BOOK_SCOPE, resetId: expect.any(String) },
+    ]);
   } finally {
     session.dispose();
     watch.mockRestore();
@@ -134,9 +135,8 @@ it("notifie les changements à synchroniser après l’enregistrement effectif d
     await session.settled();
     expect(notify).toHaveBeenCalledTimes(2);
     expect((await notify.mock.results[1]!.value)?.at(-1)).toMatchObject({
-      kind: "mode",
-      scopeId: "first",
-      mode: "read",
+      kind: "observe",
+      samples: [{ unitId: "a1", coverage: FULL_COVERAGE }],
     });
     session.setMode("first", "read");
     await session.settled();
@@ -229,6 +229,171 @@ it("records the last consultation in the visible neighboring fragment", async ()
   }
 });
 
+it("keeps traversal across adjacent passages and writes each acquired band once without moving the latest consultation", async () => {
+  const { entry, manifest } = await edition("Parcours du tableau des auteurs");
+  const view = controls();
+  view.contents.innerHTML =
+    '<div data-reader-fragment="a"></div><div data-reader-fragment="b"></div>';
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const session = createProgressSession(view, vi.fn());
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    const traverse = watch.mock.calls[0]![6]!;
+    expect(traverse).toBeTypeOf("function");
+    session.show({
+      key: entry.key,
+      manifest,
+      position: { fragmentId: "b" },
+      fromScroll: true,
+    });
+    expect(watch).toHaveBeenCalledOnce();
+    const samples = [
+      { id: "a1", fragmentId: "a", coverage: 0b0011 },
+      { id: "b1", fragmentId: "b", coverage: FULL_COVERAGE },
+    ];
+    traverse(samples);
+    traverse(samples);
+    await session.settled();
+    traverse(samples);
+    await session.settled();
+    expect(await storage.readProgress(entry.key)).toMatchObject({
+      last: { fragmentId: "b" },
+      observations: {
+        a1: { elapsedMs: READING_TIME_MS, coverage: 0b0011 },
+        b1: { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+      },
+    });
+    expect(await progressEvents(entry.key)).toMatchObject([
+      { kind: "visit", position: { fragmentId: "a" } },
+      { kind: "visit", position: { fragmentId: "b" } },
+      {
+        kind: "observe",
+        samples: [
+          { unitId: "a1", elapsedMs: READING_TIME_MS, coverage: 0b0011 },
+          { unitId: "b1", elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+        ],
+      },
+    ]);
+    await expect(
+      session.bookmarkReading(entry.key, manifest),
+    ).resolves.toMatchObject({
+      complete: false,
+      firstUnread: { fragmentId: "a", blockId: "a1" },
+    });
+    const journal = await storage.readProgressJournal(entry.key);
+    const index = await storage.readReadingIndex(entry.key, manifest);
+    expect(mergeProgressEvents(index, journal!.events)).toEqual(
+      await storage.readProgress(entry.key),
+    );
+  } finally {
+    session.dispose();
+    watch.mockRestore();
+  }
+});
+
+it("keeps a large traversal in one write using journal events accepted by Drive", async () => {
+  const ids = Array.from({ length: 131 }, (_, index) => `paragraph-${index}`);
+  const { entry, manifest } = await edition(
+    "Parcours d’une longue notice",
+    ids,
+  );
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const update = vi.spyOn(storage, "updateProgress");
+  const session = createProgressSession(controls(), vi.fn());
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    await session.settled();
+    update.mockClear();
+    const traverse = watch.mock.calls[0]![6]!;
+    const samples = ids.map((id) => ({ id, coverage: FULL_COVERAGE }));
+    traverse([
+      ...samples,
+      { id: "paragraph-0", coverage: 0b0011 },
+      { id: "b1", coverage: 0 },
+    ]);
+    traverse(samples);
+    await session.settled();
+    expect(update).toHaveBeenCalledTimes(1);
+    const journal = (await progressEvents(entry.key))!.map((event) =>
+      readProgressEvent(event),
+    );
+    const observations = journal.flatMap((event) =>
+      event.kind === "observe" ? [event.samples] : [],
+    );
+    expect(observations.map((samples) => samples.length)).toEqual([128, 3]);
+    expect(observations.flat().map(({ unitId }) => unitId)).toEqual(ids);
+  } finally {
+    session.dispose();
+    update.mockRestore();
+    watch.mockRestore();
+  }
+});
+
+it("accepts the same traversal again after a temporary storage failure", async () => {
+  const { entry, manifest } = await edition(
+    "Reprise après écriture indisponible",
+  );
+  const view = controls();
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const update = vi.spyOn(storage, "updateProgress");
+  const session = createProgressSession(view, vi.fn());
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    await session.settled();
+    const traverse = watch.mock.calls[0]![6]!;
+    const samples = [{ id: "a1", coverage: 0b0011 }];
+    update.mockRejectedValueOnce(new Error("Stockage indisponible"));
+
+    traverse(samples);
+    await session.settled();
+    expect(session.failedWrites).toBe(1);
+    expect((await storage.readProgress(entry.key)).observations).toEqual({});
+
+    traverse(samples);
+    await session.settled();
+    expect((await storage.readProgress(entry.key)).observations).toEqual({
+      a1: { elapsedMs: READING_TIME_MS, coverage: 0b0011 },
+    });
+    expect(view.error.textContent).toBe("");
+  } finally {
+    session.dispose();
+    update.mockRestore();
+    watch.mockRestore();
+  }
+});
+
+it("updates a legacy rounded catalog percentage from the existing progress when opening the book", async () => {
+  const ids = Array.from({ length: 110 }, (_, index) => `paragraph-${index}`);
+  const { entry, manifest } = await edition("Grande anthologie", ids);
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const session = createProgressSession(controls(), vi.fn());
+  const passage = { key: entry.key, manifest, position: { fragmentId: "a" } };
+  try {
+    session.show(passage);
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    watch.mock.calls[0]![6]!([{ id: ids[0]!, coverage: FULL_COVERAGE }]);
+    await session.settled();
+    await storage.updateProgress(entry.key, (state) => ({
+      state,
+      summary: { status: "partial", percent: 1, hasLast: true },
+    }));
+
+    session.show(passage);
+    await session.settled();
+    const stored = await storage.listBooks();
+    const percent = stored.find(({ key }) => key === entry.key)?.progress
+      ?.percent;
+    expect(percent).toBeGreaterThan(0);
+    expect(percent).toBeLessThan(1);
+  } finally {
+    session.dispose();
+    watch.mockRestore();
+  }
+});
+
 it("emits visits and observation deltas only when their stored values change", async () => {
   const { entry, manifest } = await edition("Journal des observations");
   const view = controls();
@@ -310,9 +475,10 @@ it("emits visits and observation deltas only when their stored values change", a
   }
 });
 
-it("keeps branch corrections as commands and skips redundant choices", async () => {
+it("starts reading again after resetting a section and retains other sections", async () => {
   const { entry, manifest } = await edition("Journal des corrections");
   const view = controls();
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
   const publish = vi.fn();
   const session = createProgressSession(view, publish);
   try {
@@ -327,21 +493,36 @@ it("keeps branch corrections as commands and skips redundant choices", async () 
     await session.settled();
     session.setMode("first", "unread");
     await session.settled();
-    session.setMode(BOOK_SCOPE, "read");
-    await session.settled();
-    session.setMode(BOOK_SCOPE, "read");
-    await session.settled();
-    expect(await progressEvents(entry.key)).toMatchObject([
-      { kind: "visit", position: { fragmentId: "a" } },
-      { kind: "mode", scopeId: "@book", mode: "read" },
-      { kind: "mode", scopeId: "first", mode: "unread" },
-      { kind: "mode", scopeId: "@book", mode: "read" },
-    ]);
-    expect((await storage.readProgress(entry.key)).modes).toEqual({
-      "@book": "read",
+    const resetState = await storage.readProgress(entry.key);
+    expect(resetState.observations).toEqual({
+      b1: { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
     });
+    const resetId = resetState.resets?.first;
+    const latestWatch = watch.mock.calls.at(-1)!;
+    latestWatch[3]({ id: "a1", elapsedMs: 650, coverage: 1 });
+    latestWatch[6]?.([{ id: "a1", coverage: 3 }]);
+    await session.settled();
+    expect((await storage.readProgress(entry.key)).observations.a1).toEqual({
+      elapsedMs: READING_TIME_MS,
+      coverage: 3,
+    });
+    expect((await progressEvents(entry.key))?.slice(-2)).toMatchObject([
+      { kind: "observe", samples: [{ unitId: "a1", afterReset: resetId }] },
+      { kind: "observe", samples: [{ unitId: "a1", afterReset: resetId }] },
+    ]);
+    session.setMode(BOOK_SCOPE, "read");
+    await session.settled();
+    session.setMode(BOOK_SCOPE, "read");
+    await session.settled();
+    const index = await storage.readReadingIndex(entry.key, manifest);
+    const events = (await progressEvents(entry.key))!;
+    expect(events.filter(({ kind }) => kind === "observe")).toHaveLength(4);
+    expect(mergeProgressEvents(index, events)).toEqual(
+      await storage.readProgress(entry.key),
+    );
   } finally {
     session.dispose();
+    watch.mockRestore();
   }
 });
 
@@ -371,7 +552,7 @@ it("keeps the latest block when resuming after a cancelled application update", 
   }
 });
 
-it("keeps forced choices and exact resume positions distinct in persisted state", async () => {
+it("keeps completion, reset and exact resume position distinct in persisted state", async () => {
   const { entry, manifest } = await edition("Test reprise");
   const view = controls();
   const publish = vi.fn();
@@ -398,7 +579,7 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
       expect.objectContaining({
         book: expect.objectContaining({ status: "complete" }),
       }),
-      { [BOOK_SCOPE]: "read" },
+      {},
     );
     const completed = await session.bookmarkReading(entry.key, manifest);
     expect(completed.complete).toBe(true);
@@ -409,7 +590,7 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
       expect.objectContaining({
         book: expect.objectContaining({ status: "partial" }),
       }),
-      { [BOOK_SCOPE]: "read", first: "unread" },
+      { first: "auto" },
     );
     session.show({
       key: entry.key,
@@ -436,6 +617,60 @@ it("keeps forced choices and exact resume positions distinct in persisted state"
     });
   } finally {
     session.dispose();
+  }
+});
+
+it("refreshes a synchronized reset and drops samples from before the refresh", async () => {
+  const { entry, manifest } = await edition("Remise à zéro reçue");
+  const index = await storage.readReadingIndex(entry.key, manifest);
+  const publish = vi.fn();
+  const watch = vi
+    .spyOn(observer, "watchReading")
+    .mockImplementationOnce(
+      (
+        _contents,
+        _toolbar,
+        _units,
+        _onSample,
+        _mountedUnits,
+        _header,
+        traverse,
+      ) =>
+        () => {
+          traverse?.([{ id: "a1", coverage: FULL_COVERAGE }]);
+        },
+    )
+    .mockReturnValue(() => {});
+  const session = createProgressSession(controls(), publish);
+  const resetId = crypto.randomUUID();
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    await session.settled();
+    await storage.updateProgress(entry.key, (previous) => ({
+      state: resetReading(index, previous, "first", resetId),
+      events: [{ kind: "reset", scopeId: "first", resetId }],
+    }));
+    await session.refresh();
+    await session.settled();
+    expect(await storage.readProgress(entry.key)).toMatchObject({
+      observations: {},
+      resets: { first: resetId },
+    });
+    expect(publish.mock.lastCall?.[0].sections.first.percent).toBe(0);
+    expect(watch).toHaveBeenCalledTimes(2);
+    watch.mock.calls[1]![6]?.([{ id: "a1", coverage: 1 }]);
+    await session.settled();
+    expect(publish.mock.lastCall?.[0].sections.first.percent).toBeGreaterThan(
+      0,
+    );
+    expect((await progressEvents(entry.key))?.at(-1)).toMatchObject({
+      kind: "observe",
+      samples: [{ unitId: "a1", afterReset: resetId }],
+    });
+  } finally {
+    session.dispose();
+    watch.mockRestore();
   }
 });
 

@@ -210,6 +210,24 @@ function migrateObservations(
   return Object.fromEntries(observations);
 }
 
+function migrateResets(
+  source: ProgressState,
+  intact: ReadonlySet<string>,
+): Pick<ProgressState, "resets" | "inheritedResets"> {
+  // The edition changes within one book. A whole-book reset still covers all
+  // stable passages, while a changed branch may refer to a different scope.
+  const resets = Object.entries(source.resets ?? {}).filter(
+    ([id]) => id === BOOK_SCOPE || intact.has(id),
+  );
+  if (resets.length === 0) return {};
+  return {
+    resets: Object.fromEntries(resets),
+    inheritedResets: Object.fromEntries(
+      resets.map(([id]) => [id, true] as const),
+    ),
+  };
+}
+
 export function migrateEditionProgress(
   previousIndex: ReadingIndex,
   nextIndex: ReadingIndex,
@@ -223,8 +241,16 @@ export function migrateEditionProgress(
   ]);
   const matches = matchUnits(previous, next, repeated);
   const intact = intactScopes(previous, next, matches);
+  const migratedResets = migrateResets(source, intact);
   const entries = Object.entries(source.modes);
-  const retained = new Map(entries.filter(([id]) => intact.has(id)));
+  const retained = new Map(
+    entries.filter(
+      ([id]) =>
+        intact.has(id) ||
+        (migratedResets.resets !== undefined &&
+          Object.hasOwn(migratedResets.resets, id)),
+    ),
+  );
   const modes = Object.fromEntries(retained);
   const observations = migrateObservations(
     sectionModes(previousIndex, new Map(entries)),
@@ -241,7 +267,12 @@ export function migrateEditionProgress(
     ).length +
     Number(source.last !== undefined && last === undefined);
   return {
-    progress: { observations, modes, ...(last ? { last } : {}) },
+    progress: {
+      observations,
+      modes,
+      ...migratedResets,
+      ...(last ? { last } : {}),
+    },
     omitted,
   };
 }

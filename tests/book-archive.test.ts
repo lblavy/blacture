@@ -69,6 +69,80 @@ async function replaceReading(value: unknown) {
 }
 
 describe("archive locale d’un ouvrage", () => {
+  it("conserve l’origine héritée d’une remise à zéro et vérifie sa portée", async () => {
+    const scopeId = first.sectionId;
+    const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+    const reading = {
+      ...progress,
+      resets: { [scopeId]: resetId },
+      inheritedResets: { [scopeId]: true as const },
+    };
+    const history = [
+      ...events,
+      {
+        kind: "reset" as const,
+        deviceId: "test-device",
+        clock: 2,
+        scopeId,
+        resetId,
+        inherited: { deviceId: "edition-origine", clock: 60 },
+      },
+    ];
+    const saved = await replaceReading({ progress: reading, events: history });
+    expect(await decodeBookArchive(saved)).toMatchObject({
+      progress: reading,
+      events: history,
+    });
+
+    for (const invalidReading of [
+      { ...reading, resets: {} },
+      { ...reading, inheritedResets: { [scopeId]: false } },
+      { ...reading, inheritedResets: { [scopeId]: 1 } },
+    ])
+      await expect(
+        decodeBookArchive(
+          await replaceReading({ progress: invalidReading, events: [] }),
+        ),
+      ).rejects.toThrow(/progression/iu);
+  });
+
+  it("conserve une remise à zéro et la nouvelle lecture dans la sauvegarde", async () => {
+    const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+    const scopeId = first.sectionId;
+    const reading = { ...progress, resets: { [scopeId]: resetId } };
+    const history: ProgressEvent[] = [
+      ...events,
+      { kind: "reset", deviceId: "test-device", clock: 2, scopeId, resetId },
+      {
+        kind: "observe",
+        deviceId: "test-device",
+        clock: 3,
+        samples: [
+          {
+            unitId: first.blockIds[0]!,
+            elapsedMs: 3000,
+            coverage: 1,
+            afterReset: resetId,
+          },
+        ],
+      },
+    ];
+    const restored = await decodeBookArchive(
+      await encodeBookArchive({
+        book: imported,
+        progress: reading,
+        events: history,
+      }),
+    );
+    expect(restored).toMatchObject({ progress: reading, events: history });
+
+    const invalid = await replaceReading({
+      progress: reading,
+      events: [{ ...history[1], scopeId: "section-inconnue" }],
+    });
+    await expect(decodeBookArchive(invalid)).rejects.toThrow(/progression/iu);
+  });
+
   it("préserve les signets et leurs suppressions sans empêcher de lire une ancienne archive", async () => {
     const bookmarks = [
       {

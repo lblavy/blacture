@@ -1,6 +1,7 @@
 export const BOOK_SCOPE = "@book";
 export const READING_TIME_MS = 8_000;
-export const FULL_COVERAGE = 0b1111;
+const readingBandCount = 4;
+export const FULL_COVERAGE = (1 << readingBandCount) - 1;
 export const COMPLETION_RATIO = 0.95;
 
 export type ReadingMode = "auto" | "read" | "unread";
@@ -36,12 +37,15 @@ export interface ReadingObservation {
 
 export interface ReadingSample extends ReadingObservation {
   unitId: string;
+  afterReset?: string;
 }
 
 export interface ProgressState {
   observations: Readonly<Record<string, ReadingObservation>>;
   modes: Readonly<Record<string, ReadingMode>>;
   last?: ReadingPosition;
+  resets?: Readonly<Record<string, string>>;
+  inheritedResets?: Readonly<Record<string, true>>;
 }
 
 export const EMPTY_PROGRESS: ProgressState = Object.freeze({
@@ -248,12 +252,135 @@ export function changeMode(
   const { sections, children } = prepare(index);
   if (!sections.has(scopeId)) return state;
   const modes = { ...state.modes, [scopeId]: mode };
-  const descendants = [...(children.get(scopeId) ?? [])];
-  for (const id of descendants) {
-    delete modes[id];
-    for (const child of children.get(id) ?? []) descendants.push(child);
-  }
+  for (const id of descendantSections(children, scopeId)) delete modes[id];
   return { ...state, modes };
+}
+
+function* descendantSections(
+  children: PreparedIndex["children"],
+  scopeId: string,
+) {
+  const pending = [...(children.get(scopeId) ?? [])].reverse();
+  while (pending.length) {
+    const id = pending.pop()!;
+    yield id;
+    const nested = children.get(id) ?? [];
+    for (let offset = nested.length - 1; offset >= 0; offset--)
+      pending.push(nested[offset]!);
+  }
+}
+
+function observationsOutsideScope(
+  sections: PreparedIndex["sections"],
+  scopedIds: readonly string[],
+  previous: ProgressState["observations"],
+) {
+  const observations = { ...previous };
+  for (const id of scopedIds)
+    for (const { id: unitId } of sections.get(id)?.units ?? [])
+      delete observations[unitId];
+  return observations;
+}
+
+export function resetReading(
+  index: ReadingIndex,
+  state: ProgressState,
+  scopeId: string,
+  resetId: string,
+  inherited = false,
+): ProgressState {
+  const { sections, children } = prepare(index);
+  if (!resetId || (scopeId !== BOOK_SCOPE && !sections.has(scopeId)))
+    return state;
+
+  const resets = { ...state.resets, [scopeId]: resetId };
+  const inheritedResets = { ...state.inheritedResets };
+  if (inherited) inheritedResets[scopeId] = true;
+  else delete inheritedResets[scopeId];
+  const descendants = [...descendantSections(children, scopeId)];
+  for (const id of descendants) {
+    delete resets[id];
+    delete inheritedResets[id];
+  }
+  const next = {
+    ...changeMode(index, state, scopeId, "auto"),
+    observations: observationsOutsideScope(
+      sections,
+      [scopeId, ...descendants],
+      state.observations,
+    ),
+    resets,
+  };
+  if (Object.keys(inheritedResets).length)
+    next.inheritedResets = inheritedResets;
+  else delete next.inheritedResets;
+  return next;
+}
+
+export function completedScopeSamples(
+  index: ReadingIndex,
+  scopeId: string,
+): ReadingSample[] {
+  const { sections, children } = prepare(index);
+  const samples: ReadingSample[] = [];
+  for (const id of [scopeId, ...descendantSections(children, scopeId)])
+    for (const { id: unitId } of sections.get(id)?.units ?? [])
+      samples.push({
+        unitId,
+        elapsedMs: READING_TIME_MS,
+        coverage: FULL_COVERAGE,
+      });
+  return samples;
+}
+
+function blockResetScope(
+  edition: PreparedIndex,
+  resets: NonNullable<ProgressState["resets"]>,
+  unitId: string,
+) {
+  let id = edition.units.get(unitId)?.sectionId;
+  while (id !== undefined) {
+    if (Object.hasOwn(resets, id)) return id;
+    id = edition.sections.get(id)?.parentId;
+  }
+  return undefined;
+}
+
+function resetScopeForUnit(
+  index: ReadingIndex,
+  state: ProgressState,
+  unitId: string,
+) {
+  return state.resets && blockResetScope(prepare(index), state.resets, unitId);
+}
+
+export function readingSamplesWithReset(
+  index: ReadingIndex,
+  state: ProgressState,
+  samples: readonly ReadingSample[],
+): ReadingSample[] {
+  return samples.map(({ unitId, elapsedMs, coverage }) => {
+    const scope = resetScopeForUnit(index, state, unitId);
+    const afterReset = scope === undefined ? undefined : state.resets?.[scope];
+    const sample = { unitId, elapsedMs, coverage };
+    return afterReset === undefined ? sample : { ...sample, afterReset };
+  });
+}
+
+export function readingSampleMatchesReset(
+  index: ReadingIndex,
+  state: ProgressState,
+  sample: ReadingSample,
+  allowReadingAfterInherited = false,
+): boolean {
+  const scope = resetScopeForUnit(index, state, sample.unitId);
+  if (scope === undefined) return sample.afterReset === undefined;
+  return (
+    sample.afterReset === state.resets?.[scope] ||
+    (allowReadingAfterInherited &&
+      state.inheritedResets !== undefined &&
+      ownValue(state.inheritedResets, scope) === true)
+  );
 }
 
 export function setLastConsultation(
@@ -287,23 +414,32 @@ function samePosition(
 interface AutomaticReading {
   started: boolean;
   readWeight: number;
+  completedWeight: number;
+}
+
+function coveredFraction(mask: number) {
+  let coveredBands = 0;
+  for (let remaining = mask; remaining > 0; remaining >>>= 1)
+    coveredBands += remaining & 1;
+  return coveredBands / readingBandCount;
 }
 
 function summarizeObservations(edition: PreparedIndex, state: ProgressState) {
   const sections = new Map<string, AutomaticReading>();
   for (const [id, observation] of Object.entries(state.observations)) {
     const unit = edition.units.get(id);
-    if (
-      !unit ||
-      elapsed(observation.elapsedMs) === 0 ||
-      coverageMask(observation.coverage) === 0
-    )
-      continue;
+    const duration = elapsed(observation.elapsedMs);
+    const mask = coverageMask(observation.coverage);
+    if (!unit || duration === 0 || mask === 0) continue;
     const reading = sections.get(unit.sectionId) ?? {
       started: true,
       readWeight: 0,
+      completedWeight: 0,
     };
-    if (isUnitComplete(observation)) reading.readWeight += unit.weight;
+    if (duration === READING_TIME_MS) {
+      reading.readWeight += unit.weight * coveredFraction(mask);
+      if (mask === FULL_COVERAGE) reading.completedWeight += unit.weight;
+    }
     sections.set(unit.sectionId, reading);
   }
   return sections;
@@ -314,6 +450,7 @@ interface AccumulatedReading {
   started: boolean;
   ownWeight: number;
   ownReadWeight: number;
+  ownCompletedWeight: number;
   totalWeight: number;
   readWeight: number;
   incompleteChild: boolean;
@@ -351,19 +488,16 @@ function ownReading(
   weight: number,
   automatic?: AutomaticReading,
 ): AccumulatedReading {
-  const readWeight =
-    mode === "read"
-      ? weight
-      : mode === "auto"
-        ? (automatic?.readWeight ?? 0)
-        : 0;
-  const started =
-    readWeight > 0 || (mode === "auto" && automatic?.started === true);
+  const measured = mode === "auto" ? automatic : undefined;
+  const readWeight = mode === "read" ? weight : (measured?.readWeight ?? 0);
+  const started = readWeight > 0 || measured?.started === true;
   return {
     mode,
     started,
     ownWeight: weight,
     ownReadWeight: readWeight,
+    ownCompletedWeight:
+      mode === "read" ? weight : (measured?.completedWeight ?? 0),
     totalWeight: weight,
     readWeight,
     incompleteChild: false,
@@ -373,7 +507,7 @@ function ownReading(
 function ownComplete(reading: AccumulatedReading) {
   return (
     reading.ownWeight === 0 ||
-    reading.ownReadWeight >= COMPLETION_RATIO * reading.ownWeight
+    reading.ownCompletedWeight >= COMPLETION_RATIO * reading.ownWeight
   );
 }
 
@@ -386,12 +520,13 @@ function stateOf(reading: AccumulatedReading): ReadingStatus {
 function presentSummary(reading: AccumulatedReading): ReadingSummary {
   const { ownWeight, ownReadWeight, totalWeight, readWeight } = reading;
   const status = stateOf(reading);
+  const share = totalWeight > 0 ? (100 * readWeight) / totalWeight : 0;
   const percent =
     status === "complete"
       ? 100
-      : totalWeight > 0
-        ? Math.min(99, Math.floor((100 * readWeight) / totalWeight))
-        : 0;
+      : share < 1
+        ? share
+        : Math.min(99, Math.floor(share));
   return { status, percent, ownWeight, ownReadWeight, totalWeight, readWeight };
 }
 

@@ -3,15 +3,22 @@ import {
   FULL_COVERAGE,
   READING_TIME_MS,
   changeMode,
+  completedScopeSamples,
+  effectiveMode,
   isUnitComplete,
-  observeReading,
+  observeReadings,
+  readingSampleMatchesReset,
+  readingSamplesWithReset,
+  resetReading,
   setLastConsultation,
   summarizeProgress,
   type ProgressState,
   type ReadingIndex,
   type ReadingMode,
   type ReadingPosition,
+  type ReadingSample as ProgressSample,
 } from "../domain/progress";
+import { restoreResetTracking } from "../domain/progress-sync";
 import { setStatusMessage } from "../status-message";
 import {
   readManifest,
@@ -23,7 +30,11 @@ import {
   type Manifest,
 } from "../storage";
 import type { ProgressChange } from "../sync/local-progress";
-import { watchReading, type ReadingSample } from "./reading-observer";
+import {
+  watchReading,
+  type ReadingSample,
+  type TraversalSample,
+} from "./reading-observer";
 
 export interface ProgressControls {
   toolbar: HTMLElement;
@@ -46,6 +57,11 @@ interface ProgressUpdate {
   events?: readonly ProgressChange[];
 }
 
+interface SaveOptions {
+  refreshSummary?: boolean;
+  isRedundant?: (state: ProgressState) => boolean;
+}
+
 interface BookProgress {
   key: string;
   index: ReadingIndex;
@@ -60,11 +76,20 @@ const labels = {
   complete: "Terminé",
 };
 
+// Match the maximum sample count accepted by the Drive progress batch reader.
+const maxSamplesPerEvent = 128;
+
+export function partialProgressPercentLabel(percent: number) {
+  return percent < 1 ? "< 1 %" : `${percent} %`;
+}
+
 export function progressLabel(
   value: Pick<CatalogProgress, "status" | "percent">,
 ) {
   const label = labels[value.status];
-  return value.status === "partial" ? `${label} · ${value.percent} %` : label;
+  return value.status === "partial"
+    ? `${label} · ${partialProgressPercentLabel(value.percent)}`
+    : label;
 }
 
 function samePosition(a: ReadingPosition | undefined, b: ReadingPosition) {
@@ -72,6 +97,15 @@ function samePosition(a: ReadingPosition | undefined, b: ReadingPosition) {
     a?.fragmentId === b.fragmentId &&
     a.blockId === b.blockId &&
     a.anchor === b.anchor
+  );
+}
+
+function sameResets(previous: ProgressState, next: ProgressState) {
+  if (previous.resets === next.resets) return true;
+  const keys = Object.keys(previous.resets ?? {});
+  return (
+    keys.length === Object.keys(next.resets ?? {}).length &&
+    keys.every((key) => previous.resets?.[key] === next.resets?.[key])
   );
 }
 
@@ -91,23 +125,16 @@ function visitEvents(
     : [];
 }
 
-function sameModes(previous: ProgressState, next: ProgressState) {
-  const keys = Object.keys(previous.modes);
-  return (
-    keys.length === Object.keys(next.modes).length &&
-    keys.every((key) => previous.modes[key] === next.modes[key])
-  );
-}
-
-function modeUpdate(
+function legacyModeUpdate(
   index: ReadingIndex,
   previous: ProgressState,
   scopeId: string,
-  mode: ReadingMode,
 ): ProgressUpdate {
-  const state = changeMode(index, previous, scopeId, mode);
-  if (sameModes(previous, state)) return { state: previous };
-  return { state, events: [{ kind: "mode", scopeId, mode }] };
+  const cleared = changeMode(index, previous, scopeId, "auto");
+  if (!needsLegacyCorrection(index, previous, scopeId, cleared))
+    return { state: previous };
+  const state = restoreResetTracking(index, cleared);
+  return { state, events: [{ kind: "mode", scopeId, mode: "auto" }] };
 }
 
 function catalogSummary(
@@ -116,6 +143,104 @@ function catalogSummary(
 ): CatalogProgress {
   const { status, percent } = summary.book;
   return { status, percent, hasLast: Boolean(state.last) };
+}
+
+function traversalReadings(
+  samples: readonly TraversalSample[],
+): ProgressSample[] {
+  const coverageByUnit = new Map<string, number>();
+  for (const { id, coverage } of samples) {
+    if (!Number.isSafeInteger(coverage) || coverage <= 0) continue;
+    const mask = coverage & FULL_COVERAGE;
+    if (mask) coverageByUnit.set(id, (coverageByUnit.get(id) ?? 0) | mask);
+  }
+  // The elapsed cap stores traversal credit in the existing journal format.
+  return Array.from(coverageByUnit, ([unitId, coverage]) => ({
+    unitId,
+    elapsedMs: READING_TIME_MS,
+    coverage,
+  }));
+}
+
+function hasTraversalCredit(state: ProgressState, sample: ProgressSample) {
+  const observation = state.observations[sample.unitId];
+  return (
+    observation?.elapsedMs === READING_TIME_MS &&
+    (observation.coverage & sample.coverage) === sample.coverage
+  );
+}
+
+function observationEvents(
+  samples: readonly ProgressSample[],
+): ProgressChange[] {
+  const events: ProgressChange[] = [];
+  for (let start = 0; start < samples.length; start += maxSamplesPerEvent)
+    events.push({
+      kind: "observe",
+      samples: samples.slice(start, start + maxSamplesPerEvent),
+    });
+  return events;
+}
+
+function creditReadings(
+  index: ReadingIndex,
+  previous: ProgressState,
+  readings: readonly ProgressSample[],
+) {
+  const state = observeReadings(index, previous, readings, true);
+  const credited = readings.filter(
+    ({ unitId }) =>
+      state.observations[unitId] !== previous.observations[unitId],
+  );
+  return { state, events: observationEvents(credited) };
+}
+
+function needsLegacyCorrection(
+  index: ReadingIndex,
+  previous: ProgressState,
+  scopeId: string,
+  cleared: ProgressState,
+) {
+  return (
+    effectiveMode(index, previous, scopeId) !== "auto" ||
+    Object.entries(previous.modes).some(
+      ([key, mode]) => mode !== "auto" && mode !== cleared.modes[key],
+    )
+  );
+}
+
+function completeScope(
+  index: ReadingIndex,
+  previous: ProgressState,
+  scopeId: string,
+): ProgressUpdate {
+  const { state: basis, events = [] } = legacyModeUpdate(
+    index,
+    previous,
+    scopeId,
+  );
+  const readings = readingSamplesWithReset(
+    index,
+    basis,
+    completedScopeSamples(index, scopeId),
+  );
+  const completion = creditReadings(index, basis, readings);
+  return { state: completion.state, events: [...events, ...completion.events] };
+}
+
+function correctionUpdate(
+  index: ReadingIndex,
+  previous: ProgressState,
+  scopeId: string,
+  mode: ReadingMode,
+): ProgressUpdate {
+  if (mode === "auto") return legacyModeUpdate(index, previous, scopeId);
+  if (mode === "read") return completeScope(index, previous, scopeId);
+  const resetId = crypto.randomUUID();
+  const state = resetReading(index, previous, scopeId, resetId);
+  return state === previous
+    ? { state }
+    : { state, events: [{ kind: "reset", scopeId, resetId }] };
 }
 
 export function createProgressSession(
@@ -127,6 +252,7 @@ export function createProgressSession(
   let ready: BookProgress | undefined;
   let loading: { key: string; controller: AbortController } | undefined;
   let unwatch: (() => void) | undefined;
+  let watchesWindow = false;
   let suspended = false;
   let writes = Promise.resolve();
   let failedWrites = 0;
@@ -154,28 +280,27 @@ export function createProgressSession(
   function save(
     session: BookProgress,
     change: (state: ProgressState) => ProgressUpdate,
-    refreshSummary = false,
+    { refreshSummary = false, isRedundant }: SaveOptions = {},
   ) {
     writes = writes
       .then(async () => {
+        if (isRedundant?.(session.state)) return;
         let summary: Summary | undefined;
-        session.state = await commit(
-          session.key,
-          (previous, previousSummary) => {
-            const result = change(previous);
-            const { state } = result;
-            if (state === previous && !refreshSummary) return result;
-            summary = summarizeProgress(session.index, state);
-            const next = catalogSummary(state, summary);
-            if (
-              next.status === previousSummary?.status &&
-              next.percent === previousSummary.percent &&
-              next.hasLast === previousSummary.hasLast
-            )
-              return result;
-            return { ...result, summary: next };
-          },
-        );
+        const state = await commit(session.key, (previous, previousSummary) => {
+          const result = change(previous);
+          const { state } = result;
+          if (state === previous && !refreshSummary) return result;
+          summary = summarizeProgress(session.index, state);
+          const next = catalogSummary(state, summary);
+          if (
+            next.status === previousSummary?.status &&
+            next.percent === previousSummary.percent &&
+            next.hasLast === previousSummary.hasLast
+          )
+            return result;
+          return { ...result, summary: next };
+        });
+        applySessionState(session, state);
         if (summary) session.summary = summary;
         if (ready === session && current?.key === session.key) {
           setStatusMessage(controls.error, "");
@@ -193,6 +318,33 @@ export function createProgressSession(
       });
   }
 
+  function observeTraversal(
+    session: BookProgress,
+    samples: readonly TraversalSample[],
+  ) {
+    const readings = readingSamplesWithReset(
+      session.index,
+      session.state,
+      traversalReadings(samples),
+    );
+    if (!readings.length) return;
+    save(
+      session,
+      (previous) =>
+        creditReadings(
+          session.index,
+          previous,
+          readings.filter((sample) =>
+            readingSampleMatchesReset(session.index, previous, sample, true),
+          ),
+        ),
+      {
+        isRedundant: (state) =>
+          readings.every((sample) => hasTraversalCredit(state, sample)),
+      },
+    );
+  }
+
   function observe(
     session: BookProgress,
     passage: Passage,
@@ -207,27 +359,26 @@ export function createProgressSession(
       session.state.last?.fragmentId === position.fragmentId &&
       session.state.last.blockId === sample.id;
     if (unchanged && (sample.elapsedMs === 0 || isUnitComplete(prior))) return;
+    const readings = readingSamplesWithReset(session.index, session.state, [
+      {
+        unitId: sample.id,
+        elapsedMs: Math.min(sample.elapsedMs, READING_TIME_MS),
+        coverage: sample.coverage & FULL_COVERAGE,
+      },
+    ]);
     save(session, (previous) => {
       const positioned = setLastConsultation(session.index, previous, position);
-      const state = observeReading(
+      const state = readingSampleMatchesReset(
         session.index,
-        positioned,
-        sample.id,
-        sample.elapsedMs,
-        sample.coverage,
-      );
+        previous,
+        readings[0]!,
+        true,
+      )
+        ? observeReadings(session.index, positioned, readings)
+        : positioned;
       const events = visitEvents(previous, positioned);
       if (state !== positioned)
-        events.push({
-          kind: "observe",
-          samples: [
-            {
-              unitId: sample.id,
-              elapsedMs: Math.min(sample.elapsedMs, READING_TIME_MS),
-              coverage: sample.coverage & FULL_COVERAGE,
-            },
-          ],
-        });
+        events.push({ kind: "observe", samples: readings });
       return { state, events };
     });
   }
@@ -236,17 +387,21 @@ export function createProgressSession(
     const unitsFor = (fragmentId: string) =>
       session.index.fragments[fragmentId] ?? [];
     const units = unitsFor(passage.position.fragmentId);
-    const usesWindow = controls.contents.firstElementChild?.hasAttribute(
-      "data-reader-fragment",
-    );
-    if (usesWindow || units.length > 0) {
+    watchesWindow =
+      controls.contents.firstElementChild?.hasAttribute(
+        "data-reader-fragment",
+      ) === true;
+    if (watchesWindow || units.length > 0) {
       unwatch = watchReading(
         controls.contents,
         controls.toolbar,
         units,
-        (sample) => observe(session, passage, sample),
-        usesWindow ? unitsFor : undefined,
+        (sample) => {
+          if (current) observe(session, current, sample);
+        },
+        watchesWindow ? unitsFor : undefined,
         controls.header,
+        (samples) => observeTraversal(session, samples),
       );
     }
   }
@@ -266,9 +421,9 @@ export function createProgressSession(
         );
         return { state, events: visitEvents(previous, state) };
       },
-      true,
+      { refreshSummary: true },
     );
-    watchPassage(session, passage);
+    if (!unwatch) watchPassage(session, passage);
   }
 
   function rememberWhileIndexing(passage: Passage, markConsulted: boolean) {
@@ -306,9 +461,26 @@ export function createProgressSession(
       });
   }
 
-  function pause() {
+  function stopWatch() {
     unwatch?.();
     unwatch = undefined;
+    watchesWindow = false;
+  }
+
+  function applySessionState(session: BookProgress, state: ProgressState) {
+    const passage = current;
+    const restart =
+      unwatch &&
+      ready === session &&
+      passage?.key === session.key &&
+      !sameResets(session.state, state);
+    if (restart) stopWatch();
+    session.state = state;
+    if (restart) watchPassage(session, passage);
+  }
+
+  function pause() {
+    stopWatch();
     current = undefined;
   }
 
@@ -320,8 +492,12 @@ export function createProgressSession(
     setStatusMessage(controls.error, "");
   }
 
+  function staysInReadingWindow(passage: Passage) {
+    return passage.fromScroll && watchesWindow && current?.key === passage.key;
+  }
+
   function show(passage: Passage) {
-    pause();
+    if (!staysInReadingWindow(passage)) pause();
     current = passage;
     if (ready?.key === passage.key) {
       activate(ready, passage);
@@ -362,10 +538,21 @@ export function createProgressSession(
 
   function setMode(scope: string, mode: ReadingMode) {
     const session = ready;
-    if (session)
-      save(session, (previous) =>
-        modeUpdate(session.index, previous, scope, mode),
-      );
+    if (!session) return;
+    if (mode === "unread") stopWatch();
+    save(session, (previous) =>
+      correctionUpdate(session.index, previous, scope, mode),
+    );
+    if (mode === "unread")
+      void writes.then(() => {
+        if (
+          !suspended &&
+          !unwatch &&
+          current?.key === session.key &&
+          ready === session
+        )
+          watchPassage(session, current);
+      });
   }
 
   function setBookMode(entry: CatalogEntry, mode: ReadingMode) {
@@ -374,7 +561,7 @@ export function createProgressSession(
       if (!manifest) throw new Error("Ouvrage indisponible sur cet appareil.");
       const index = await readReadingIndex(entry.key, manifest);
       await commit(entry.key, (previous) => {
-        const result = modeUpdate(index, previous, BOOK_SCOPE, mode);
+        const result = correctionUpdate(index, previous, BOOK_SCOPE, mode);
         if (result.state === previous) return result;
         return {
           ...result,
@@ -393,6 +580,28 @@ export function createProgressSession(
   async function lastPosition(key: string, signal?: AbortSignal) {
     await writes;
     return (await readProgress(key, signal)).last;
+  }
+
+  function refresh() {
+    const session = ready;
+    if (!session) return writes;
+    writes = writes
+      .then(async () => {
+        const state = await readProgress(session.key);
+        if (ready !== session || current?.key !== session.key) return;
+        applySessionState(session, state);
+        session.summary = summarizeProgress(session.index, state);
+        publish(session.summary, session.state.modes);
+      })
+      .catch(() => {
+        if (ready === session)
+          setStatusMessage(
+            controls.error,
+            "Progression indisponible pour cet ouvrage.",
+            true,
+          );
+      });
+    return writes;
   }
 
   async function bookmarkReading(
@@ -419,12 +628,12 @@ export function createProgressSession(
     show,
     setMode,
     setBookMode,
+    refresh,
     pause,
     suspend() {
       const wasReady = ready;
       suspended = true;
-      unwatch?.();
-      unwatch = undefined;
+      stopWatch();
       return () => {
         suspended = false;
         if (!current || ready?.key !== current.key) return;

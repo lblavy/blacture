@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { ReadingIndex } from "../src/domain/progress";
 import {
+  decodeProgressBatch,
   fingerprintProgressIndex,
   nextProgressBatch,
   projectProgressBatches,
@@ -19,6 +20,19 @@ const event = {
   kind: "observe" as const,
   samples: [{ unitId: "passage", elapsedMs: 2_000, coverage: 3 }],
 };
+const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+const reset = {
+  kind: "reset" as const,
+  deviceId: event.deviceId,
+  clock: 2,
+  scopeId: "premier",
+  resetId,
+};
+const resumed = {
+  ...event,
+  clock: 3,
+  samples: [{ ...event.samples[0]!, afterReset: resetId }],
+};
 
 function batch(events: unknown = [event], overrides = {}) {
   return JSON.stringify({
@@ -32,6 +46,94 @@ function batch(events: unknown = [event], overrides = {}) {
 }
 
 describe("lots de progression sérialisés", () => {
+  it("conserve l’identité d’origine d’une remise à zéro héritée", () => {
+    const inherited = { deviceId: "edition-origine", clock: 60, distance: 2 };
+    const inheritedReset = { ...reset, inherited };
+    const encoded = nextProgressBatch(
+      edition,
+      indexFingerprint,
+      { deviceId: event.deviceId, events: [inheritedReset] },
+      { sentThrough: 0 },
+    );
+    const json = new TextDecoder().decode(encoded?.bytes);
+
+    expect(JSON.parse(json)).toMatchObject({ schemaVersion: 4 });
+    expect(decodeProgressBatch(json, edition, indexFingerprint)).toEqual([
+      inheritedReset,
+    ]);
+  });
+
+  it.each([
+    true,
+    null,
+    { deviceId: "", clock: 1 },
+    { deviceId: "x".repeat(129), clock: 1 },
+    { deviceId: "origine", clock: 0 },
+    { deviceId: "origine", clock: 1.5 },
+    { deviceId: "origine", clock: Number.MAX_SAFE_INTEGER },
+    { deviceId: "origine", clock: 1, distance: 0 },
+    { deviceId: "origine", clock: 1, distance: 1.5 },
+    { deviceId: "origine", clock: 1, distance: 2 ** 31 },
+  ])("refuse une identité héritée invalide : %j", (inherited) => {
+    expect(() =>
+      decodeProgressBatch(
+        batch([{ ...reset, inherited }], { schemaVersion: 4 }),
+        edition,
+        indexFingerprint,
+      ),
+    ).toThrow(/progression invalide/u);
+  });
+
+  it("conserve la remise à zéro et les observations reprises dans un lot v4", () => {
+    const journal = {
+      deviceId: event.deviceId,
+      events: [event, reset, resumed],
+    };
+    const encoded = nextProgressBatch(edition, indexFingerprint, journal, {
+      sentThrough: 0,
+    });
+    const json = new TextDecoder().decode(encoded?.bytes);
+
+    expect(JSON.parse(json)).toMatchObject({ schemaVersion: 4 });
+    expect(decodeProgressBatch(json, edition, indexFingerprint)).toEqual(
+      journal.events,
+    );
+    expect(
+      decodeProgressBatch(
+        batch([resumed], { schemaVersion: 4 }),
+        edition,
+        indexFingerprint,
+      ),
+    ).toEqual([resumed]);
+  });
+
+  it("refuse les identifiants invalides et protège les lots de progression antérieurs", () => {
+    for (const [invalidEvents, schemaVersion] of [
+      [[{ ...reset, resetId: "autre" }], 4],
+      [
+        [
+          {
+            ...resumed,
+            samples: [{ ...resumed.samples[0]!, afterReset: null }],
+          },
+        ],
+        4,
+      ],
+      [[resumed], 1],
+      [[resumed], 2],
+      [[reset], 3],
+      [[event], 4],
+    ] as const) {
+      expect(() =>
+        decodeProgressBatch(
+          batch(invalidEvents, { schemaVersion }),
+          edition,
+          indexFingerprint,
+        ),
+      ).toThrow(/progression invalide/u);
+    }
+  });
+
   it("projette des événements valides sans compter deux fois un lot rejoué", async () => {
     const inputs = [
       batch(),

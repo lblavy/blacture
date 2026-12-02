@@ -22,6 +22,7 @@ import {
 } from "./domain/library-state";
 import {
   EMPTY_PROGRESS,
+  readingSamplesWithReset,
   summarizeProgress,
   type ProgressState,
   type ReadingIndex,
@@ -30,6 +31,7 @@ import {
   type ReadingUnit,
 } from "./domain/progress";
 import {
+  maxProgressEditionDistance,
   mergeProgressEvents,
   type ProgressEvent,
 } from "./domain/progress-sync";
@@ -1112,12 +1114,12 @@ function writeReplacement(
   const merged = importReplacementProgress(
     tx,
     entry.key,
-    book,
     nextIndex,
     backup
       ? mergeArchivedSnapshot(nextIndex, progress, backup.progress)
       : progress,
     received,
+    previous.events,
   );
   if (backup?.bookmarks?.length) mergeImportedBookmarks(tx, book, backup, fail);
   tx.objectStore("progress").add(merged, entry.key);
@@ -1136,15 +1138,27 @@ function writeReplacement(
 function importReplacementProgress(
   tx: IDBTransaction,
   key: string,
-  book: ImportedBook,
   index: ReadingIndex,
   migrated: ProgressState,
   received: readonly ProgressEvent[],
+  previous: readonly ProgressEvent[],
 ) {
-  const changes = initialProgressChanges(migrated, book.sections, true);
+  const inherited = inheritedResetChanges(migrated, previous);
+  const changes = initialProgressChanges(migrated, index.sections, true).map(
+    (change) =>
+      change.kind === "migrate"
+        ? {
+            ...change,
+            samples: readingSamplesWithReset(index, migrated, change.samples),
+          }
+        : change,
+  );
   const head = { deviceId: crypto.randomUUID(), clock: 0 };
-  const written = writeProgressEvents(tx, key, head, changes);
-  if (received.length === 0) return migrated;
+  const written = writeProgressEvents(tx, key, head, [
+    ...inherited,
+    ...changes,
+  ]);
+  if (received.length === 0 && inherited.length === 0) return migrated;
   const progress = mergeProgressEvents(index, [...written, ...received]);
   appendRemoteEvents(
     tx,
@@ -1155,6 +1169,43 @@ function importReplacementProgress(
     [],
   );
   return progress;
+}
+
+function inheritedResetChanges(
+  state: ProgressState,
+  previous: readonly ProgressEvent[],
+): ProgressChange[] {
+  if (!state.resets) return [];
+  const identity = (scopeId: string, resetId: string) =>
+    JSON.stringify([scopeId, resetId]);
+  const origins = new Map(
+    previous
+      .filter((event) => event.kind === "reset")
+      .map((event) => [identity(event.scopeId, event.resetId), event]),
+  );
+  return Object.entries(state.resets).map(([scopeId, resetId]) => {
+    const reset = origins.get(identity(scopeId, resetId));
+    if (!reset)
+      throw new Error(
+        "Impossible de retrouver la remise à zéro de l’édition précédente.",
+      );
+    const { deviceId, clock } = reset;
+    const origin = reset.inherited;
+    return {
+      kind: "reset",
+      scopeId,
+      resetId,
+      inherited: origin
+        ? {
+            ...origin,
+            distance: Math.min(
+              maxProgressEditionDistance,
+              (origin.distance ?? 1) + 1,
+            ),
+          }
+        : { deviceId, clock },
+    };
+  });
 }
 
 function readingCatalogProgress(index: ReadingIndex, state: ProgressState) {
@@ -1177,6 +1228,21 @@ function matchingRecords<T>(
   );
 }
 
+function matchingResetScopes(left: ProgressState, right: ProgressState) {
+  return (
+    matchingRecords(
+      left.resets ?? {},
+      right.resets ?? {},
+      (actual, expected) => actual === expected,
+    ) &&
+    matchingRecords(
+      left.inheritedResets ?? {},
+      right.inheritedResets ?? {},
+      (actual, expected) => actual === expected,
+    )
+  );
+}
+
 function positionFields(position?: ReadingPosition) {
   return JSON.stringify([
     position?.fragmentId,
@@ -1189,12 +1255,13 @@ function verifyReadingProjection(
   index: ReadingIndex,
   { events, progress }: BookBackupSnapshot,
 ) {
-  if (events.length === 0) return;
+  if (events.length === 0 && !Object.keys(progress.resets ?? {}).length) return;
   if (events.some(({ clock }) => clock > maxArchiveProgressClock))
     throw new Error("Horloge de progression sauvegardée hors limites.");
   const projected = mergeProgressEvents(index, events);
   if (
     positionFields(projected.last) !== positionFields(progress.last) ||
+    !matchingResetScopes(projected, progress) ||
     !matchingRecords(
       projected.modes,
       progress.modes,
@@ -1319,7 +1386,6 @@ function mergeBackupData(
       const next = importBackupHistory(
         tx,
         key,
-        book,
         index,
         snapshot,
         prior,
@@ -1360,24 +1426,29 @@ function archiveRecoveryChanges(
     index,
     current,
     snapshot.progress,
-    snapshot.events.length === 0,
+    snapshot.events.length === 0 || snapshot.progress.resets !== undefined,
   );
-  return recoveryBaselineChanges(gained, index.sections);
+  return recoveryBaselineChanges(gained, index, current);
 }
 
 function recoveryBaselineChanges(
   progress: ProgressState,
-  sections: readonly { id: string }[],
+  index: ReadingIndex,
+  causalState: ProgressState = progress,
 ): ProgressChange[] {
-  return initialProgressChanges(progress, sections, true).map((change) =>
-    change.kind === "migrate" ? { ...change, kind: "recover" } : change,
+  return initialProgressChanges(progress, index.sections, true).map((change) =>
+    change.kind === "migrate"
+      ? {
+          kind: "recover",
+          samples: readingSamplesWithReset(index, causalState, change.samples),
+        }
+      : change,
   );
 }
 
 function importBackupHistory(
   tx: IDBTransaction,
   key: string,
-  book: Manifest,
   index: ReadingIndex,
   snapshot: BookBackupSnapshot,
   prior: ProgressState,
@@ -1385,7 +1456,11 @@ function importBackupHistory(
   local: readonly ProgressEvent[],
   remote: readonly ProgressEvent[],
 ) {
-  const incoming = snapshot.events.filter(isReadingEvidence);
+  // Snapshots with resets can contain mixed pre- and post-reset samples under
+  // the same event identity. Recover their effective readings as a baseline.
+  const incoming = snapshot.progress.resets
+    ? []
+    : snapshot.events.filter(isReadingEvidence);
   const known = new Set([...local, ...remote].map(progressEventIdentity));
   const added = incoming.filter(
     (event) => !known.has(progressEventIdentity(event)),
@@ -1397,9 +1472,7 @@ function importBackupHistory(
     return;
   }
   const head = previousHead ?? { deviceId: crypto.randomUUID(), clock: 0 };
-  const baseline = previousHead
-    ? []
-    : recoveryBaselineChanges(prior, book.sections);
+  const baseline = previousHead ? [] : recoveryBaselineChanges(prior, index);
   const clock = [...local, ...added].reduce(
     (latest, event) => Math.max(latest, event.clock),
     head.clock,

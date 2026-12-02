@@ -1,7 +1,7 @@
 import type { ProgressState, ReadingMode } from "../domain/progress";
 import type { ImportedSection } from "../import";
 import type { CatalogProgress } from "../storage";
-import { progressLabel } from "./progress-session";
+import { partialProgressPercentLabel, progressLabel } from "./progress-session";
 
 interface ProgressIndicators {
   check: HTMLButtonElement;
@@ -88,6 +88,7 @@ export function createOutline(
     check.setAttribute("aria-label", `Lecture de ${title}`);
     check.addEventListener("click", () => {
       const mode = statuses[id]?.status === "complete" ? "unread" : "read";
+      if (mode === "unread" && !confirmBranchReset(id, title)) return;
       changeReadingMode?.(id, mode);
     });
     const mark = document.createElement("span");
@@ -114,6 +115,18 @@ export function createOutline(
     renderProgress(id, progress);
     entry.append(check, button, reset, description);
     return entry;
+  }
+
+  function confirmBranchReset(id: string, title: string) {
+    const pending = [...(children.get(id) ?? [])];
+    if (pending.length === 0) return true;
+    for (const section of pending) {
+      for (const child of children.get(section.id) ?? []) pending.push(child);
+    }
+    const description = pending.length === 1 ? "sous-section" : "sous-sections";
+    return window.confirm(
+      `Remettre à zéro la progression de « ${title} » et de ${pending.length} ${description} ?`,
+    );
   }
 
   function resetButton(id: string, title: string) {
@@ -184,7 +197,10 @@ export function createOutline(
     if (mark.dataset.status !== status) mark.dataset.status = status;
     setCheckState(check, state, Boolean(changeReadingMode));
     setResetState(reset, check, modes[id]);
-    const suffix = state?.status === "partial" ? ` (${state.percent} %)` : "";
+    const suffix =
+      state?.status === "partial"
+        ? ` (${partialProgressPercentLabel(state.percent)})`
+        : "";
     if (percent.textContent !== suffix) percent.textContent = suffix;
     if (percent.hidden !== !suffix) percent.hidden = !suffix;
     const descriptionText = state ? progressLabel(state) : "";

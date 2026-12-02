@@ -131,8 +131,16 @@ it("rétablit le suivi d’une seule section forcée et rend le focus à son ind
 
 it("applique la progression d’une sous-section au premier affichage puis met à jour l’indicateur en place", () => {
   const view = outline();
-  view.show([section("Parent"), section("Sous-section", "Parent")]);
-  view.setProgress({ "Sous-section": { status: "partial", percent: 0 } });
+  view.show([
+    section("Parent"),
+    section("Sous-section", "Parent"),
+    section("Voisine", "Parent"),
+  ]);
+  view.setProgress({
+    Parent: { status: "partial", percent: 0 },
+    "Sous-section": { status: "partial", percent: 0 },
+    Voisine: { status: "unstarted", percent: 0 },
+  });
   view.select("Sous-section");
   const current = view.nav.querySelector('button[aria-current="location"]')!;
   const mark = current.parentElement!.querySelector<HTMLElement>(
@@ -142,8 +150,26 @@ it("applique la progression d’une sous-section au premier affichage puis met �
     ".outline-progress-percent",
   )!;
   expect(mark.dataset.status).toBe("partial");
-  expect(suffix.textContent).toBe(" (0 %)");
+  expect(suffix.textContent).toBe(" (< 1 %)");
   expect(suffix.hidden).toBe(false);
+  expect(
+    Array.from(
+      view.nav.querySelectorAll(".outline-progress-percent:not([hidden])"),
+      (label) => label.textContent,
+    ),
+  ).toEqual([" (< 1 %)", " (< 1 %)"]);
+
+  for (const [percent, label] of [
+    [0.2, "< 1 %"],
+    [1, "1 %"],
+  ] as const) {
+    view.setProgress({ "Sous-section": { status: "partial", percent } });
+    expect(suffix.textContent).toBe(` (${label})`);
+    expect(
+      current.parentElement?.querySelector(".outline-progress-description")
+        ?.textContent,
+    ).toBe(`En cours · ${label}`);
+  }
 
   view.setProgress({ "Sous-section": { status: "empty", percent: 0 } });
   expect(view.nav.querySelector('button[aria-current="location"]')).toBe(
@@ -188,6 +214,52 @@ it("coche les sections indépendamment des titres de navigation", () => {
   expect(preface!.getAttribute("aria-checked")).toBe("false");
   preface!.click();
   expect(view.markRead).toHaveBeenLastCalledWith("Préface", "read");
+});
+
+it("confirme la remise à zéro d’une branche et compte ses descendants même repliés", () => {
+  const view = outline();
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  try {
+    view.show([
+      section("Chapitre"),
+      section("Sous-section", "Chapitre"),
+      section("Détail", "Sous-section"),
+      section("Annexe"),
+    ]);
+    const check = view.nav.querySelector<HTMLButtonElement>(
+      '[aria-label="Lecture de Chapitre"]',
+    )!;
+    const complete = { status: "complete", percent: 100 } as const;
+    view.setProgress({ Chapitre: { status: "partial", percent: 15 } });
+    check.click();
+    expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Chapitre", "read");
+    expect(confirm).not.toHaveBeenCalled();
+
+    view.markRead.mockClear();
+    view.setProgress({ Chapitre: complete, Annexe: complete });
+    check.click();
+    expect(view.markRead).not.toHaveBeenCalled();
+    expect(check.getAttribute("aria-checked")).toBe("true");
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/« Chapitre » et de 2 sous-sections/u),
+    );
+
+    check.click();
+    expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Chapitre", "unread");
+    expect(view.goTo).not.toHaveBeenCalled();
+
+    view.markRead.mockClear();
+    view.nav
+      .querySelector<HTMLButtonElement>('[aria-label="Lecture de Annexe"]')!
+      .click();
+    expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Annexe", "unread");
+    expect(confirm).toHaveBeenCalledTimes(2);
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 it("ouvre les sous-sections avec la première commande de la ligne sans agir sur la lecture", () => {

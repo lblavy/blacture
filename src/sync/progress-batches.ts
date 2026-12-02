@@ -9,6 +9,7 @@ import {
 } from "../domain/progress";
 import {
   isInheritedProgressEvent,
+  maxProgressEditionDistance,
   mergeProgressEvents,
   type ProgressEvent,
 } from "../domain/progress-sync";
@@ -73,7 +74,21 @@ function readSample(value: unknown): ReadingSample {
   return {
     unitId: identifier(sample.unitId),
     ...readProgressObservation(sample),
+    ...(sample.afterReset === undefined
+      ? {}
+      : { afterReset: readProgressResetId(sample.afterReset) }),
   };
+}
+
+export function readProgressResetId(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
+      value,
+    )
+  )
+    invalidBatch();
+  return value;
 }
 
 export function readProgressMode(value: unknown): ReadingMode {
@@ -100,23 +115,48 @@ function inheritedFields(value: unknown): { inherited?: true } {
   return { inherited: true };
 }
 
+function requireUninherited(value: unknown) {
+  if (value !== undefined) invalidBatch();
+}
+
+function readEventIdentity(event: Record<string, unknown>) {
+  return {
+    deviceId: identifier(event.deviceId, maxDeviceIdLength),
+    clock: positiveInteger(event.clock, maxProgressClock),
+  };
+}
+
+function resetInheritance(value: unknown) {
+  if (value === undefined) return {};
+  const origin = record(value);
+  const identity = readEventIdentity(origin);
+  return {
+    inherited:
+      origin.distance === undefined
+        ? identity
+        : {
+            ...identity,
+            distance: positiveInteger(
+              origin.distance,
+              maxProgressEditionDistance,
+            ),
+          },
+  };
+}
+
 export function readProgressEvent(
   value: unknown,
   expectedDevice?: string,
 ): ProgressEvent {
   const event = record(value);
-  const deviceId = identifier(event.deviceId, maxDeviceIdLength);
-  if (expectedDevice !== undefined && deviceId !== expectedDevice)
+  const stamp = readEventIdentity(event);
+  if (expectedDevice !== undefined && stamp.deviceId !== expectedDevice)
     invalidBatch();
-  const stamp = {
-    deviceId,
-    clock: positiveInteger(event.clock, maxProgressClock),
-  };
   switch (event.kind) {
     case "observe":
     case "migrate":
     case "recover":
-      if (event.inherited !== undefined) invalidBatch();
+      requireUninherited(event.inherited);
       return {
         ...stamp,
         kind: event.kind,
@@ -129,6 +169,14 @@ export function readProgressEvent(
         scopeId: identifier(event.scopeId),
         mode: readProgressMode(event.mode),
         ...inheritedFields(event.inherited),
+      };
+    case "reset":
+      return {
+        ...stamp,
+        kind: event.kind,
+        scopeId: identifier(event.scopeId),
+        resetId: readProgressResetId(event.resetId),
+        ...resetInheritance(event.inherited),
       };
     case "visit":
       return {
@@ -143,6 +191,12 @@ export function readProgressEvent(
 }
 
 function requiredVersion(event: ProgressEvent): number {
+  if (
+    event.kind === "reset" ||
+    ("samples" in event &&
+      event.samples.some(({ afterReset }) => afterReset !== undefined))
+  )
+    return 4;
   if (event.kind === "recover") return 3;
   return event.kind === "migrate" || isInheritedProgressEvent(event) ? 2 : 1;
 }
@@ -164,7 +218,8 @@ export function decodeProgressBatch(
 ): ProgressEvent[] {
   const batch = record(parseJson(json));
   const version = batch.schemaVersion;
-  if (version !== 1 && version !== 2 && version !== 3) invalidBatch();
+  if (version !== 1 && version !== 2 && version !== 3 && version !== 4)
+    invalidBatch();
   if (identifier(batch.editionKey) !== editionKey)
     throw new Error("Le lot de progression concerne une autre édition.");
   if (batch.indexFingerprint !== indexFingerprint)
@@ -176,7 +231,8 @@ export function decodeProgressBatch(
     readProgressEvent(event, deviceId),
   );
   const required = Math.max(...events.map(requiredVersion));
-  if (required > version || (version === 3 && required !== 3)) invalidBatch();
+  if (required > version || (version >= 3 && required !== version))
+    invalidBatch();
   return events;
 }
 

@@ -69,6 +69,7 @@ function fixture() {
     replaceWithBookBackup: vi.fn(),
     listBooks: vi.fn().mockResolvedValue([entry]),
     matchesEditionRender: vi.fn().mockResolvedValue(true),
+    readProgress: vi.fn().mockResolvedValue({ modes: {}, observations: {} }),
   };
   const selectFile = () => controls.file.dispatchEvent(new Event("change"));
   const submit = (selected?: File) => {
@@ -331,7 +332,7 @@ it("opens each book from its title and keeps one card for the newest consultatio
     ...entry,
     key: "2",
     title: "Mer calme",
-    progress,
+    progress: { ...progress, percent: 0 },
     localConsultationOrder: 2,
   };
   services.listBooks.mockResolvedValue([older, recent]);
@@ -341,6 +342,7 @@ it("opens each book from its title and keeps one card for the newest consultatio
   expect(controls.latestReading.textContent).toContain("38 %");
   expect(controls.catalog.children).toHaveLength(1);
   expect(controls.catalog.textContent).not.toContain(recent.title);
+  expect(controls.catalog.textContent).toContain("En cours · < 1 %");
   for (const surface of [controls.latestReading, controls.catalog])
     expect(
       surface.querySelector(
@@ -428,7 +430,20 @@ it("waits for a book correction during an update and restores menu controls on f
   const mark = Array.from(details.querySelectorAll("button")).find(
     (button) => button.textContent === "Marquer comme non lu",
   )!;
-  mark.click();
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  try {
+    mark.click();
+    expect(confirm).toHaveBeenLastCalledWith(
+      expect.stringContaining(recent.title),
+    );
+    expect(actions.setBookMode).not.toHaveBeenCalled();
+    mark.click();
+  } finally {
+    confirm.mockRestore();
+  }
   expect(actions.setBookMode).toHaveBeenCalledExactlyOnceWith(recent, "unread");
   expect(mark.disabled).toBe(true);
   expect(controls.submit.disabled).toBe(false);
@@ -446,6 +461,33 @@ it("waits for a book correction during an update and restores menu controls on f
   screen.resumeAfterUpdate();
   expect(controls.latestReading.inert).toBe(false);
   expect(mark.disabled).toBe(false);
+});
+
+it("only offers automatic tracking in the library when an older correction exists", async () => {
+  const { controls, services, actions } = fixture();
+  startImportScreen(controls, actions, services);
+  const menu = await vi.waitFor(() => {
+    const menu = controls.catalog.querySelector("details")!;
+    expect(menu).not.toBeNull();
+    return menu;
+  });
+  const action = menu.querySelector<HTMLButtonElement>(
+    '[data-book-action="automatic-progress"]',
+  )!;
+  menu.open = true;
+  menu.dispatchEvent(new Event("toggle"));
+  await vi.waitFor(() =>
+    expect(services.readProgress).toHaveBeenCalledWith(entry.key),
+  );
+  expect(action.hidden).toBe(true);
+  services.readProgress.mockResolvedValue({
+    modes: { "@book": "unread" },
+    observations: {},
+  });
+  menu.dispatchEvent(new Event("toggle"));
+  await vi.waitFor(() => expect(action.hidden).toBe(false));
+  action.click();
+  expect(actions.setBookMode).toHaveBeenCalledExactlyOnceWith(entry, "auto");
 });
 
 it("keeps the latest book menu and its focused action available during background refreshes", async () => {

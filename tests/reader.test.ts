@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FULL_COVERAGE, READING_TIME_MS } from "../src/domain/progress";
 import type { ImportedBook } from "../src/import";
 import { startReader } from "../src/reader";
 import * as readingObserver from "../src/reader/reading-observer";
@@ -601,8 +602,14 @@ describe("lecteur local", () => {
     expect(controls.panel.inert).toBe(false);
     expect(controls.progress.toolbar.inert).toBe(false);
     await marked;
-    expect((await storage.readProgress(entry.key)).modes).toMatchObject({
-      "@book": "read",
+    expect(await storage.readProgress(entry.key)).toMatchObject({
+      modes: {},
+      observations: Object.fromEntries(
+        book.fragments.map(({ id }) => [
+          id,
+          { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+        ]),
+      ),
     });
   });
 
@@ -625,9 +632,12 @@ describe("lecteur local", () => {
     );
     const checkbox =
       outlineEntry?.querySelector<HTMLButtonElement>("[role=checkbox]");
-    const scope = book.sections.find(
+    const section = book.sections.find(
       ({ title }) => title === "Autre chapitre",
-    )!.id;
+    )!;
+    const scope = section.id;
+    const block =
+      storage.indexFromBook(book).fragments[section.fragmentIds[0]!]![0]!.id;
     await vi.waitFor(() => expect(checkbox?.disabled).toBe(false));
     const currentPosition = location.hash;
     journalChanged.mockClear();
@@ -635,7 +645,9 @@ describe("lecteur local", () => {
     await vi.waitFor(() =>
       expect(checkbox?.getAttribute("aria-checked")).toBe("true"),
     );
-    expect((await storage.readProgress(entry.key)).modes[scope]).toBe("read");
+    expect((await storage.readProgress(entry.key)).observations[block]).toEqual(
+      { elapsedMs: READING_TIME_MS, coverage: FULL_COVERAGE },
+    );
     expect(journalChanged).toHaveBeenCalled();
     expect(location.hash).toBe(currentPosition);
     expect(controls.outline.querySelector("[aria-current]")?.textContent).toBe(
@@ -646,25 +658,23 @@ describe("lecteur local", () => {
     await vi.waitFor(() =>
       expect(checkbox?.getAttribute("aria-checked")).toBe("false"),
     );
-    expect((await storage.readProgress(entry.key)).modes[scope]).toBe("unread");
+    expect(
+      (await storage.readProgress(entry.key)).observations[block],
+    ).toBeUndefined();
     expect(location.hash).toBe(currentPosition);
 
     const reset = outlineEntry!.querySelector<HTMLButtonElement>(
       ".outline-reset-mode",
     )!;
-    expect(reset.hidden).toBe(false);
-    reset.focus();
-    reset.click();
-    await vi.waitFor(() => expect(reset.hidden).toBe(true));
-    expect(document.activeElement).toBe(checkbox);
+    expect(reset.hidden).toBe(true);
     expect((await storage.readProgress(entry.key)).modes).toEqual({
       [scope]: "auto",
     });
     const journal = await storage.readProgressJournal(entry.key);
     expect(journal?.events.at(-1)).toMatchObject({
-      kind: "mode",
+      kind: "reset",
       scopeId: scope,
-      mode: "auto",
+      resetId: expect.any(String),
     });
     expect(location.hash).toBe(currentPosition);
   });

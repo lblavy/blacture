@@ -23,6 +23,11 @@ const fragment: ImportedFragment = {
 };
 
 const identity = { deviceId: "appareil", clock: 1 };
+const reset = {
+  ...identity,
+  kind: "reset",
+  resetId: "aa01aa01-aa01-4a01-8a01-aa01aa01aa01",
+} as const;
 
 describe("références des événements Drive", () => {
   it("valide les événements ordinaires à partir de l’index et des ancres du manifeste", async () => {
@@ -40,6 +45,8 @@ describe("références des événements Drive", () => {
       },
       { ...identity, kind: "mode", scopeId: BOOK_SCOPE, mode: "read" },
       { ...identity, kind: "mode", scopeId: "chapter", mode: "unread" },
+      { ...reset, scopeId: BOOK_SCOPE },
+      { ...reset, scopeId: "chapter" },
       {
         ...identity,
         kind: "visit",
@@ -87,6 +94,7 @@ describe("références des événements Drive", () => {
       samples: [{ unitId: "absent", elapsedMs: 10, coverage: 1 }],
     },
     { ...identity, kind: "mode", scopeId: "absent", mode: "read" },
+    { ...reset, scopeId: "absent" },
     { ...identity, kind: "visit", position: { fragmentId: "absent" } },
     {
       ...identity,

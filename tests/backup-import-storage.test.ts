@@ -6,13 +6,17 @@ import {
 } from "../src/sync/edition-package";
 import {
   changeMode,
+  FULL_COVERAGE,
   observeReading,
+  READING_TIME_MS,
+  resetReading,
   setLastConsultation,
   type ReadingPosition,
 } from "../src/domain/progress";
 import { importMarkdown } from "../src/import";
 import {
   addBookmark,
+  adoptDriveEdition,
   BackupDifferentEditionError,
   bindDriveAccount,
   exportBookBackup,
@@ -76,6 +80,114 @@ async function locate(
     events: [{ kind: "visit", position }],
   }));
 }
+
+it("keeps a local reset when importing older eventless reading evidence", async () => {
+  const { book, index, first, left, right, snapshot } = await fixture();
+  const { key } = await saveEdition(book);
+  const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+  await updateProgress(key, (state) => ({
+    state: resetReading(index, state, first.id, resetId),
+    events: [{ kind: "reset", scopeId: first.id, resetId }],
+  }));
+  const evidence = { elapsedMs: 2000, coverage: 3 };
+  await mergeBookBackup(key, {
+    ...snapshot,
+    progress: {
+      observations: { [left.blockId]: evidence, [right.blockId]: evidence },
+      modes: {},
+    },
+  });
+  expect((await readProgress(key)).observations).toEqual({
+    [right.blockId]: evidence,
+  });
+  const { progress, events } = await exportBookBackup(key);
+  expect(progress.resets).toEqual({ [first.id]: resetId });
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      kind: "recover",
+      samples: [{ unitId: right.blockId, ...evidence }],
+    }),
+  );
+});
+
+it("rejects a restored reset that has no matching event in the backup", async () => {
+  const { first, snapshot } = await fixture();
+  await expect(
+    restoreBookBackup({
+      ...snapshot,
+      progress: {
+        ...snapshot.progress,
+        resets: { [first.id]: "1c072606-eb9e-4e50-8f05-d83787f5841d" },
+      },
+    }),
+  ).rejects.toThrow(/journal/iu);
+});
+
+it.each([false, true])(
+  "merges only the effective readings from an archive exported after a reset (reread: %s)",
+  async (reread) => {
+    const { book, first, left, right, snapshot } = await fixture();
+    const { key } = await saveEdition(book);
+    const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+    const evidence = { elapsedMs: 2000, coverage: 3 };
+    const freshEvidence = { elapsedMs: 500, coverage: 4 };
+    const expected = {
+      [right.blockId]: evidence,
+      ...(reread ? { [left.blockId]: freshEvidence } : {}),
+    };
+    const deviceId = "archived-reading-device";
+    const archived: BookBackupSnapshot = {
+      ...snapshot,
+      progress: {
+        observations: expected,
+        modes: { [first.id]: "auto" },
+        resets: { [first.id]: resetId },
+      },
+      events: [
+        {
+          kind: "observe",
+          deviceId,
+          clock: 1,
+          samples: [
+            { unitId: left.blockId, ...evidence },
+            { unitId: right.blockId, ...evidence },
+          ],
+        },
+        { kind: "reset", deviceId, clock: 2, scopeId: first.id, resetId },
+        ...(reread
+          ? [
+              {
+                kind: "observe" as const,
+                deviceId,
+                clock: 3,
+                samples: [
+                  {
+                    unitId: left.blockId,
+                    ...freshEvidence,
+                    afterReset: resetId,
+                  },
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+    await mergeBookBackup(key, archived);
+    const restored = await exportBookBackup(key);
+    expect(restored.progress.observations).toEqual(expected);
+    expect(restored.events).toContainEqual(
+      expect.objectContaining({
+        kind: "recover",
+        samples: Object.entries(expected).map(([unitId, observed]) => ({
+          unitId,
+          ...observed,
+        })),
+      }),
+    );
+    await mergeBookBackup(key, archived);
+    expect((await exportBookBackup(key)).events).toEqual(restored.events);
+  },
+);
 
 it("keeps the existing consultation and correction, deduplicates archived evidence, and retains bookmark tombstones", async () => {
   const { book, index, first, second, left, right, snapshot } = await fixture();
@@ -233,6 +345,63 @@ it("replaces from a different archive atomically and keeps migrated and archived
     modes: {},
     last: left,
   });
+});
+
+it("keeps a reset when adopting a revision with stale inherited readings and new reading evidence", async () => {
+  const { book, index, first, left } = await fixture();
+  const { key } = await saveEdition(book);
+  const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+  await updateProgress(key, (state) => ({
+    state: resetReading(index, state, first.id, resetId),
+    events: [{ kind: "reset", scopeId: first.id, resetId }],
+  }));
+  const revised = await fixture(`${text}\n\n# Estuaire\n\nUn paysage nouveau.`);
+  const replacement = {
+    ...revised.book,
+    workId: book.workId,
+    replacesEditionId: book.editionId,
+  };
+  const deviceId = "revision-device";
+  const { key: revisedKey } = await adoptDriveEdition(
+    key,
+    replacement,
+    revised.index,
+    [
+      {
+        kind: "migrate",
+        deviceId,
+        clock: 1,
+        samples: [
+          {
+            unitId: left.blockId,
+            elapsedMs: READING_TIME_MS,
+            coverage: FULL_COVERAGE,
+          },
+        ],
+      },
+      {
+        kind: "observe",
+        deviceId,
+        clock: 2,
+        samples: [
+          { unitId: left.blockId, elapsedMs: READING_TIME_MS, coverage: 1 },
+        ],
+      },
+    ],
+  );
+  const snapshot = await exportBookBackup(revisedKey);
+  expect(snapshot.progress.observations).toEqual({
+    [left.blockId]: { elapsedMs: READING_TIME_MS, coverage: 1 },
+  });
+  expect(snapshot.progress.resets).toEqual({ [first.id]: resetId });
+  expect(snapshot.events).toContainEqual(
+    expect.objectContaining({
+      kind: "reset",
+      scopeId: first.id,
+      resetId,
+      inherited: { deviceId: expect.any(String), clock: 1 },
+    }),
+  );
 });
 
 it("rejects a matching declared identity when the archive has a different render", async () => {
