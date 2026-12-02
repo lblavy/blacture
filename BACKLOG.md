@@ -736,3 +736,5 @@ Faire suivre la sélection du sommaire à la section qui devient dominante dans 
 ## Suivi des décisions et des preuves
 
 À la fin de chaque item, ajouter un court bilan sous l'item : date, résultat, critères vérifiés, commandes et résultats chiffrés, revues, contrôles non exécutés et raisons, limites et décision suivante. Ne pas dupliquer les spécifications ni stocker de logs volumineux dans Git.
+
+**Maintenance des dépendances après B21.** `cross-spawn`, dépendance transitive de développement chargée par ESLint, passe de 7.0.6 à 7.1.2 pour corriger CVE-2026-137199. Le verrou npm ne change que pour ce paquet. La version installée a été vérifiée. Le lint passe et l’audit npm complet indique zéro vulnérabilité. [Avis de sécurité](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
