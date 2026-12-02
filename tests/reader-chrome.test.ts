@@ -127,10 +127,14 @@ it("n’ouvre qu’un panneau à la fois en vue étroite et rend le focus après
   ui.settings.open = true;
   ui.settings.dispatchEvent(new Event("toggle"));
   expect(ui.outline.open).toBe(false);
-  ui.settings.dispatchEvent(
-    new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-  );
+  const escape = new KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  });
+  ui.settings.dispatchEvent(escape);
   expect(ui.settings.open).toBe(false);
+  expect(escape.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(ui.settings.querySelector("summary"));
 });
 

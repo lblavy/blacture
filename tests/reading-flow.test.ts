@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadFragmentView } from "../src/fragment-preview";
 import { createReadingFlow } from "../src/reader/reading-flow";
 
-vi.mock("../src/fragment-preview", () => ({ loadFragmentView: vi.fn() }));
+vi.mock(import("../src/fragment-preview"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  loadFragmentView: vi.fn(),
+}));
 
 const content = new Map<string, string>();
 const heights = new Map<string, number>();

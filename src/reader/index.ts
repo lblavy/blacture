@@ -12,6 +12,11 @@ import {
   type BookmarkPanelControls,
 } from "./bookmark-panel";
 import { visibleBookmarkTarget } from "./bookmark-position";
+import type { BookSearchMatch } from "./book-search";
+import {
+  mountBookSearchPanel,
+  type BookSearchControls,
+} from "./book-search-panel";
 import { applyFontPreference } from "./preferences";
 import { createReadingFlow } from "./reading-flow";
 import {
@@ -34,6 +39,7 @@ import {
   type ReaderRoute,
   type ReturnPoint,
 } from "./route";
+import { clearSearchHighlight, revealSearchMatch } from "./search-highlight";
 
 interface ReaderControls {
   library: HTMLElement;
@@ -50,6 +56,7 @@ interface ReaderControls {
   status: HTMLElement;
   progress: ProgressControls;
   bookmarks: BookmarkPanelControls;
+  search: BookSearchControls;
 }
 
 interface BookNavigation {
@@ -86,6 +93,14 @@ function buildNavigation(key: string, manifest: Manifest): BookNavigation {
 
 function passageHeading(view: HTMLElement) {
   return view.querySelector<HTMLElement>("h1, h2, h3, h4, h5, h6");
+}
+
+function reachedPosition(route: ReaderRoute, focused: boolean) {
+  if (!focused) return {};
+  return {
+    ...(route.anchor ? { anchor: route.anchor } : {}),
+    ...(route.block ? { blockId: route.block } : {}),
+  };
 }
 
 export function startReader(
@@ -127,6 +142,16 @@ export function startReader(
     current: ({ key }, index) => bookmarkTarget(key, index),
     jump: jumpFromBookmark,
     ...(journalChanged ? { changed: journalChanged } : {}),
+  });
+  const search = mountBookSearchPanel(controls.search, {
+    source: () =>
+      book && {
+        key: book.key,
+        order: book.order,
+        current: displayed?.fragment,
+      },
+    jump: jumpFromSearch,
+    clearHighlight: clearSearchHighlight,
   });
 
   function bookmarkTarget(key: string, index: ReadingIndex) {
@@ -229,16 +254,19 @@ export function startReader(
     fragment: string,
     position: { index: number; section: string },
     view: HTMLElement,
+    fromSearch: boolean,
   ) {
     const beginning =
       position.index === 0 ? controls.heading : (passageHeading(view) ?? view);
     showPassageTitle(navigation, position.section, view);
-    const focused = focusPosition(view, beginning, route);
+    const focused = fromSearch || focusPosition(view, beginning, route);
     flow.recordPosition(fragment);
-    updatePosition(navigation, fragment, position, {
-      ...(focused && route.anchor ? { anchor: route.anchor } : {}),
-      ...(focused && route.block ? { blockId: route.block } : {}),
-    });
+    updatePosition(
+      navigation,
+      fragment,
+      position,
+      reachedPosition(route, focused),
+    );
     void bookmarks.refresh();
     if (!focused)
       setStatusMessage(
@@ -299,6 +327,7 @@ export function startReader(
   async function render(
     route: ReaderRoute | undefined,
     nextTrail: ReturnPoint[],
+    fromSearch: boolean,
   ) {
     request?.abort();
     progress.pause();
@@ -319,11 +348,11 @@ export function startReader(
           "Ouvrage indisponible sur cet appareil.",
           true,
         );
-        controls.heading.focus();
+        if (!fromSearch) controls.heading.focus();
         return;
       }
       next.signal.throwIfAborted();
-      await loadFragment(navigation, route, started, next.signal);
+      await loadFragment(navigation, route, started, next.signal, fromSearch);
     } catch {
       if (!next.signal.aborted) {
         setStatusMessage(
@@ -331,7 +360,7 @@ export function startReader(
           "Impossible d’ouvrir le contenu de cet ouvrage.",
           true,
         );
-        controls.heading.focus();
+        if (!fromSearch) controls.heading.focus();
       }
     }
   }
@@ -341,6 +370,7 @@ export function startReader(
     route: ReaderRoute,
     started: number,
     signal: AbortSignal,
+    fromSearch: boolean,
   ) {
     const fragment = route.fragment ?? navigation.order[0];
     const position = fragment ? navigation.lookup.get(fragment) : undefined;
@@ -351,7 +381,7 @@ export function startReader(
         "Passage indisponible sur cet appareil.",
         true,
       );
-      controls.heading.focus();
+      if (!fromSearch) controls.heading.focus();
       return;
     }
     const view = await flow.open(
@@ -368,10 +398,10 @@ export function startReader(
     );
     if (!view || signal.aborted) return;
     performance.measure("fragment-open", { start: started });
-    showPosition(navigation, route, fragment, position, view);
+    showPosition(navigation, route, fragment, position, view, fromSearch);
   }
 
-  function synchronize() {
+  function synchronize(fromSearch = false) {
     if (controls.panel.inert) return rendering;
     const hash = location.hash;
     const route = parseReaderRoute(hash);
@@ -379,21 +409,49 @@ export function startReader(
     const entry = hash + JSON.stringify(nextTrail);
     if (entry !== lastEntry) {
       pendingResume?.abort();
+      if (route?.book !== book?.key) search.reset();
+      else if (!fromSearch) search.close();
       lastEntry = entry;
-      rendering = render(route, nextTrail);
+      rendering = render(route, nextTrail, fromSearch);
     }
     return rendering;
   }
 
-  function navigate(route?: ReaderRoute, returnPoints: ReturnPoint[] = []) {
+  function navigate(
+    route?: ReaderRoute,
+    returnPoints: ReturnPoint[] = [],
+    fromSearch = false,
+  ) {
     pendingResume?.abort();
     const url = new URL(location.href);
     url.hash = route ? readerHash(route) : "";
     const state = route
       ? { blactureReturn: { book: route.book, points: returnPoints } }
       : null;
-    history.pushState(state, "", url);
-    return synchronize();
+    if (fromSearch) history.replaceState(state, "", url);
+    else history.pushState(state, "", url);
+    return synchronize(fromSearch);
+  }
+
+  function isDisplayed(key: string, fragment: string) {
+    return displayed?.book.key === key && displayed.fragment === fragment;
+  }
+
+  async function jumpFromSearch(
+    key: string,
+    query: string,
+    match: BookSearchMatch,
+    signal: AbortSignal,
+  ) {
+    if (book?.key !== key || controls.panel.inert) return false;
+    const { fragmentId: fragment } = match;
+    if (!isDisplayed(key, fragment))
+      await navigate({ book: key, fragment }, trail, true);
+    if (signal.aborted || !isDisplayed(key, fragment)) return false;
+    const view = flow.get(fragment);
+    if (!view || !revealSearchMatch(view, query, match, header)) return false;
+    flow.recordPosition(fragment);
+    return true;
   }
 
   function jumpFromBookmark(key: string, position: ReadingPosition) {
@@ -598,6 +656,7 @@ export function startReader(
       const failuresBeforeUpdate = progress.failedWrites;
       controls.panel.inert = true;
       controls.progress.toolbar.inert = true;
+      search.close();
       pendingResume?.abort();
       let resumeProgress: (() => void) | undefined;
       function release() {
@@ -634,6 +693,7 @@ export function startReader(
       request?.abort();
       pendingResume?.abort();
       bookmarks.dispose();
+      search.dispose();
       flow.dispose();
       progress.dispose();
     },

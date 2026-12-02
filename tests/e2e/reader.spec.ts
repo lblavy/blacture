@@ -233,8 +233,17 @@ test("Chrome filters collapsed outline branches by title and restores the previo
   assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "false");
 
   const filter = outline.getByRole("searchbox", { name: "Filtrer les titres" });
+  const filterToggle = outline.getByRole("button", {
+    name: "Filtrer le sommaire",
+  });
+  assert.equal(await filter.isVisible(), false);
   await outline.locator(":scope > summary").focus();
   await page.keyboard.press("Tab");
+  assert.equal(
+    await filterToggle.evaluate((button) => button === document.activeElement),
+    true,
+  );
+  await page.keyboard.press("Enter");
   assert.equal(
     await filter.evaluate((field) => field === document.activeElement),
     true,
@@ -293,6 +302,12 @@ test("Chrome filters collapsed outline branches by title and restores the previo
     .waitFor();
   assert.equal(await inventaire.getAttribute("aria-expanded"), "true");
   assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "true");
+  await filter.fill("balises");
+  await filterToggle.click();
+  assert.equal(await filter.isVisible(), false);
+  await filterToggle.click();
+  assert.equal(await filter.inputValue(), "");
+  assert.equal(await westernDisclosure.getAttribute("aria-expanded"), "true");
 });
 
 test("Chrome uses the outline filter by touch at 320 pixels while offline", async (t) => {
@@ -325,9 +340,15 @@ test("Chrome uses the outline filter by touch at 320 pixels while offline", asyn
   await context.setOffline(true);
   await page.waitForFunction(() => !navigator.onLine);
   await bookOpener(page, title).tap();
+  await page.waitForFunction(
+    () => document.activeElement?.id === "reader-title",
+  );
   const outline = await openOutline(page);
   const filter = outline.getByRole("searchbox", { name: "Filtrer les titres" });
-  await filter.tap();
+  const filterToggle = outline.getByRole("button", {
+    name: "Filtrer le sommaire",
+  });
+  await filterToggle.tap();
   await filter.fill("山");
   const match = outline.getByRole("button", {
     name: "La crête 山",
@@ -345,6 +366,9 @@ test("Chrome uses the outline filter by touch at 320 pixels while offline", asyn
   await outline.getByRole("button", { name: "Effacer le filtre" }).tap();
   assert.equal(await filter.inputValue(), "");
   assert.equal(await match.isVisible(), false);
+  await filterToggle.tap();
+  assert.equal(await filter.isVisible(), false);
+  await filterToggle.tap();
   await filter.fill("山");
   await match.tap();
   await reading(page).getByText(ridgeText, { exact: true }).waitFor();

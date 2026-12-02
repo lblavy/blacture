@@ -1624,6 +1624,14 @@ export function readFragment(
   return read("fragments", (store) => store.get([key, id]), signal);
 }
 
+export function readFragmentBatch(
+  key: string,
+  ids: readonly string[],
+  signal: AbortSignal,
+): Promise<ImportedFragment[]> {
+  return readBookItems("fragments", key, ids, signal);
+}
+
 export function readManifest(
   key: string,
   signal?: AbortSignal,
@@ -1652,18 +1660,26 @@ export function readResources(
   ids: string[],
   signal?: AbortSignal,
 ): Promise<ImportedResource[]> {
+  return readBookItems("resources", key, ids, signal);
+}
+
+function readBookItems<T>(
+  name: "fragments" | "resources",
+  key: string,
+  ids: readonly string[],
+  signal?: AbortSignal,
+): Promise<T[]> {
   return transact(
-    ["resources"],
+    [name],
     "readonly",
     (tx, capture) => {
-      const store = tx.objectStore("resources");
-      const resources: ImportedResource[] = [];
-      capture(resources);
+      const store = tx.objectStore(name);
+      const items: T[] = [];
+      capture(items);
       for (const id of ids) {
         const request = store.get([key, id]);
         request.onsuccess = () => {
-          if (request.result)
-            resources.push(request.result as ImportedResource);
+          if (request.result) items.push(request.result as T);
         };
       }
     },

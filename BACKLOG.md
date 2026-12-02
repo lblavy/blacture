@@ -13,6 +13,7 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B20 | Recherche dans le texte de l’ouvrage | Terminé | M à L | Élevée | Élevé | Recherche validée, clôture approuvée après l’ajustement 0.6.5 |
 | B21 | Filtrage du sommaire | Terminé | S à M | Moyenne | Moyen | Filtre validé sur Windows et Android en 0.6.3 |
 | B10 | Bibliothèque commune aux appareils | Terminé | L | — | Élevé | Bibliothèque partagée et synchronisation manuelle validées sur Android |
 | B15 | Progression du contenu parcouru | Terminé | M | Élevée | Moyen | Lecture et affichage `< 1 %` validés sur la 0.6.2 |
@@ -686,6 +687,28 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **Clôture du 2 décembre 2026.** Le propriétaire a restauré une sauvegarde via **Importer** sur Windows et retrouvé l’ouvrage sur Android. Les scénarios automatisés couvrent le Markdown, le remplacement ou la copie et le réimport idempotent.
 
 
+## B20 — Recherche dans le texte de l’ouvrage
+
+**Statut** Terminé. Effort M à L, complexité élevée, risque élevé sur la fluidité des gros ouvrages.
+
+**Acceptation** La loupe du bandeau ouvre un panneau compact avec un champ, le rang sur le total, deux flèches et la fermeture. La recherche fonctionne hors ligne dans tout le texte de l’ouvrage ouvert, y compris les chapitres hors écran et les notes éditoriales. Chaque navigation sélectionne le bon passage et surligne l’occurrence exacte. Vérifier les accents, les majuscules, le chinois, les résultats répartis sur plusieurs fragments, le clavier et la vue compacte. Signaler l’absence de résultat et l’échec éventuel. Une nouvelle saisie, une fermeture ou un changement d’ouvrage annule le balayage en cours. La fermeture conserve la requête et le rang tant que l’ouvrage reste ouvert.
+
+**Choix d’implémentation** Balayer le texte HTML stocké dans IndexedDB en petits lots. Conserver un cumul par fragment ayant des résultats, puis localiser l’occurrence lorsque son passage est ouvert. Ce choix évite une migration ou une reconstruction d’index à l’import. Mesurer la latence et la réactivité sur un ouvrage synthétique volumineux avant d’envisager un index persistant.
+
+**Mesure Windows** Dans une page de banc Chrome en vue tactile simulée de 390 × 844, 2 880 fragments synthétiques totalisant 53,47 Mo de HTML sont stockés dans IndexedDB. Le balayage prend 2,30 s pour six occurrences, 2,21 s pour 9 403 212 occurrences de `e` et 2,05 s pour un terme absent. L’écart maximal relevé entre les ticks de la sonde de 16 ms est de 30 ms pendant ces balayages. Une exécution par requête, hors import, sans extrapolation au téléphone. Le budget de travail est contrôlé entre les fragments. Un fragment isolé très volumineux peut prendre plus de temps à analyser.
+
+**Retouche B21** L’entonnoir du sommaire affiche le champ de filtre. Recliquer le masque et efface le filtre pour retrouver l’arborescence.
+
+**Contrôles** Build Vite, typage, ESLint, Prettier et 694 tests Vitest sur 49 suites réussis. Couverture de 95,88 % des lignes et 88,59 % des branches. Zéro clone détecté par `jscpd`. Les régressions ont d’abord mis en évidence le masquage des anciens délimiteurs Pandoc et la perte de focus lors de navigations concurrentes, puis sont passées après correction et contre-revue. Sur le ZIP final, 47 des 48 scénarios Chrome sont passés au premier essai. Après stabilisation du test d’ouverture du sommaire pendant le chargement, les 14 scénarios Chrome du lecteur rejoués passent. Le parcours B20 couvre hors ligne à 320 px la navigation vers un chapitre non affiché, le compteur, les flèches, les notes et la surbrillance exacte.
+
+**Candidat 0.6.4** `work/release-0.6.4/blacture-0.6.4.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks. Après publication, essayer sur Android la loupe dans un gros ouvrage, passer au résultat suivant et vérifier que l’entonnoir affiche puis masque le filtre. La latence et le confort avec le clavier sur téléphone réel restent à confirmer.
+
+**Retour et ajustement 0.6.5** Le propriétaire confirme le fonctionnement de la recherche et demande de retrouver la requête à la réouverture. Le lecteur garde le champ et le rang sélectionné en mémoire tant que l’ouvrage reste ouvert. Si le résultat actif est toujours dans le passage courant, il le surligne à nouveau. Fermer le panneau annule les traitements en cours et reprend le suivi de lecture. Les régressions vérifient la reprise sans nouveau balayage, la fermeture avec Échap, une recherche interrompue et la remise à zéro au changement d’ouvrage. Le scénario Chrome confirme que douze secondes simulées sur une occurrence de recherche gardent la rubrique non commencée tant que le panneau reste ouvert.
+
+**Contrôles 0.6.5** Typage, ESLint, formatage ciblé, 77 tests Vitest et les 8 scénarios Chrome recherche et progression passent. Le ZIP `work/release-0.6.5-ready/blacture-0.6.5.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Clôture du 2 décembre 2026.** Le propriétaire confirme le fonctionnement de la recherche et autorise la clôture après l’ajustement de reprise en 0.6.5. Le détail de la latence et du confort avec le clavier sur téléphone réel n’a pas été mesuré dans les contrôles ci-dessus.
+
 ## B21 — Filtrage du sommaire
 
 **Statut** Terminé. Le propriétaire priorise B21 après B10 le 2 décembre 2026. Effort S à M, complexité moyenne, risque moyen pour les arborescences profondes et le clavier.
@@ -703,12 +726,6 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 ## À arbitrer ultérieurement (pas d'implémentation automatique)
 
 Les sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent le résultat attendu et les estimations restent provisoires.
-
-### Recherche dans le texte de l’ouvrage
-
-Rechercher dans tout l’ouvrage ouvert, y compris dans les chapitres encore hors écran. Afficher le nombre total d’occurrences, le rang de l’occurrence active et les commandes **Précédente** et **Suivante**. Chaque commande ouvre le passage et met en évidence le résultat. Afficher un état explicite quand la recherche ne trouve rien.
-
-À évaluer sur des ouvrages volumineux, hors ligne sous Windows et Android. Comparer le balayage des fragments à un index local selon la latence, la mémoire et le coût après import ou remplacement. Définir les règles pour la casse, les accents, le texte chinois et les notes éditoriales. Effort M à L, complexité élevée, risque élevé sur la fluidité.
 
 ### Choix du thème
 

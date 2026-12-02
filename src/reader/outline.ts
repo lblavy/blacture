@@ -1,3 +1,4 @@
+import "./outline-filter.css";
 import type { ProgressState, ReadingMode } from "../domain/progress";
 import type { ImportedSection } from "../import";
 import type { CatalogProgress } from "../storage";
@@ -35,9 +36,31 @@ function normalizeTitle(title: string) {
     .trim();
 }
 
+function createFilterToggle(controls: HTMLElement) {
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "outline-filter-toggle";
+  toggle.setAttribute("aria-label", "Filtrer le sommaire");
+  toggle.setAttribute("aria-controls", controls.id);
+  toggle.setAttribute("aria-expanded", "false");
+  const svgNamespace = "http://www.w3.org/2000/svg";
+  const icon = document.createElementNS(svgNamespace, "svg");
+  icon.setAttribute("viewBox", "0 0 24 24");
+  icon.setAttribute("aria-hidden", "true");
+  icon.setAttribute("focusable", "false");
+  const funnel = document.createElementNS(svgNamespace, "path");
+  funnel.setAttribute("d", "M3 5h18l-7 8v5l-4 2v-7z");
+  icon.append(funnel);
+  toggle.append(icon);
+  return toggle;
+}
+
 function mountTitleFilter(container: HTMLElement) {
   const controls = document.createElement("div");
   controls.className = "outline-filter";
+  controls.id = `${container.id || "outline"}-filter`;
+  controls.hidden = true;
+  const toggle = createFilterToggle(controls);
   const field = document.createElement("input");
   field.type = "search";
   field.placeholder = "Filtrer les titres";
@@ -53,8 +76,8 @@ function mountTitleFilter(container: HTMLElement) {
   status.className = "outline-filter-status";
   status.setAttribute("role", "status");
   controls.append(field, clear);
-  container.before(controls, status);
-  return { field, clear, status };
+  container.before(toggle, controls, status);
+  return { toggle, controls, field, clear, status };
 }
 
 export function createOutline(
@@ -86,6 +109,7 @@ export function createOutline(
     modes = {};
     current = undefined;
     query = "";
+    setFilterVisibility(false);
     filter.field.value = "";
     filter.clear.hidden = true;
     filter.status.textContent = "";
@@ -155,16 +179,38 @@ export function createOutline(
     container.scrollTop = 0;
   }
 
-  function clearFilter() {
-    filter.field.focus({ preventScroll: true });
+  function setFilterVisibility(open: boolean) {
+    filter.controls.hidden = !open;
+    filter.toggle.setAttribute("aria-expanded", String(open));
+  }
+
+  function resetFilter() {
     filter.field.value = "";
     applyFilter();
   }
 
+  function clearFilter() {
+    filter.field.focus({ preventScroll: true });
+    resetFilter();
+  }
+
+  filter.toggle.addEventListener("click", () => {
+    const open = filter.controls.hidden === true;
+    setFilterVisibility(open);
+    if (open) {
+      filter.field.focus({ preventScroll: true });
+    } else {
+      filter.toggle.focus({ preventScroll: true });
+      resetFilter();
+    }
+  });
   filter.field.addEventListener("input", (event) => {
+    if (filter.controls.hidden) return;
     if (!(event instanceof InputEvent && event.isComposing)) applyFilter();
   });
-  filter.field.addEventListener("compositionend", applyFilter);
+  filter.field.addEventListener("compositionend", () => {
+    if (!filter.controls.hidden) applyFilter();
+  });
   filter.field.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing || !filter.field.value)
       return;

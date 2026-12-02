@@ -34,6 +34,11 @@ function filterTitles(
   query: string,
   isComposing = false,
 ) {
+  panel
+    .querySelector<HTMLButtonElement>(
+      '[aria-label="Filtrer le sommaire"][aria-expanded="false"]',
+    )
+    ?.click();
   const field = panel.querySelector<HTMLInputElement>(
     '[aria-label="Filtrer les titres"]',
   )!;
@@ -48,6 +53,54 @@ function titles(nav: HTMLElement) {
     (label) => label.firstChild?.textContent,
   );
 }
+
+it("ouvre le champ du filtre à la demande puis le masque et restaure le sommaire", () => {
+  const view = outline();
+  document.body.append(view.panel);
+  try {
+    view.show([
+      section("Partie I"),
+      section("Introduction", "Partie I"),
+      section("Partie II"),
+      section("Conclusion", "Partie II"),
+    ]);
+    const expanded = view.nav.querySelector<HTMLButtonElement>(
+      '[aria-label="Sous-sections de Partie I"]',
+    )!;
+    expanded.click();
+    const toggle = view.panel.querySelector<HTMLButtonElement>(
+      '[aria-label="Filtrer le sommaire"]',
+    )!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const controls = document.getElementById(
+      toggle.getAttribute("aria-controls")!,
+    )!;
+    const field = controls.querySelector<HTMLInputElement>(
+      '[aria-label="Filtrer les titres"]',
+    )!;
+    expect(controls.hidden).toBe(true);
+
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(controls.hidden).toBe(false);
+    expect(document.activeElement).toBe(field);
+    filterTitles(view.panel, "conclusion");
+    expect(titles(view.nav)).toEqual(["Partie II", "Conclusion"]);
+
+    toggle.click();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(controls.hidden).toBe(true);
+    expect(field.value).toBe("");
+    expect(document.activeElement).toBe(toggle);
+    expect(view.panel.open).toBe(true);
+    expect(titles(view.nav)).toEqual(["Partie I", "Introduction", "Partie II"]);
+    expect(view.nav.querySelector('[aria-expanded="true"]')).toBe(expanded);
+    expect(view.goTo).not.toHaveBeenCalled();
+  } finally {
+    view.panel.remove();
+  }
+});
 
 it("filtre les titres imbriqués et répétés en conservant leurs ancêtres et leurs actions", () => {
   const view = outline();

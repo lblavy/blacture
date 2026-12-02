@@ -69,6 +69,70 @@
             </button>
           </div>
         </details>
+        <details id="reader-search">
+          <summary
+            aria-label="Rechercher dans l’ouvrage"
+            title="Rechercher dans l’ouvrage"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <circle cx="10.5" cy="10.5" r="6.25" />
+              <path d="m15 15 5 5" />
+            </svg>
+          </summary>
+          <div
+            class="reader-search-panel"
+            role="search"
+            aria-label="Recherche dans l’ouvrage"
+          >
+            <div class="reader-search-controls">
+              <input
+                id="reader-search-query"
+                type="search"
+                aria-label="Texte à rechercher"
+                placeholder="Rechercher"
+                autocomplete="off"
+              />
+              <span
+                id="reader-search-count"
+                role="status"
+                aria-atomic="true"
+              ></span>
+              <button
+                id="reader-search-previous"
+                type="button"
+                aria-label="Résultat précédent"
+                title="Résultat précédent"
+                disabled
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 19V5m-6 6 6-6 6 6" />
+                </svg>
+              </button>
+              <button
+                id="reader-search-next"
+                type="button"
+                aria-label="Résultat suivant"
+                title="Résultat suivant"
+                disabled
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M12 5v14m-6-6 6 6 6-6" />
+                </svg>
+              </button>
+              <button
+                id="reader-search-close"
+                type="button"
+                aria-label="Fermer la recherche"
+                title="Fermer la recherche"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="m6 6 12 12M18 6 6 18" />
+                </svg>
+              </button>
+            </div>
+            <p id="reader-search-status" role="status"></p>
+          </div>
+        </details>
       </div>
       <div class="site-status">
         <button type="button" id="install-app" hidden>

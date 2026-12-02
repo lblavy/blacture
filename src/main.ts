@@ -131,12 +131,14 @@ const readerLayout = element("reader-layout");
 const splitter = element("reader-split");
 const outlinePanel = element<HTMLDetailsElement>("reader-toc-panel");
 const bookmarkPanel = element<HTMLDetailsElement>("reader-bookmarks");
+const searchPanel = element<HTMLDetailsElement>("reader-search");
 mountReaderChrome({
   toolbar: readerToolbar,
   layout: readerLayout,
   outline: outlinePanel,
   settings: element<HTMLDetailsElement>("reader-settings"),
   bookmarks: bookmarkPanel,
+  search: searchPanel,
   splitter,
   notifications: notificationPanel,
 });
@@ -174,6 +176,15 @@ const reader = startReader(
       target: element("reader-bookmark-target"),
       status: element("reader-bookmark-status"),
       list: element<HTMLUListElement>("reader-bookmark-list"),
+    },
+    search: {
+      panel: searchPanel,
+      field: element<HTMLInputElement>("reader-search-query"),
+      count: element("reader-search-count"),
+      status: element("reader-search-status"),
+      previous: element<HTMLButtonElement>("reader-search-previous"),
+      next: element<HTMLButtonElement>("reader-search-next"),
+      close: element<HTMLButtonElement>("reader-search-close"),
     },
   },
   catalog.refresh,

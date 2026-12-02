@@ -150,13 +150,16 @@ test("Chrome groups consecutive titles with their text offline and returns to th
       nodes.map((node) => [
         node.getAttribute("aria-label") ?? node.textContent?.trim(),
         node.getAttribute("data-reader-icon") ??
-          getComputedStyle(node, "::before").clipPath.split("(")[0],
+          (node.querySelector("svg")
+            ? "svg"
+            : getComputedStyle(node, "::before").clipPath.split("(")[0]),
       ]),
     ),
     [
       ["Sommaire", "☰"],
       ["Réglages", "Aa"],
       ["Signets", "polygon"],
+      ["Rechercher dans l’ouvrage", "svg"],
     ],
   );
   for (const control of [backToPassage, ...(await readingMenus.all())]) {

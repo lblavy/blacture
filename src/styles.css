@@ -798,6 +798,7 @@ body:has(#reader:not([hidden])) .reader-toolbar {
 
 .reader-settings-panel,
 .reader-bookmarks-panel,
+.reader-search-panel,
 .reader-toolbar > .reader-outline > .reader-outline-body {
   position: absolute;
   top: calc(100% + 0.25rem);
@@ -824,6 +825,83 @@ body:has(#reader:not([hidden])) .reader-toolbar {
 .reader-bookmarks-panel {
   display: grid;
   gap: 0.5rem;
+}
+
+.reader-toolbar > #reader-search > summary {
+  display: grid;
+  width: 2.75rem;
+  padding: 0;
+  place-items: center;
+}
+
+#reader-search > summary::before {
+  content: none;
+}
+
+#reader-search svg {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.reader-search-panel {
+  inset-inline-end: 0;
+  width: min(100%, 24rem);
+  padding: 0.35rem;
+}
+
+.reader-search-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto repeat(3, 2.75rem);
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.reader-search-controls input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  background: var(--warm-white);
+  color: inherit;
+  font: inherit;
+}
+
+.reader-search-controls button {
+  display: grid;
+  min-height: 2.75rem;
+  padding: 0;
+  place-items: center;
+  color: var(--accent);
+}
+
+#reader-search-count,
+#reader-search-status {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+#reader-search-count {
+  font-variant-numeric: tabular-nums;
+}
+
+#reader-search-status {
+  margin: 0.35rem 0.2rem 0.15rem;
+}
+
+#reader-search-status:empty {
+  margin: 0;
+}
+
+::highlight(reader-search-match) {
+  color: #242219;
+  background-color: #ffd26b;
 }
 
 #reader-continue {

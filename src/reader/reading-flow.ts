@@ -1,4 +1,4 @@
-import { loadFragmentView } from "../fragment-preview";
+import { legacyOpeningContext, loadFragmentView } from "../fragment-preview";
 
 type ConfigureFragment = (fragment: DocumentFragment) => void;
 type Direction = -1 | 1;
@@ -136,20 +136,12 @@ export function createReadingFlow(
   }
 
   async function load(session: FlowSession, id: string, index: number) {
-    const otherOpeningFragment = session.order[index === 0 ? 1 : 0];
-    const legacyOpening =
-      index < 2 && otherOpeningFragment
-        ? ({
-            kind: index === 0 ? "opening" : "closing",
-            siblingId: otherOpeningFragment,
-          } as const)
-        : undefined;
     const view = await loadFragmentView(
       session.key,
       id,
       session.controller.signal,
       session.configure,
-      legacyOpening,
+      legacyOpeningContext(session.order, index),
     );
     if (session.controller.signal.aborted) {
       view.dispose();

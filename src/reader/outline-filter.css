@@ -1,0 +1,36 @@
+.outline-filter-toggle {
+  display: grid;
+  flex: none;
+  align-self: flex-end;
+  place-items: center;
+  inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  color: var(--accent);
+}
+
+.outline-filter-toggle[aria-expanded="true"] {
+  background: var(--subtle);
+}
+
+.outline-filter-toggle svg {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+}
+
+@media (min-width: 52rem) {
+  .reader-layout > .reader-outline[open] > summary {
+    padding-inline-end: 3rem;
+  }
+
+  .reader-layout > .reader-outline .outline-filter-toggle {
+    position: absolute;
+    inset-block-start: -2.75rem;
+    inset-inline-end: 0;
+    border-color: transparent;
+  }
+}

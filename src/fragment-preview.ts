@@ -12,6 +12,15 @@ export interface LegacyOpeningContext {
   siblingId: string;
 }
 
+export function legacyOpeningContext(
+  order: readonly string[],
+  index: number,
+): LegacyOpeningContext | undefined {
+  const siblingId = order[index === 0 ? 1 : 0];
+  if (index >= 2 || !siblingId) return undefined;
+  return { kind: index === 0 ? "opening" : "closing", siblingId };
+}
+
 function markerParagraph(node: Element | null) {
   if (
     node instanceof HTMLParagraphElement &&
@@ -48,7 +57,7 @@ function closingMarker(content: DocumentFragment) {
   return { paragraph, width: fence.length };
 }
 
-async function hideLegacyOpeningDelimiter(
+export async function hideLegacyOpeningDelimiter(
   content: DocumentFragment,
   fragment: ImportedFragment,
   key: string,

@@ -4,6 +4,7 @@ import { FULL_COVERAGE, READING_TIME_MS } from "../src/domain/progress";
 import type { ImportedBook } from "../src/import";
 import { startReader } from "../src/reader";
 import * as readingObserver from "../src/reader/reading-observer";
+import { readerHash } from "../src/reader/route";
 import * as storage from "../src/storage";
 import { readFontSize, saveEdition, saveFontSize } from "../src/storage";
 
@@ -46,7 +47,25 @@ function makeControls() {
     bookmarks.status,
     bookmarks.list,
   );
-  progress.toolbar.append(bookmarks.panel);
+  const search = {
+    panel: document.createElement("details"),
+    field: document.createElement("input"),
+    count: document.createElement("span"),
+    status: document.createElement("p"),
+    previous: document.createElement("button"),
+    next: document.createElement("button"),
+    close: document.createElement("button"),
+  };
+  search.panel.append(
+    document.createElement("summary"),
+    search.field,
+    search.count,
+    search.status,
+    search.previous,
+    search.next,
+    search.close,
+  );
+  progress.toolbar.append(bookmarks.panel, search.panel);
   outlinePanel.append(outline);
   panel.append(
     heading,
@@ -76,6 +95,7 @@ function makeControls() {
     status,
     progress,
     bookmarks,
+    search,
   };
 }
 
@@ -182,6 +202,83 @@ describe("lecteur local", () => {
     document.body.replaceChildren();
     vi.unstubAllGlobals();
   });
+
+  it.each(["une saisie", "un renvoi"])(
+    "garde le bon focus après %s pendant un saut de recherche",
+    async (interruption) => {
+      stubBlobUrls();
+      const book = sample();
+      const fragment = book.fragments.find(({ id }) => id === "sibling-a")!;
+      fragment.html = fragment.html.replace(
+        "<p>",
+        '<p id="destination" tabindex="-1">',
+      );
+      const entry = await saveEdition(book);
+      const controls = makeControls();
+      reader = startReader(controls);
+      await reader.open(entry);
+      const original = storage.readFragment;
+      let release = () => {};
+      let waiting = false;
+      const loading = new Promise<void>((resolve) => (release = resolve));
+      const delayed = vi
+        .spyOn(storage, "readFragment")
+        .mockImplementation(async (key, id, signal) => {
+          if (id === "sibling-a" && !waiting) {
+            waiting = true;
+            await loading;
+          }
+          return original(key, id, signal);
+        });
+      try {
+        const { panel, field, count } = controls.search;
+        panel.open = true;
+        panel.dispatchEvent(new Event("toggle"));
+        field.value = "Autre section";
+        field.dispatchEvent(new Event("input"));
+        await vi.waitFor(() =>
+          expect(delayed).toHaveBeenCalledWith(
+            entry.key,
+            "sibling-a",
+            expect.any(AbortSignal),
+          ),
+        );
+        if (interruption === "un renvoi") {
+          history.pushState(
+            null,
+            "",
+            readerHash({
+              book: entry.key,
+              fragment: "sibling-a",
+              anchor: "destination",
+            }),
+          );
+          window.dispatchEvent(new PopStateEvent("popstate"));
+          await vi.waitFor(() =>
+            expect(document.activeElement?.id).toBe("destination"),
+          );
+        } else {
+          field.value = "";
+          field.dispatchEvent(new Event("input"));
+        }
+        release();
+        await vi.waitFor(() =>
+          expect(controls.contents.textContent).toContain("Autre section."),
+        );
+        const focused =
+          interruption === "un renvoi"
+            ? controls.contents.querySelector("#destination")
+            : field;
+        expect(document.activeElement).toBe(focused);
+        expect(count.textContent).toBe(
+          interruption === "un renvoi" ? "1/1" : "",
+        );
+      } finally {
+        release();
+        delayed.mockRestore();
+      }
+    },
+  );
 
   it("returns from an open book to the library when a sync removes its edition", async () => {
     stubBlobUrls();

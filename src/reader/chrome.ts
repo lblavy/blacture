@@ -4,6 +4,7 @@ interface ReaderChromeControls {
   outline: HTMLDetailsElement;
   settings: HTMLDetailsElement;
   bookmarks?: HTMLDetailsElement;
+  search?: HTMLDetailsElement;
   splitter?: HTMLElement;
   notifications?: HTMLDetailsElement;
 }
@@ -17,14 +18,15 @@ export function mountReaderChrome(
     outline,
     settings,
     bookmarks,
+    search,
     splitter,
     notifications,
   }: ReaderChromeControls,
   width: ReaderWidth | undefined = window.matchMedia?.("(min-width: 52rem)"),
 ) {
-  const menus = bookmarks
-    ? [outline, settings, bookmarks]
-    : [outline, settings];
+  const menus = [outline, settings];
+  if (bookmarks) menus.push(bookmarks);
+  if (search) menus.push(search);
 
   function placeOutline() {
     const focused = document.activeElement;
@@ -76,9 +78,11 @@ export function mountReaderChrome(
     for (const menu of openMenus()) menu.open = false;
   });
   toolbar.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing) return;
     const [menu] = openMenus();
-    if (menu) closeAndFocus(menu);
+    if (!menu) return;
+    event.preventDefault();
+    closeAndFocus(menu);
   });
   layout.addEventListener("click", () => {
     for (const menu of openMenus()) {
