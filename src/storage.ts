@@ -75,6 +75,22 @@ const fontSizes = [14, 16, 18, 20, 22, 24, 26, 28, 30] as const;
 export type FontSize = (typeof fontSizes)[number];
 export const defaultFontSize = 20;
 
+const readerAppearanceOptions = {
+  fontFamily: ["serif", "sans-serif"],
+  textWidth: ["narrow", "standard", "wide"],
+  lineSpacing: ["tight", "standard", "airy"],
+} as const;
+export type ReaderAppearance = {
+  [
+    Key in keyof typeof readerAppearanceOptions
+  ]: (typeof readerAppearanceOptions)[Key][number];
+};
+export const defaultReaderAppearance: Readonly<ReaderAppearance> = {
+  fontFamily: "serif",
+  textWidth: "standard",
+  lineSpacing: "standard",
+};
+
 const stores = ["catalog", "manifests", "fragments", "resources"];
 const journalHeads = "progress-journal-heads";
 const journalEvents = "progress-journal-events";
@@ -1703,6 +1719,33 @@ export async function readFontSize(): Promise<FontSize> {
 export function saveFontSize(size: FontSize): Promise<void> {
   return transact(["preferences"], "readwrite", (tx) => {
     tx.objectStore("preferences").put(size, "font-size");
+  });
+}
+
+export function isReaderAppearanceValue<Key extends keyof ReaderAppearance>(
+  key: Key,
+  value: unknown,
+): value is ReaderAppearance[Key] {
+  return readerAppearanceOptions[key].some((option) => option === value);
+}
+
+export async function readReaderAppearance<Key extends keyof ReaderAppearance>(
+  key: Key,
+): Promise<ReaderAppearance[Key]> {
+  const value: unknown = await read("preferences", (store) =>
+    store.get(`reader-${key}`),
+  );
+  return isReaderAppearanceValue(key, value)
+    ? value
+    : defaultReaderAppearance[key];
+}
+
+export function saveReaderAppearance<Key extends keyof ReaderAppearance>(
+  key: Key,
+  value: ReaderAppearance[Key],
+): Promise<void> {
+  return transact(["preferences"], "readwrite", (tx) => {
+    tx.objectStore("preferences").put(value, `reader-${key}`);
   });
 }
 

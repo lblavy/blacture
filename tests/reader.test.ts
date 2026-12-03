@@ -20,6 +20,15 @@ function makeControls() {
   fontSize.min = "14";
   fontSize.max = "30";
   fontSize.step = "2";
+  const preferences = {
+    fontSize,
+    fontFamily: document.createElement("select"),
+    textWidth: document.createElement("select"),
+    lineSpacing: document.createElement("select"),
+    widthSetting: document.createElement("div"),
+    column: document.createElement("div"),
+    sheet: document.createElement("div"),
+  };
   const previous = document.createElement("button");
   const next = document.createElement("button");
   const returnToLibrary = document.createElement("button");
@@ -88,6 +97,7 @@ function makeControls() {
     outline,
     outlinePanel,
     fontSize,
+    preferences,
     previous,
     next,
     returnToLibrary,

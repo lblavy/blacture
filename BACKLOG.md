@@ -13,6 +13,7 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B23 | Confort de lecture | Terminé | M | Moyenne | Moyen | 0.6.7 validée par le propriétaire |
 | B20 | Recherche dans le texte de l’ouvrage | Terminé | M à L | Élevée | Élevé | Recherche validée, clôture approuvée après l’ajustement 0.6.5 |
 | B21 | Filtrage du sommaire | Terminé | S à M | Moyenne | Moyen | Filtre validé sur Windows et Android en 0.6.3 |
 | B10 | Bibliothèque commune aux appareils | Terminé | L | — | Élevé | Bibliothèque partagée et synchronisation manuelle validées sur Android |
@@ -709,6 +710,31 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 2 décembre 2026.** Le propriétaire confirme le fonctionnement de la recherche et autorise la clôture après l’ajustement de reprise en 0.6.5. Le détail de la latence et du confort avec le clavier sur téléphone réel n’a pas été mesuré dans les contrôles ci-dessus.
 
+## B23 — Confort de lecture (F04)
+
+**Statut** Terminé. Le propriétaire valide le regroupement de B23 et B27 et demande le 3 décembre 2026 la réalisation de la police, de la largeur et de l’interligne dans le même lot. Effort M, complexité et risque moyens. L’effort dépend surtout de la conservation du passage à l’écran et du contrôle des polices sur les deux plateformes.
+
+**Repères** Le menu Aa de Kindle sépare police et taille des marges et de l’interligne. Kobo Books sur Android propose ces quatre réglages dans le menu de lecture. Kobo Web Reader propose trois choix de marges et place l’interligne dans les réglages avancés. Apple Books place la taille au premier niveau, puis la police et les espacements dans la personnalisation. Ces sources décrivent les réglages disponibles. [Kindle](https://digprjsurvey.amazon.com/csad/help/node/T5Y94BzSCGwm0vd75W) · [Kobo Android](https://help.kobo.com/hc/en-us/articles/360017865293-Adjust-page-margins-line-spacing-and-more-on-the-Kobo-Books-app-iOS-Android) · [Kobo Web](https://help.kobo.com/hc/en-us/articles/35996239522967-Kobo-Web-Reader-Navigation-Reading-Features) · [Apple Books](https://support.apple.com/en-bw/guide/iphone/iphc1af7c57/27/ios/27)
+
+**Périmètre validé**
+
+- Utiliser la popup **Aa** existante, avec les commandes empilées et appliquées immédiatement. Garder le curseur **Taille du texte** en tête, puis **Police**, **Largeur du texte** quand la zone de lecture est assez large, et **Interligne**.
+- Proposer deux choix de police, **Avec empattements** (le rendu actuel par défaut) et **Sans empattements**. Commencer par les polices système et vérifier les substitutions pour les caractères chinois hors ligne sur Windows et Android.
+- Proposer **Étroite**, **Standard** (largeur actuelle par défaut) et **Large**. Régler la largeur maximale de la colonne centrée, indépendamment de la taille et de la famille de police. En vue étroite, garder les marges réduites et masquer la commande si les choix ne produisent plus de différence. Fonder ce comportement sur la place réellement disponible après ouverture du sommaire.
+- Proposer **Resserré**, **Standard** (valeur par défaut) et **Aéré** pour l’**Interligne**. Le propriétaire confirme que les réglages de la 0.6.6 lui conviennent et demande l’ajout de l’option Resserré.
+
+**Acceptation** Un changement de présentation conserve le passage visible et n’ajoute pas de progression du seul fait du changement de mise en page. Les préférences s’appliquent aux ouvrages de l’appareil et restent disponibles après relance hors ligne. Vérifier la lisibilité du latin et du chinois, des notes et des tableaux, et la disposition des images sur fenêtre large et étroite, sommaire ouvert et fermé. Retrouver la largeur choisie quand la zone de lecture s’élargit de nouveau.
+
+**Réalisation** La colonne est limitée à 34, 43 ou 55 rem. Le choix reste enregistré quand le sommaire ou la fenêtre réduit la place. L’interligne vaut 1,45 en mode Resserré, 1,68 en Standard et 1,95 en Aéré. Les trois préférences restent locales dans IndexedDB et la taille déjà enregistrée est conservée. L’ancre tient compte de la partie visible d’un paragraphe sous le bandeau. Le suivi de lecture repart d’un nouvel échantillon après le changement.
+
+**Contrôles 0.6.6** Les scénarios du contrôleur et du stockage ont échoué avant implémentation. La QA a reproduit l’absence des réglages dans Chrome en 0.6.5 puis validé le parcours sur le candidat. La revue indépendante a relevé un défaut d’ancrage pour un paragraphe déjà partiellement masqué. Le correctif et sa régression passent en contre-revue. Typage, ESLint, Prettier et 702 tests Vitest sur 49 suites réussis. Couverture de 95,86 % des lignes et 88,58 % des branches. Zéro clone en TypeScript, CSS et HTML avec le repli jscpd 4.3.0, l’exécutable de la version 5.4.3 n’ayant pas démarré sous Windows. Les 49 scénarios Chrome passent en 108,8 s sur le build de production, notamment le changement sur un même passage, la disparition puis le retour du choix de largeur et la relance hors ligne.
+
+**Checkpoint groupé 0.6.6** Le ZIP local `work/release-0.6.6/blacture-0.6.6.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Après publication, essayer les trois réglages dans un même ouvrage sous Windows, ouvrir le sommaire puis rétrécir et élargir la fenêtre. Sur Android réel, changer la police et l’interligne, rouvrir le lecteur hors ligne et juger le confort. La vérification visuelle des polices sur téléphone réel reste au checkpoint.
+
+**Retouche 0.6.7** Le scénario Chrome échoue sur la 0.6.6 lorsque le choix Resserré manque et passe sur la 0.6.7. Il vérifie la réduction de l’interligne, le maintien du passage et le réglage restauré après relance hors ligne. Typage, ESLint et Prettier ciblés ainsi que 65 tests Vitest réussis. Le ZIP local `work/release-0.6.7/blacture-0.6.7.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build.
+
+**Clôture du 3 décembre 2026.** Le propriétaire valide B23 après l’ajout de l’interligne resserré.
+
 ## B21 — Filtrage du sommaire
 
 **Statut** Terminé. Le propriétaire priorise B21 après B10 le 2 décembre 2026. Effort S à M, complexité moyenne, risque moyen pour les arborescences profondes et le clavier.
@@ -730,10 +756,6 @@ Les sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent l
 ### Choix du thème
 
 Évaluer les variantes de **Papier et encre**, notamment un thème sombre et le suivi du thème du système. Arbitrer si le choix s’applique au lecteur ou à toute l’application. Vérifier la lisibilité du texte, des liens, des indicateurs et du focus sur les deux plateformes. Le changement garde la position de lecture et le choix reste disponible hors ligne. Effort M, complexité et risque moyens.
-
-### Choix de la police de lecture
-
-Évaluer un choix de familles dans les réglages de lecture, en complément de la taille. Comparer les polices disponibles sur chaque plateforme et les éventuels fichiers à embarquer. Vérifier les caractères latins et chinois et les substitutions nécessaires. Le changement garde le passage visible et la préférence reste disponible après relance hors ligne. Effort S à M, complexité et risque moyens.
 
 ### Affichage des pourcentages de progression inférieurs à 1 %
 

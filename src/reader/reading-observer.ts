@@ -165,6 +165,8 @@ function canRead(toolbar: HTMLElement) {
   );
 }
 
+export const readerLayoutChanged = "readerlayoutchange";
+
 export function watchReading(
   contents: HTMLElement,
   toolbar: HTMLElement,
@@ -279,6 +281,9 @@ export function watchReading(
   contents.addEventListener("toggle", resetContext, {
     signal: listeners.signal,
     capture: true,
+  });
+  contents.addEventListener(readerLayoutChanged, resetContext, {
+    signal: listeners.signal,
   });
   toolbar.addEventListener("toggle", resetContext, {
     signal: listeners.signal,

@@ -1,5 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { readingCandidate, watchReading } from "../src/reader/reading-observer";
+import {
+  readerLayoutChanged,
+  readingCandidate,
+  watchReading,
+} from "../src/reader/reading-observer";
 
 const viewport = { top: 100, bottom: 500, left: 0, right: 400 };
 function box(id: string, top: number, bottom: number, left = 0, right = 400) {
@@ -66,6 +70,14 @@ it("only accrues stable focused time and discards intervals spanning scroll or h
       0, 1000, 1000,
     ]);
     window.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(1_000);
+    expect(observations).toHaveBeenLastCalledWith({
+      id: "eligible",
+      elapsedMs: 0,
+      coverage: 15,
+    });
+    vi.advanceTimersByTime(1_000);
+    contents.dispatchEvent(new Event(readerLayoutChanged));
     vi.advanceTimersByTime(1_000);
     expect(observations).toHaveBeenLastCalledWith({
       id: "eligible",

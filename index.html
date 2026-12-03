@@ -47,6 +47,29 @@
                 value="20"
               />
             </div>
+            <div class="reader-size">
+              <label for="reader-font-family">Police</label>
+              <select id="reader-font-family">
+                <option value="serif">Avec empattements</option>
+                <option value="sans-serif">Sans empattements</option>
+              </select>
+            </div>
+            <div id="reader-width-setting" class="reader-size" hidden>
+              <label for="reader-text-width">Largeur du texte</label>
+              <select id="reader-text-width">
+                <option value="narrow">Étroite</option>
+                <option value="standard" selected>Standard</option>
+                <option value="wide">Large</option>
+              </select>
+            </div>
+            <div class="reader-size">
+              <label for="reader-line-spacing">Interligne</label>
+              <select id="reader-line-spacing">
+                <option value="tight">Resserré</option>
+                <option value="standard" selected>Standard</option>
+                <option value="airy">Aéré</option>
+              </select>
+            </div>
           </div>
         </details>
         <details id="reader-bookmarks">
@@ -321,26 +344,28 @@
             title="Faire glisser pour régler la largeur du sommaire"
             tabindex="0"
           ></div>
-          <div class="reader-sheet">
-            <h2 id="reader-title" tabindex="-1"></h2>
-            <p id="reader-status" role="status"></p>
-            <p id="reader-progress-error" role="status"></p>
-            <article
-              id="fragment-preview"
-              aria-label="Contenu de l’ouvrage"
-              tabindex="-1"
-            ></article>
-            <nav
-              class="fragment-actions"
-              aria-label="Navigation dans l’ouvrage"
-            >
-              <button type="button" id="reader-previous" disabled>
-                Passage précédent
-              </button>
-              <button type="button" id="reader-next" disabled>
-                Passage suivant
-              </button>
-            </nav>
+          <div id="reader-column" class="reader-column">
+            <div id="reader-sheet" class="reader-sheet">
+              <h2 id="reader-title" tabindex="-1"></h2>
+              <p id="reader-status" role="status"></p>
+              <p id="reader-progress-error" role="status"></p>
+              <article
+                id="fragment-preview"
+                aria-label="Contenu de l’ouvrage"
+                tabindex="-1"
+              ></article>
+              <nav
+                class="fragment-actions"
+                aria-label="Navigation dans l’ouvrage"
+              >
+                <button type="button" id="reader-previous" disabled>
+                  Passage précédent
+                </button>
+                <button type="button" id="reader-next" disabled>
+                  Passage suivant
+                </button>
+              </nav>
+            </div>
           </div>
         </div>
       </section>

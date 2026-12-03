@@ -30,6 +30,7 @@ import {
   readManifest,
   readProgress,
   readProgressJournal,
+  readReaderAppearance,
   readReadingIndex,
   readResources,
   removeLocalEdition,
@@ -37,6 +38,7 @@ import {
   restoreBookBackup,
   saveEdition,
   saveFontSize,
+  saveReaderAppearance,
   trackDriveEdition,
   updateProgress,
   writeDriveProgressCursor,
@@ -365,6 +367,23 @@ describe("publication atomique d’une édition", () => {
     expect(Array.from(resource!.bytes)).toEqual(
       Array.from(resources[0]!.bytes),
     );
+  });
+
+  it("conserve les choix de présentation localement et sans modifier la taille existante", async () => {
+    await saveFontSize(24);
+    expect(await readReaderAppearance("fontFamily")).toBe("serif");
+    expect(await readReaderAppearance("textWidth")).toBe("standard");
+    expect(await readReaderAppearance("lineSpacing")).toBe("standard");
+
+    await Promise.all([
+      saveReaderAppearance("fontFamily", "sans-serif"),
+      saveReaderAppearance("textWidth", "wide"),
+      saveReaderAppearance("lineSpacing", "airy"),
+    ]);
+    expect(await readReaderAppearance("fontFamily")).toBe("sans-serif");
+    expect(await readReaderAppearance("textWidth")).toBe("wide");
+    expect(await readReaderAppearance("lineSpacing")).toBe("airy");
+    expect(await readFontSize()).toBe(24);
   });
 
   it("retrouve le catalogue, le manifeste, un fragment et ses ressources après réouverture", async () => {

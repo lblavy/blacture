@@ -17,7 +17,11 @@ import {
   mountBookSearchPanel,
   type BookSearchControls,
 } from "./book-search-panel";
-import { applyFontPreference } from "./preferences";
+import {
+  mountReadingPreferences,
+  type ReadingPreferenceControls,
+} from "./preferences";
+import { readerLayoutChanged } from "./reading-observer";
 import { createReadingFlow } from "./reading-flow";
 import {
   createProgressSession,
@@ -48,7 +52,7 @@ interface ReaderControls {
   contents: HTMLElement;
   outline: HTMLElement;
   outlinePanel: HTMLDetailsElement;
-  fontSize: HTMLInputElement;
+  preferences: ReadingPreferenceControls;
   previous: HTMLButtonElement;
   next: HTMLButtonElement;
   returnToLibrary: HTMLButtonElement;
@@ -596,12 +600,18 @@ export function startReader(
     { signal: listeners.signal },
   );
   controls.heading.tabIndex = -1;
-  const preferencesSettled = applyFontPreference(
-    controls.fontSize,
+  const preferencesSettled = mountReadingPreferences(
+    controls.preferences,
     controls.contents,
     controls.status,
-    header,
-    flow.recordPosition,
+    {
+      toolbar: header,
+      signal: listeners.signal,
+      positionAdjusted: () => {
+        flow.recordPosition();
+        controls.contents.dispatchEvent(new Event(readerLayoutChanged));
+      },
+    },
   );
   void synchronize();
 
