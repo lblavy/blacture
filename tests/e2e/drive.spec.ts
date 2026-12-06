@@ -436,7 +436,11 @@ async function publishUnreadSection(
   await openOutline(page);
   await expectSectionProgress(page, "Deuxième passage", /^Terminé$/u);
   await sectionCheck(page, "Deuxième passage").click();
-  await expectSectionProgress(page, "Deuxième passage", /^Non commencé$/u);
+  await expectSectionProgress(
+    page,
+    "Deuxième passage",
+    /^Non commencé(?:\.|$)/u,
+  );
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
   await focus(page);
   for (
@@ -580,7 +584,11 @@ async function adoptRevisedBook(
     .locator("#fragment-preview")
     .getByText("Un ajout inédit.")
     .waitFor();
-  await expectSectionProgress(reader, "Troisième passage", /^Non commencé$/u);
+  await expectSectionProgress(
+    reader,
+    "Troisième passage",
+    /^Non commencé(?:\.|$)/u,
+  );
 }
 
 async function waitForBookmarkUpload(
@@ -1018,7 +1026,11 @@ test("Chrome organizes existing Drive files only after confirmation and preserve
     await expectSectionProgress(b, bookTitle, /^Terminé$/u);
     await second.setOffline(true);
     await b.waitForFunction(() => !navigator.onLine);
-    await expectSectionProgress(b, "Deuxième passage", /^Non commencé$/u);
+    await expectSectionProgress(
+      b,
+      "Deuxième passage",
+      /^Non commencé(?:\.|$)/u,
+    );
     await markInOutline(b, "Deuxième passage");
     await b.getByRole("button", { name: "Retour à la bibliothèque" }).click();
     const previousBatches = new Set(google.readingBatchIds());

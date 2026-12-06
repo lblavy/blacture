@@ -10,15 +10,10 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B17 | Feuilleter en conservant sa progression | En validation | M | Moyenne | Moyen | Candidat 0.6.9, bouton harmonisé et pause agrandie |
-| B29 | Ranger les fichiers Blacture dans Google Drive | En validation | M à L | Moyenne | Élevé | Rangement réel confirmé, masquage du bouton dans le candidat 0.7.1 |
-| B30 | Accélérer la synchronisation de la progression | En validation | M à L | Élevée | Élevé | Icône Drive à emplacement fixe en 0.7.3, délai réel à confirmer |
-| B31 | Hiérarchie des titres dans le lecteur | En validation | XS | Faible | Faible | Titres agrandis dans le candidat 0.7.2 |
 | B18 | Import EPUB | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
 | B25 | Surlignages et notes personnelles | À faire | — | — | — | Non planifié, périmètre à arbitrer |
-| B32 | Estimation du temps de lecture | À faire | S | Faible | Faible | Cadrage validé, seul le temps restant apparaît dans le sommaire |
 | B33 | Navigation entre passages et consultations récentes | À faire | S à M | — | — | Candidat, retour précis dans le même ouvrage ou un autre |
 | B34 | Repères de passages à traiter | À faire | S | — | — | Candidat, essai des signets actuels d’abord |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
@@ -37,6 +32,11 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B32 | Estimation du temps de lecture | Terminé | S | Faible | Faible | Vitesse recalibrée en 0.7.5, validée à l’usage |
+| B31 | Hiérarchie des titres dans le lecteur | Terminé | XS | Faible | Faible | Titres agrandis, validés à l’usage |
+| B30 | Accélérer la synchronisation de la progression | Terminé | M à L | Élevée | Élevé | Échanges allégés en simulation et usage validé par le propriétaire |
+| B29 | Ranger les fichiers Blacture dans Google Drive | Terminé | M à L | Moyenne | Élevé | Rangement Drive et affichage conditionnel de la commande validés |
+| B17 | Feuilleter en conservant sa progression | Terminé | M | Moyenne | Moyen | Mode Feuilleter validé à l’usage |
 | B23 | Confort de lecture | Terminé | M | Moyenne | Moyen | 0.6.7 validée par le propriétaire |
 | B20 | Recherche dans le texte de l’ouvrage | Terminé | M à L | Élevée | Élevé | Recherche validée, clôture approuvée après l’ajustement 0.6.5 |
 | B21 | Filtrage du sommaire | Terminé | S à M | Moyenne | Moyen | Filtre validé sur Windows et Android en 0.6.3 |
@@ -115,7 +115,7 @@ Consigner un correctif dans le ticket qui couvre son comportement, avec sa véri
 
 ## B17 — Feuilleter en conservant sa progression (F06, F07)
 
-**Statut** En validation. Le propriétaire valide le comportement et l’icône du bouton **Feuilleter** et lance B17 le 3 décembre 2026, après l’envoi de B23. Effort M, complexité et risque moyens pour la cohabitation avec la recherche et la reprise de lecture.
+**Statut** Terminé le 6 décembre 2026. Le propriétaire valide le comportement et l’icône du bouton **Feuilleter** et lance B17 le 3 décembre 2026, après l’envoi de B23. Effort M, complexité et risque moyens pour la cohabitation avec la recherche et la reprise de lecture.
 
 **Comportement validé** Le mode est désactivé à l’ouverture. Une fois activé, le bouton montre clairement son état et le suivi automatique est en pause, comme pendant l’ouverture de la recherche. Le défilement, le sommaire et les renvois restent utilisables. À la désactivation, le lecteur reste au passage affiché et reprend le suivi normal à partir de là. Les passages traversés pendant la pause ne sont pas crédités rétroactivement. Fermer la recherche ne réactive pas le suivi si le mode Feuilleter est actif. Si l’ouvrage est fermé en mode Feuilleter, il se rouvre à la dernière consultation mémorisée avant l’activation.
 
@@ -129,7 +129,7 @@ Consigner un correctif dans le ticket qui couvre son comportement, avec sa véri
 
 **Retouche 0.6.9** Au repos, Feuilleter reprend la couleur et les marges des commandes voisines du bandeau. En mode actif, un grand symbole pause remplace l’icône du livre sur le fond accentué. Les deux écarts sont reproduits par le test Chrome sur la 0.6.8. Les 11 scénarios Chrome de progression et de défilement passent sur la 0.6.9, ainsi que le typage, ESLint et Prettier ciblés. Le contrôle vérifie notamment le style en vue large et la taille de l’icône pause en vue compacte.
 
-**Checkpoint** Le ZIP `work/release-0.6.9/blacture-0.6.9.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Après publication, activer Feuilleter dans un ouvrage, sauter quelques chapitres et le fermer. Vérifier la réouverture à la dernière consultation de lecture, puis la reprise sur place lorsque le mode est désactivé. L’essai sur téléphone Android réel reste au checkpoint du propriétaire.
+**Clôture du 6 décembre 2026** Le propriétaire confirme que l’usage est satisfaisant au checkpoint groupé. Les contrôles automatisés couvrent la reprise après feuilletage et l’indépendance de la pause de recherche. Le ZIP `work/release-0.6.9/blacture-0.6.9.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
 
 ## B18 — Import EPUB
 
@@ -843,7 +843,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ## B29 — Ranger les fichiers Blacture dans Google Drive (F11)
 
-**Statut** En validation. Le propriétaire constate le 4 décembre 2026 que les fichiers Blacture encombrent la racine de Mon Drive et lance le rangement avec B30. Effort M à L, complexité moyenne et risque élevé lié au déplacement des fichiers existants.
+**Statut** Terminé le 6 décembre 2026. Le propriétaire constate le 4 décembre 2026 que les fichiers Blacture encombrent la racine de Mon Drive et lance le rangement avec B30. Effort M à L, complexité moyenne et risque élevé lié au déplacement des fichiers existants.
 
 **Constat** Les créations omettent l’identifiant du dossier parent. Drive place donc ces fichiers à la racine. Blacture recherche ses objets par marqueur et les lit par identifiant, indépendamment du dossier. [Dossiers dans l’API Drive](https://developers.google.com/workspace/drive/api/guides/folder)
 
@@ -857,9 +857,11 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Retour du propriétaire le 4 décembre 2026** La racine de son Drive est de nouveau propre. Dans le candidat 0.7.1, le bouton apparaît uniquement quand un fichier Blacture reste à ranger. La vérification se fait à la connexion et à l’ouverture des paramètres, avec un résultat par page et un arrêt au premier fichier trouvé. Le bouton disparaît dès la fin du rangement. Typage, lint et formatage ciblés passent. Les 79 tests Vitest ciblés et les six scénarios Chrome avec Drive simulé passent. La revue indépendante de la retouche ne relève aucun défaut bloquant.
 
+**Clôture du 6 décembre 2026** Le propriétaire confirme la validation au checkpoint groupé après avoir constaté le rangement sur son Drive. La simulation couvre l’affichage conditionnel de la commande et la reprise du rangement.
+
 ## B30 — Accélérer la synchronisation de la progression (F11, F12)
 
-**Statut** En validation. Le propriétaire lance B30 le 4 décembre 2026 avec B29. Effort M à L, complexité et risque élevés pour la compatibilité des reprises et l’intégrité du suivi.
+**Statut** Terminé le 6 décembre 2026. Le propriétaire lance B30 le 4 décembre 2026 avec B29. Effort M à L, complexité et risque élevés pour la compatibilité des reprises et l’intégrité du suivi.
 
 **Constat** Un chapitre lu sur Android a mis plusieurs minutes à apparaître sous Windows. Le bandeau de synchronisation réapparaît pendant la lecture. Le listing récupère actuellement les métadonnées par pages de 100 au maximum. Une sonde locale avec Drive simulé a observé 21 téléchargements de lots séquentiels après l’arrivée d’un seul nouveau lot sur 20 déjà connus. La même relecture se produit après relance. Aucun paquet d’ouvrage n’a été téléchargé dans cette sonde.
 
@@ -869,39 +871,53 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Contrôles** Drive simulé, 2 000 ressources et 210 lots de lecture d’une édition déjà récupérée. Avant correction, la relance provoque 210 téléchargements de suivi. Après correction, le listing courant renvoie 100, 100 puis 11 entrées sans images et télécharge zéro lot ancien. Un 211ᵉ lot corrompu échoue sans être mémorisé. Le prochain échange le récupère seul et applique sa lecture. Les tests vérifient l’annulation atomique, l’isolation des comptes et la reprise après retrait. Le test Chrome reçoit un nouveau lot laissé à la racine par un client ancien.
 
-**Candidat commun 0.7** Typage, ESLint, Prettier, 718 tests Vitest sur 49 suites et 52 scénarios Chrome réussis. Couverture de 95,78 % des lignes et 88,43 % des branches. Zéro clone avec le repli jscpd 4.3.0. Le ZIP `work/release-0.7.0/blacture-0.7.0.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Le propriétaire a confirmé le rangement. Le délai réel d’un échange de lecture reste à confirmer.
+**Candidat commun 0.7** Typage, ESLint, Prettier, 718 tests Vitest sur 49 suites et 52 scénarios Chrome réussis. Couverture de 95,78 % des lignes et 88,43 % des branches. Zéro clone avec le repli jscpd 4.3.0. Le ZIP `work/release-0.7.0/blacture-0.7.0.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Le propriétaire a confirmé le rangement.
 
 **Retour sur le bandeau** Le propriétaire voit « Synchronisation en cours » apparaître par intermittence avec les deux lecteurs ouverts et sans défilement. Quand l’application est visible, elle vérifie Drive toutes les minutes et affiche ce bandeau pendant le contrôle, y compris si aucun changement n’est détecté. La cadence et la durée observées sur les appareils réels n’ont pas été mesurées.
 
-**Retouche 0.7.3** Le propriétaire signale que le libellé de synchronisation déplace le texte à chaque vérification, particulièrement sur Android. Une icône occupe désormais le même emplacement dans le bandeau que Drive soit actif ou au repos. La flèche de téléchargement distingue la récupération d’un ouvrage. Le libellé reste visible dans les paramètres et accessible aux lecteurs d’écran. Le test Chrome avec Drive simulé reproduit un déplacement sur la 0.7.2 à 320 et 1 120 px. Il vérifie sur la 0.7.3 que le bandeau, ses commandes et le passage courant gardent leur position avant, pendant et après l’échange. L’essai sur les appareils installés est à grouper au prochain checkpoint.
+**Retouche 0.7.3** Le propriétaire signale que le libellé de synchronisation déplace le texte à chaque vérification, particulièrement sur Android. Une icône occupe désormais le même emplacement dans le bandeau que Drive soit actif ou au repos. La flèche de téléchargement distingue la récupération d’un ouvrage. Le libellé reste visible dans les paramètres et accessible aux lecteurs d’écran. Le test Chrome avec Drive simulé reproduit un déplacement sur la 0.7.2 à 320 et 1 120 px. Il vérifie sur la 0.7.3 que le bandeau, ses commandes et le passage courant gardent leur position avant, pendant et après l’échange.
 
 **Contrôles 0.7.3** Les suites Chrome Drive et lecteur passent avec 21 tests et sous-tests. Le build Vite, le typage, le lint et le formatage ciblés passent. Le contrôle CSS avec le repli jscpd 4.3.0 relève zéro clone. Le ZIP local `work/release-0.7.3/blacture-0.7.3.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build.
 
 **Vérification avant l’envoi sur `main`** La couverture complète réussit avec 719 tests sur 49 suites, 95,76 % des lignes et 88,34 % des branches. Le double du contrôleur vérifie désormais la demande de détection des fichiers à ranger à l’ouverture des paramètres. Le scénario Chrome de consultation entre deux profils attend la fin de la synchronisation sur le profil émetteur avant de passer au destinataire. Ces ajustements de test laissent le build 0.7.3 identique.
 
+**Clôture du 6 décembre 2026** Le propriétaire confirme que l’application lui donne satisfaction à l’usage et valide le ticket au checkpoint groupé. Les réductions de requêtes sont chiffrées sur Drive simulé. Le retour sur les appareils réels est qualitatif.
+
 ## B31 — Hiérarchie des titres dans le lecteur (F04)
 
-**Statut** En validation. Le 5 décembre 2026, le propriétaire signale des titres de section trop petits sur Windows et Android. Effort XS, complexité et risque faibles.
+**Statut** Terminé le 6 décembre 2026. Le 5 décembre 2026, le propriétaire signale des titres de section trop petits sur Windows et Android. Effort XS, complexité et risque faibles.
 
 **Constat et correctif** Dans Chrome, avec un corps de 20 px, les styles par défaut affichent les titres de niveaux 5 et 6 à 16,6 et 13,4 px. Une échelle commune de 110 à 180 % de la taille du corps rend les six niveaux plus grands que le texte et suit le curseur **Aa**. L’espacement vertical des titres est harmonisé. Le changement s’applique aux ouvrages déjà importés.
 
-**Contrôles du 5 décembre 2026** Les deux régressions Chrome échouent sur la 0.7.1 et passent sur la 0.7.2 en vue large et tactile simulée. Elles vérifient l’ordre des tailles au réglage standard et aux deux extrêmes. Les 23 scénarios Chrome du lecteur, du défilement et du suivi passent, ainsi que le build Vite, le typage, le lint et le formatage ciblés. Aucun clone CSS avec le repli jscpd 4.3.0 et aucun signalement Gitleaks sur le build. Le ZIP local `work/release-0.7.2/blacture-0.7.2.zip` contient 13 fichiers vérifiés par empreinte. La vérification visuelle sur les deux appareils installés est à grouper au prochain checkpoint.
+**Contrôles du 5 décembre 2026** Les deux régressions Chrome échouent sur la 0.7.1 et passent sur la 0.7.2 en vue large et tactile simulée. Elles vérifient l’ordre des tailles au réglage standard et aux deux extrêmes. Les 23 scénarios Chrome du lecteur, du défilement et du suivi passent, ainsi que le build Vite, le typage, le lint et le formatage ciblés. Aucun clone CSS avec le repli jscpd 4.3.0 et aucun signalement Gitleaks sur le build. Le ZIP local `work/release-0.7.2/blacture-0.7.2.zip` contient 13 fichiers vérifiés par empreinte.
 
-## Évolutions candidates à cadrer
+**Clôture du 6 décembre 2026** Le propriétaire valide le rendu des titres dans son retour sur l’application au checkpoint groupé.
 
-**Cadrage du 6 décembre 2026.** Les candidats répondent à la lecture approfondie et aux consultations non linéaires. Sur ordinateur, la lecture et la synthèse structurée dans Google Docs satisfont l’usage actuel, avec la traduction et GPT selon le besoin. Sur téléphone, le clavier et l’alternance entre applications peuvent interrompre la lecture ou masquer le texte source. Les cas décrits servent à comparer les possibilités du lecteur générique. Les tailles sont indicatives. Les choix, le périmètre et l’ordre de réalisation restent à valider après cadrage. Les essais sans code peuvent suffire à couvrir un besoin.
+## B32 — Estimation du temps de lecture (F05, EV-01)
 
-### B32 — Estimation du temps de lecture (EV-01)
-
-**Statut** À faire, cadrage validé. Effort indicatif S, complexité et risque faibles.
+**Statut** Terminé le 6 décembre 2026. Le propriétaire lance le développement le même jour après validation du cadrage. Effort S, complexité et risque faibles.
 
 **Besoin** Connaître l’ordre de grandeur de la durée d’une rubrique avant de l’ouvrir, pour choisir une lecture adaptée au temps disponible.
 
 **Affichage retenu pour le premier essai** Afficher uniquement le temps restant, directement dans le sommaire sur Windows et Android, sous forme d’un suffixe compact. Le signe `~` suffit à indiquer l’approximation. Exemple pour un chapitre de 10 minutes lu à moitié, `Chapitre 2 (50 % · ~5 min)`. Avant le début de la lecture, le reste correspond au total. Pour une durée strictement comprise entre zéro et une minute, afficher `<1min`. Une rubrique terminée garde son rond plein et une rubrique sans contenu estimable garde sa ligne habituelle. Évaluer à l’usage si une durée totale distincte apporte une information utile.
 
-**Piste technique et calibration** Utiliser les poids déjà agrégés par la progression et calculer la quantité restante à partir des acquis avant arrondi. Clarifier le traitement des sous-rubriques terminées au seuil automatique pour que leur parent affiche une durée cohérente. L’index compte les caractères normalisés du texte retenu, dont celui des tableaux, avec un poids forfaitaire pour une illustration seule. Il écarte notamment les titres, le sommaire et les notes balisées comme telles. Les détails repliés comptent si leur contenu appartient à l’index. Appliquer un repère initial unique d’environ 1 000 unités de poids par minute, à vérifier sur des rubriques de tailles et de langues différentes. Cette approximation sert à planifier la lecture. La densité du chinois, les tableaux et la prise de notes peuvent éloigner la durée réelle du repère. Si les écarts gênent le choix entre rubriques, réexaminer la conversion ou envisager une métrique distincte. La piste actuelle utilise les index existants, y compris le mécanisme de construction déjà prévu pour les anciens ouvrages, et ne déclenche aucun nouveau balayage à l’ouverture du sommaire.
+**Réalisation et calibration** Le calcul s’appuie sur les poids de progression existants et soustrait les acquis avant arrondi. Le contenu propre considéré comme terminé au seuil de progression contribue zéro à la durée restante du parent. L’index compte les caractères normalisés du texte retenu, dont celui des tableaux, avec un poids forfaitaire pour une illustration seule. Il écarte notamment les titres, le sommaire et les notes balisées comme telles. Les détails repliés comptent si leur contenu appartient à l’index. Le candidat 0.7.4 appliquait un repère unique de 1 000 unités par minute. La densité du chinois, les tableaux et la prise de notes peuvent éloigner la durée réelle du repère. Les index existants alimentent le calcul sans nouveau balayage du contenu ni migration des ouvrages.
 
-**Acceptation proposée** Consulter les durées avant d’ouvrir une rubrique. Vérifier l’agrégation avant arrondi, y compris pour un parent avec du contenu propre, un arbre profond et un sommaire filtré. La durée restante suit les lectures, la correction manuelle et la remise à zéro. Le réglage typographique, le passage hors ligne et la relance préservent l’estimation à progression égale. Vérifier `<1min` pour une durée positive sous la minute, l’absence de durée pour une rubrique terminée, un ouvrage volumineux et une vue étroite. Un index en préparation ou indisponible laisse le livre et le sommaire utilisables. Une vitesse personnalisable et l’adaptation au rythme observé restent à arbitrer selon l’usage.
+**Retouche 0.7.5** Après un retour du propriétaire sur une rubrique estimée à `~1 min` et lue en environ deux minutes, le repère passe à 600 unités par minute. Les durées augmentent d’environ deux tiers avant arrondi. Un poids restant auparavant affiché `~1 min` s’affiche maintenant `~2 min`. Le seuil `<1min` reste fondé sur la durée avant arrondi.
+
+**Acceptation** Consulter les durées avant d’ouvrir une rubrique. Vérifier l’agrégation avant arrondi, y compris pour un parent avec du contenu propre, un arbre profond et un sommaire filtré. La durée restante suit les lectures, la correction manuelle et la remise à zéro. Le réglage typographique, le passage hors ligne et la relance préservent l’estimation à progression égale. Vérifier `<1min` pour une durée positive sous la minute, l’absence de durée pour une rubrique terminée, un ouvrage volumineux et une vue étroite. Un index en préparation ou indisponible laisse le livre et le sommaire utilisables. Une vitesse personnalisable et l’adaptation au rythme observé restent à arbitrer selon l’usage.
+
+**Contrôles 0.7.4** Neuf régressions Vitest échouent avant implémentation. Typage, ESLint, Prettier et 726 tests sur 49 suites passent après correction. Couverture de 95,77 % des lignes et 88,39 % des branches. Zéro clone avec le repli jscpd 4.3.0. Les 58 tests et sous-tests Chrome ont chacun réussi sur le candidat, dont quatre après ajustement des assertions qui lisaient le titre avec le nouveau suffixe. La QA indépendante constate l’échec sur 0.7.3 et valide l’estimation, le filtre, la relance hors ligne et la remise à zéro à 320 px en tactile simulé sur 0.7.4. La revue indépendante ne trouve aucun défaut majeur. Sur un index synthétique de 4 242 rubriques et 16 800 blocs, la médiane de 40 synthèses passe de 5,51 à 5,66 ms sur le poste de développement. Cette mesure couvre le calcul en mémoire.
+
+**Contrôles 0.7.5** Sept assertions de calibration échouent avec l’ancien repère. Typage, lint et formatage ciblés passent avec 37 tests Vitest réussis. Les neuf scénarios Chrome de progression et de temps restant passent à la relance après un échec intermittent du contrôle de style de **Feuilleter** au premier passage.
+
+**Vérification de clôture** Typage, lint, formatage et couverture réussis sur la 0.7.5, avec 728 tests Vitest sur 49 suites, 95,77 % des lignes et 88,39 % des branches. Les 82 fichiers d’entrée du build correspondent octet pour octet au candidat testé.
+
+**Clôture du 6 décembre 2026** Le propriétaire valide l’estimation après l’ajustement du rythme de référence en 0.7.5. Les ZIP 0.7.4 et 0.7.5 contiennent chacun 13 fichiers vérifiés par empreinte et passent Gitleaks. Le ZIP validé est `work/release-0.7.5/blacture-0.7.5.zip`.
+
+## Évolutions candidates à cadrer
+
+**Cadrage du 6 décembre 2026.** Les candidats répondent à la lecture approfondie et aux consultations non linéaires. Sur ordinateur, la lecture et la synthèse structurée dans Google Docs satisfont l’usage actuel, avec la traduction et GPT selon le besoin. Sur téléphone, le clavier et l’alternance entre applications peuvent interrompre la lecture ou masquer le texte source. Les cas décrits servent à comparer les possibilités du lecteur générique. Les tailles sont indicatives. Les choix, le périmètre et l’ordre de réalisation restent à valider après cadrage. Les essais sans code peuvent suffire à couvrir un besoin.
 
 ### B33 — Navigation entre passages et consultations récentes (EV-02 et EV-03)
 

@@ -10,7 +10,7 @@ import {
   openBookmarks,
 } from "./bookmark-actions.ts";
 import { chooseImport, recentBook } from "./library-actions.ts";
-import { openOutline } from "./reader-actions.ts";
+import { currentOutlineSection, openOutline } from "./reader-actions.ts";
 
 const title = "Itinéraire synthétique des signets";
 const first = "La pierre plate scintille au pied du saule.";
@@ -52,10 +52,7 @@ async function chapter(page: Page, name: string, excerpt: string) {
 }
 
 async function waitForChapter(page: Page, name: string) {
-  await page
-    .locator('#reader-toc [aria-current="location"]')
-    .getByText(name, { exact: true })
-    .waitFor({ state: "attached" });
+  await currentOutlineSection(page, name).waitFor({ state: "attached" });
 }
 
 async function closeBookmarks(page: Page) {

@@ -129,7 +129,9 @@ it("filtre les titres imbriqués et répétés en conservant leurs ancêtres et 
   expect(view.nav.querySelectorAll('[aria-expanded="true"]')).toHaveLength(3);
   expect(view.goTo).not.toHaveBeenCalled();
   view.select("source-b");
-  view.setProgress({ "source-b": { status: "partial", percent: 0.4 } });
+  view.setProgress({
+    "source-b": { status: "partial", percent: 0.4, remainingWeight: 0 },
+  });
   const current = view.nav.querySelector<HTMLButtonElement>(
     'button[aria-current="location"]',
   )!;
@@ -164,7 +166,9 @@ it("efface le filtre au clavier ou au bouton et restaure les dépliages et le d�
     )!;
     expect(titles(view.nav)).toEqual(["Partie II", "Conclusion"]);
     expect(clear.hidden).toBe(false);
-    view.setProgress({ Introduction: { status: "partial", percent: 5 } });
+    view.setProgress({
+      Introduction: { status: "partial", percent: 5, remainingWeight: 0 },
+    });
     clear.click();
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("");
@@ -240,9 +244,9 @@ it("présente un indicateur compact et annonce la progression sans modifier le t
   ]);
   view.select("Chapitre 2");
   view.setProgress({
-    "Chapitre 1": { status: "unstarted", percent: 0 },
-    "Chapitre 2": { status: "partial", percent: 38 },
-    "Chapitre 3": { status: "complete", percent: 100 },
+    "Chapitre 1": { status: "unstarted", percent: 0, remainingWeight: 0 },
+    "Chapitre 2": { status: "partial", percent: 38, remainingWeight: 0 },
+    "Chapitre 3": { status: "complete", percent: 100, remainingWeight: 0 },
   });
 
   const entries = [...view.nav.querySelectorAll(".outline-entry")];
@@ -296,9 +300,9 @@ it("rétablit le suivi d’une seule section forcée et rend le focus à son ind
   try {
     view.show([section("Préface"), section("Chapitre"), section("Annexe")]);
     const sections = {
-      Préface: { status: "complete", percent: 100 },
-      Chapitre: { status: "unstarted", percent: 0 },
-      Annexe: { status: "complete", percent: 100 },
+      Préface: { status: "complete", percent: 100, remainingWeight: 0 },
+      Chapitre: { status: "unstarted", percent: 0, remainingWeight: 0 },
+      Annexe: { status: "complete", percent: 100, remainingWeight: 0 },
     } as const;
     view.setProgress(sections, { Préface: "read", Chapitre: "unread" });
     const buttons = [
@@ -316,7 +320,10 @@ it("rétablit le suivi d’une seule section forcée et rend le focus à son ind
     expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Préface", "auto");
     expect(view.goTo).not.toHaveBeenCalled();
     view.setProgress(
-      { ...sections, Préface: { status: "partial", percent: 42 } },
+      {
+        ...sections,
+        Préface: { status: "partial", percent: 42, remainingWeight: 0 },
+      },
       { Préface: "auto", Chapitre: "unread" },
     );
     const check = reset.parentElement?.querySelector(
@@ -339,9 +346,9 @@ it("applique la progression d’une sous-section au premier affichage puis met �
     section("Voisine", "Parent"),
   ]);
   view.setProgress({
-    Parent: { status: "partial", percent: 0 },
-    "Sous-section": { status: "partial", percent: 0 },
-    Voisine: { status: "unstarted", percent: 0 },
+    Parent: { status: "partial", percent: 0, remainingWeight: 0 },
+    "Sous-section": { status: "partial", percent: 0, remainingWeight: 0 },
+    Voisine: { status: "unstarted", percent: 0, remainingWeight: 0 },
   });
   view.select("Sous-section");
   const current = view.nav.querySelector('button[aria-current="location"]')!;
@@ -365,7 +372,9 @@ it("applique la progression d’une sous-section au premier affichage puis met �
     [0.2, "< 1 %"],
     [1, "1 %"],
   ] as const) {
-    view.setProgress({ "Sous-section": { status: "partial", percent } });
+    view.setProgress({
+      "Sous-section": { status: "partial", percent, remainingWeight: 0 },
+    });
     expect(suffix.textContent).toBe(` (${label})`);
     expect(
       current.parentElement?.querySelector(".outline-progress-description")
@@ -373,7 +382,9 @@ it("applique la progression d’une sous-section au premier affichage puis met �
     ).toBe(`En cours · ${label}`);
   }
 
-  view.setProgress({ "Sous-section": { status: "empty", percent: 0 } });
+  view.setProgress({
+    "Sous-section": { status: "empty", percent: 0, remainingWeight: 0 },
+  });
   expect(view.nav.querySelector('button[aria-current="location"]')).toBe(
     current,
   );
@@ -385,13 +396,72 @@ it("applique la progression d’une sous-section au premier affichage puis met �
   ).toBe("Aucun passage à suivre");
 });
 
+it("affiche le temps restant sans modifier le nom du bouton de navigation", () => {
+  const view = outline();
+  view.show([section("Chapitre 2")]);
+  const navigation = view.nav.querySelector(".outline-navigation")!;
+  const suffix = navigation.querySelector<HTMLElement>(
+    ".outline-progress-percent",
+  )!;
+  const description = view.nav.querySelector(".outline-progress-description")!;
+  expect(suffix.hidden).toBe(true);
+
+  view.setProgress({
+    "Chapitre 2": { status: "partial", percent: 50, remainingWeight: 5000 },
+  });
+  expect(suffix.textContent).toBe(" (50 % · ~8 min)");
+  expect(Array.from(suffix.children, (part) => part.textContent)).toEqual([
+    "(50 % ·",
+    "~8 min)",
+  ]);
+  expect(suffix.hidden).toBe(false);
+  expect(suffix.getAttribute("aria-hidden")).toBe("true");
+  expect(navigation.getAttribute("aria-describedby")).toBe(description.id);
+  expect(description.textContent).toBe(
+    "En cours · 50 %. Temps restant estimé : 8 min.",
+  );
+});
+
+it.each([
+  [599.9, " (<1min)"],
+  [600, " (~1 min)"],
+  [1000, " (~2 min)"],
+  [1499.9, " (~2 min)"],
+  [12500, " (~21 min)"],
+  [36000, " (~1 h)"],
+  [39000, " (~1 h 05)"],
+])(
+  "affiche le poids restant %s sans pourcentage avant lecture",
+  (remainingWeight, expected) => {
+    const view = outline();
+    view.show([section("Chapitre")]);
+    view.setProgress({
+      Chapitre: { status: "unstarted", percent: 0, remainingWeight },
+    });
+    const suffix = view.nav.querySelector<HTMLElement>(
+      ".outline-progress-percent",
+    )!;
+    expect(suffix.textContent).toBe(expected);
+    expect(suffix.hidden).toBe(false);
+    const description = view.nav.querySelector(
+      ".outline-progress-description",
+    )!;
+    expect(description.textContent).not.toContain("~");
+
+    view.setProgress({
+      Chapitre: { status: "complete", percent: 100, remainingWeight: 0 },
+    });
+    expect(suffix.hidden).toBe(true);
+  },
+);
+
 it("coche les sections indépendamment des titres de navigation", () => {
   const view = outline();
   view.show([section("Préface"), section("Chapitre"), section("Appendice")]);
   view.setProgress({
-    Préface: { status: "partial", percent: 20 },
-    Chapitre: { status: "complete", percent: 100 },
-    Appendice: { status: "empty", percent: 0 },
+    Préface: { status: "partial", percent: 20, remainingWeight: 0 },
+    Chapitre: { status: "complete", percent: 100, remainingWeight: 0 },
+    Appendice: { status: "empty", percent: 0, remainingWeight: 0 },
   });
   const checkboxes = view.nav.querySelectorAll<HTMLButtonElement>(
     "button.outline-progress-toggle[role=checkbox]",
@@ -412,7 +482,9 @@ it("coche les sections indépendamment des titres de navigation", () => {
   ]);
   expect(view.goTo).not.toHaveBeenCalled();
 
-  view.setProgress({ Préface: { status: "unstarted", percent: 0 } });
+  view.setProgress({
+    Préface: { status: "unstarted", percent: 0, remainingWeight: 0 },
+  });
   expect(preface!.getAttribute("aria-checked")).toBe("false");
   preface!.click();
   expect(view.markRead).toHaveBeenLastCalledWith("Préface", "read");
@@ -434,8 +506,14 @@ it("confirme la remise à zéro d’une branche et compte ses descendants même 
     const check = view.nav.querySelector<HTMLButtonElement>(
       '[aria-label="Lecture de Chapitre"]',
     )!;
-    const complete = { status: "complete", percent: 100 } as const;
-    view.setProgress({ Chapitre: { status: "partial", percent: 15 } });
+    const complete = {
+      status: "complete",
+      percent: 100,
+      remainingWeight: 0,
+    } as const;
+    view.setProgress({
+      Chapitre: { status: "partial", percent: 15, remainingWeight: 0 },
+    });
     check.click();
     expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Chapitre", "read");
     expect(confirm).not.toHaveBeenCalled();
@@ -471,7 +549,9 @@ it("ouvre les sous-sections avec la première commande de la ligne sans agir sur
     section("Feuille"),
     section("Enfant", "Parent"),
   ]);
-  view.setProgress({ Parent: { status: "unstarted", percent: 0 } });
+  view.setProgress({
+    Parent: { status: "unstarted", percent: 0, remainingWeight: 0 },
+  });
   const [parent, leaf] = view.nav.querySelectorAll(".outline-entry");
   const toggle = parent?.firstElementChild as HTMLButtonElement;
   expect(toggle.getAttribute("aria-label")).toBe("Sous-sections de Parent");

@@ -243,7 +243,8 @@ describe("lecteur local", () => {
       controls.next.click();
       await vi.waitFor(() =>
         expect(
-          controls.outline.querySelector("[aria-current]")?.textContent,
+          controls.outline.querySelector("[aria-current] .outline-title")
+            ?.firstChild?.textContent,
         ).toBe("Chapitre feuilleté"),
       );
       expect(location.hash).toBe(
@@ -263,7 +264,8 @@ describe("lecteur local", () => {
       }
       await vi.waitFor(() =>
         expect(
-          controls.outline.querySelector("[aria-current]")?.textContent,
+          controls.outline.querySelector("[aria-current] .outline-title")
+            ?.firstChild?.textContent,
         ).toBe("Chapitre initial"),
       );
       expect(controls.skim.getAttribute("aria-pressed")).toBe("false");
@@ -287,7 +289,8 @@ describe("lecteur local", () => {
       controls.next.click();
       await vi.waitFor(() =>
         expect(
-          controls.outline.querySelector("[aria-current]")?.textContent,
+          controls.outline.querySelector("[aria-current] .outline-title")
+            ?.firstChild?.textContent,
         ).toBe("Chapitre feuilleté"),
       );
       expect(observer).toHaveBeenCalledOnce();
@@ -327,7 +330,8 @@ describe("lecteur local", () => {
     await vi.waitFor(() => {
       expect(location.hash).toBe(original);
       expect(
-        controls.outline.querySelector("[aria-current]")?.textContent,
+        controls.outline.querySelector("[aria-current] .outline-title")
+          ?.firstChild?.textContent,
       ).toBe("Chapitre initial");
     });
   });
@@ -341,7 +345,8 @@ describe("lecteur local", () => {
     controls.next.click();
     await vi.waitFor(() =>
       expect(
-        controls.outline.querySelector("[aria-current]")?.textContent,
+        controls.outline.querySelector("[aria-current] .outline-title")
+          ?.firstChild?.textContent,
       ).toBe("Chapitre feuilleté"),
     );
     reader.dispose();
@@ -365,7 +370,8 @@ describe("lecteur local", () => {
       cancel();
       await vi.waitFor(() =>
         expect(
-          controls.outline.querySelector("[aria-current]")?.textContent,
+          controls.outline.querySelector("[aria-current] .outline-title")
+            ?.firstChild?.textContent,
         ).toBe("Chapitre initial"),
       );
       expect(controls.skim.disabled).toBe(false);
@@ -897,7 +903,8 @@ describe("lecteur local", () => {
       ...controls.outline.querySelectorAll(".outline-entry"),
     ].find(
       (item) =>
-        item.querySelector(".outline-title")?.textContent === "Autre chapitre",
+        item.querySelector(".outline-title")?.firstChild?.textContent ===
+        "Autre chapitre",
     );
     const checkbox =
       outlineEntry?.querySelector<HTMLButtonElement>("[role=checkbox]");
@@ -919,9 +926,10 @@ describe("lecteur local", () => {
     );
     expect(journalChanged).toHaveBeenCalled();
     expect(location.hash).toBe(currentPosition);
-    expect(controls.outline.querySelector("[aria-current]")?.textContent).toBe(
-      "Premier chapitre",
-    );
+    expect(
+      controls.outline.querySelector("[aria-current] .outline-title")
+        ?.firstChild?.textContent,
+    ).toBe("Premier chapitre");
 
     checkbox!.click();
     await vi.waitFor(() =>

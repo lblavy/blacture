@@ -399,7 +399,7 @@ test(
     const copy = `${book} (copie)`;
     await bookOpener(localPage, copy).click();
     await expectSectionProgress(localPage, "Île", /^Terminé$/u);
-    await expectSectionProgress(localPage, "Jetée", /^Non commencé$/u);
+    await expectSectionProgress(localPage, "Jetée", /^Non commencé(?:\.|$)/u);
     await backToLibrary(localPage).click();
     assert.equal(await libraryEntries(localPage).count(), 2);
 
@@ -540,7 +540,11 @@ test(
       .locator("#fragment-preview")
       .getByText(newPassage, { exact: true })
       .waitFor();
-    await expectSectionProgress(page, "Nouveau sentier", /^Non commencé$/u);
+    await expectSectionProgress(
+      page,
+      "Nouveau sentier",
+      /^Non commencé(?:\.|$)/u,
+    );
     await backToLibrary.click();
 
     const actions = await openBookActions(page);

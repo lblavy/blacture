@@ -7,6 +7,13 @@ export async function openOutline(page: Page) {
   return outline;
 }
 
+export function currentOutlineSection(page: Page, title: string) {
+  const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  return page
+    .locator('#reader-toc button[aria-current="location"]')
+    .filter({ hasText: new RegExp(`^${escapedTitle}(?: \\([^)]*\\))?$`, "u") });
+}
+
 export function sectionCheck(page: Page, title: string) {
   return page.locator("#reader-toc").getByRole("checkbox", {
     name: `Lecture de ${title}`,

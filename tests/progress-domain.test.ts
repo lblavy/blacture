@@ -254,6 +254,7 @@ describe("agrégation du contenu propre et des descendants", () => {
       ownReadWeight: 95,
       totalWeight: 600,
       readWeight: 95,
+      remainingWeight: 500,
     });
     expect(summary.firstUnread).toEqual({
       fragmentId: "chapter",
@@ -265,6 +266,7 @@ describe("agrégation du contenu propre et des descendants", () => {
       status: "complete",
       percent: 100,
       readWeight: 595,
+      remainingWeight: 0,
     });
     expect(resulting.sections.parent?.status).toBe("complete");
     expect(resulting.sections.blank).toMatchObject({
@@ -295,11 +297,30 @@ describe("agrégation du contenu propre et des descendants", () => {
       ownReadWeight: 94,
       ownWeight: 100,
       readWeight: 594,
+      remainingWeight: 6,
     });
     expect(summary.firstUnread).toEqual({
       fragmentId: "preface",
       blockId: "end",
     });
+  });
+
+  it("agrège le poids restant avant arrondi et le restaure après remise à zéro", () => {
+    const state = observeReading(
+      basic,
+      EMPTY_PROGRESS,
+      "passage",
+      READING_TIME_MS,
+      0b0111,
+    );
+    const summary = summarizeProgress(basic, state);
+    expect(summary.sections.grandchild?.remainingWeight).toBe(75);
+    expect(summary.sections.child?.remainingWeight).toBe(275);
+    expect(summary.sections.parent?.remainingWeight).toBe(375);
+    expect(summary.sections.blank?.remainingWeight).toBe(0);
+
+    const reset = resetReading(basic, state, "child", "first");
+    expect(summarizeProgress(basic, reset).book.remainingWeight).toBe(600);
   });
 
   it("distingue navigation, section sans corps et vrai livre vide", () => {

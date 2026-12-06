@@ -1,5 +1,9 @@
 import "./outline-filter.css";
-import type { ProgressState, ReadingMode } from "../domain/progress";
+import type {
+  ProgressState,
+  ReadingMode,
+  ReadingSummary,
+} from "../domain/progress";
 import type { ImportedSection } from "../import";
 import type { CatalogProgress } from "../storage";
 import { partialProgressPercentLabel, progressLabel } from "./progress-session";
@@ -10,6 +14,51 @@ interface ProgressIndicators {
   percent: HTMLElement;
   description: HTMLElement;
   reset: HTMLButtonElement;
+}
+
+type SectionProgress = Pick<
+  ReadingSummary,
+  "status" | "percent" | "remainingWeight"
+>;
+
+const readingWeightPerMinute = 600;
+const underOneMinute = "<1min";
+
+function remainingTime(weight: number) {
+  if (weight <= 0) return "";
+  if (weight < readingWeightPerMinute) return underOneMinute;
+  const minutes = Math.round(weight / readingWeightPerMinute);
+  if (minutes < 60) return `~${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return `~${hours} h${remainder ? ` ${String(remainder).padStart(2, "0")}` : ""}`;
+}
+
+function progressDescription(state: SectionProgress, duration: string) {
+  const label = progressLabel(state);
+  if (!duration) return label;
+  if (duration === underOneMinute)
+    return `${label}. Moins d’une minute de lecture restante.`;
+  return `${label}. Temps restant estimé : ${duration.slice(1)}.`;
+}
+
+function renderProgressSuffix(
+  suffix: HTMLElement,
+  percent: string,
+  duration: string,
+) {
+  const labels = [percent, duration].filter(Boolean);
+  const text = labels.length ? ` (${labels.join(" · ")})` : "";
+  if (suffix.hidden !== !text) suffix.hidden = !text;
+  if (suffix.textContent === text) return;
+  suffix.replaceChildren();
+  for (const [index, label] of labels.entries()) {
+    const part = document.createElement("span");
+    const prefix = index === 0 ? "(" : "";
+    const end = index === labels.length - 1 ? ")" : " ·";
+    part.textContent = `${prefix}${label}${end}`;
+    suffix.append(" ", part);
+  }
 }
 
 function createOutlineTree(visible?: ReadonlySet<string>) {
@@ -96,9 +145,7 @@ export function createOutline(
   let unfilteredScroll = 0;
   let unfilteredCurrent: string | undefined;
   let current: string | undefined;
-  let statuses: Readonly<
-    Record<string, Pick<CatalogProgress, "status" | "percent">>
-  > = {};
+  let statuses: Readonly<Record<string, SectionProgress>> = {};
   let modes: ProgressState["modes"] = {};
 
   function show(sections: ImportedSection[]) {
@@ -389,13 +436,13 @@ export function createOutline(
     if (mark.dataset.status !== status) mark.dataset.status = status;
     setCheckState(check, state, Boolean(changeReadingMode));
     setResetState(reset, check, modes[id]);
-    const suffix =
+    const percentLabel =
       state?.status === "partial"
-        ? ` (${partialProgressPercentLabel(state.percent)})`
+        ? partialProgressPercentLabel(state.percent)
         : "";
-    if (percent.textContent !== suffix) percent.textContent = suffix;
-    if (percent.hidden !== !suffix) percent.hidden = !suffix;
-    const descriptionText = state ? progressLabel(state) : "";
+    const duration = remainingTime(state?.remainingWeight ?? 0);
+    renderProgressSuffix(percent, percentLabel, duration);
+    const descriptionText = state ? progressDescription(state, duration) : "";
     if (description.textContent !== descriptionText)
       description.textContent = descriptionText;
   }

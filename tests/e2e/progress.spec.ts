@@ -14,6 +14,7 @@ import {
   recentBook,
 } from "./library-actions.ts";
 import {
+  currentOutlineSection,
   expectSectionProgress,
   markSectionRead,
   openOutline,
@@ -293,8 +294,7 @@ test("Chrome credits text, an image and an editorial table while keeping jumped 
   await bookOpener(page, title).click();
   await reading(page).getByRole("table").waitFor();
   const outline = await openOutline(page);
-  const current = outline.locator('[aria-current="location"]');
-  const followingEntry = current.getByText(following, { exact: true });
+  const followingEntry = currentOutlineSection(page, following);
   const point = await reading(page).evaluate((article) => {
     const box = article.getBoundingClientRect();
     return { x: (box.left + box.right) / 2, y: window.innerHeight / 2 };
@@ -326,13 +326,13 @@ test("Chrome credits text, an image and an editorial table while keeping jumped 
   await expectSectionProgress(
     page,
     following,
-    /^(Terminé|En cours · [1-9]\d? %)$/u,
+    /^(?:Terminé$|En cours · [1-9]\d? %(?:\.|$))/u,
   );
-  await expectSectionProgress(page, skipped, /^Non commencé$/u);
+  await expectSectionProgress(page, skipped, /^Non commencé(?:\.|$)/u);
 
   await outline.getByRole("button", { name: destination, exact: true }).click();
-  await current.getByText(destination, { exact: true }).waitFor();
-  await expectSectionProgress(page, skipped, /^Non commencé$/u);
+  await currentOutlineSection(page, destination).waitFor();
+  await expectSectionProgress(page, skipped, /^Non commencé(?:\.|$)/u);
 
   // Mark the earlier sections explicitly to isolate the first gap for the resume check.
   for (const section of [tableSection, imageSection, following]) {
@@ -421,11 +421,17 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
         border === "50%" && !descriptionVisible,
     ),
   );
-  assert.equal(unstarted.suffix, "");
-  assert.match(partial.suffix, /^\(\d+ %\)$/u);
+  assert.equal(unstarted.suffix, "(<1min)");
+  assert.match(partial.suffix, /^\(\d+ % · <1min\)$/u);
   assert.equal(complete.suffix, "");
-  assert.equal(unstarted.description, "Non commencé");
-  assert.match(partial.description ?? "", /^En cours · \d+ %$/u);
+  assert.equal(
+    unstarted.description,
+    "Non commencé. Moins d’une minute de lecture restante.",
+  );
+  assert.match(
+    partial.description ?? "",
+    /^En cours · \d+ %\. Moins d’une minute de lecture restante\.$/u,
+  );
   assert.equal(complete.description, "Terminé");
   await continueReading(page);
   await reading(page).getByText(chapterSeven, { exact: true }).waitFor();
@@ -485,7 +491,7 @@ test("Chrome asks before resetting a complete branch and resumes tracking on rer
     await expectSectionProgress(
       page,
       branch,
-      confirm ? /^Non commencé$/u : /^Terminé$/u,
+      confirm ? /^Non commencé(?:\.|$)/u : /^Terminé$/u,
     );
     await expectSectionProgress(page, other, /^Terminé$/u);
     assert.equal(page.url(), originalUrl);
@@ -503,8 +509,8 @@ test("Chrome asks before resetting a complete branch and resumes tracking on rer
     if ((await disclosure.getAttribute("aria-expanded")) === "false")
       await disclosure.click();
   }
-  await expectSectionProgress(page, child, /^Non commencé$/u);
-  await expectSectionProgress(page, grandchild, /^Non commencé$/u);
+  await expectSectionProgress(page, child, /^Non commencé(?:\.|$)/u);
+  await expectSectionProgress(page, grandchild, /^Non commencé(?:\.|$)/u);
   await outline.getByRole("button", { name: grandchild, exact: true }).click();
   await centerPassage(page, passage);
   await setPresence(page, true);
@@ -681,10 +687,7 @@ test("Chrome marks a whole book from the library and keeps the latest passage th
   await reading(reopened)
     .getByText("L’herbe pousse au bord de l’eau.", { exact: true })
     .waitFor();
-  await reopened
-    .locator('#reader-toc [aria-current="location"]')
-    .getByText("Prairie", { exact: true })
-    .waitFor();
+  await currentOutlineSection(reopened, "Prairie").waitFor();
 });
 
 test("Chrome preserves progress and the reading position during offline skimming", async (t) => {
@@ -709,10 +712,9 @@ test("Chrome preserves progress and the reading position during offline skimming
   const pause = toggle.locator(".reader-skim-pause");
 
   async function expectChapter(number: number) {
-    await page
-      .locator('#reader-toc [aria-current="location"]')
-      .getByText(chapter(number), { exact: true })
-      .waitFor({ state: "attached" });
+    await currentOutlineSection(page, chapter(number)).waitFor({
+      state: "attached",
+    });
     await reading(page).getByText(passage(number), { exact: true }).waitFor();
   }
 
@@ -753,7 +755,7 @@ test("Chrome preserves progress and the reading position during offline skimming
   await jump(6);
   await centerPassage(page, passage(6));
   await page.clock.runFor(12_000);
-  await expectSectionProgress(page, chapter(6), /^Non commencé$/u);
+  await expectSectionProgress(page, chapter(6), /^Non commencé(?:\.|$)/u);
 
   await page.getByLabel("Rechercher dans l’ouvrage", { exact: true }).tap();
   const query = page.getByRole("searchbox", { name: "Texte à rechercher" });
@@ -764,7 +766,7 @@ test("Chrome preserves progress and the reading position during offline skimming
   assert.equal(await toggle.getAttribute("aria-pressed"), "true");
   await centerPassage(page, passage(10));
   await page.clock.runFor(12_000);
-  await expectSectionProgress(page, chapter(10), /^Non commencé$/u);
+  await expectSectionProgress(page, chapter(10), /^Non commencé(?:\.|$)/u);
 
   await page.getByRole("button", { name: "Retour à la bibliothèque" }).tap();
   await opener.waitFor();
@@ -788,7 +790,7 @@ test("Chrome preserves progress and the reading position during offline skimming
   await jump(14);
   await centerPassage(page, passage(14));
   await page.clock.runFor(12_000);
-  await expectSectionProgress(page, chapter(14), /^Non commencé$/u);
+  await expectSectionProgress(page, chapter(14), /^Non commencé(?:\.|$)/u);
   const before = await page.evaluate(() => scrollY);
   await toggle.tap();
   assert.equal(await toggle.getAttribute("aria-pressed"), "false");
@@ -802,8 +804,8 @@ test("Chrome preserves progress and the reading position during offline skimming
   await expectSectionProgress(page, chapter(14), /^(Non commencé|En cours)/u);
   await page.clock.runFor(12_000);
   await expectSectionProgress(page, chapter(14), /^Terminé$/u);
-  await expectSectionProgress(page, chapter(6), /^Non commencé$/u);
-  await expectSectionProgress(page, chapter(10), /^Non commencé$/u);
+  await expectSectionProgress(page, chapter(6), /^Non commencé(?:\.|$)/u);
+  await expectSectionProgress(page, chapter(10), /^Non commencé(?:\.|$)/u);
 
   await page.setViewportSize({ width: 1200, height: 844 });
   await label.waitFor({ state: "visible" });

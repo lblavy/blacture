@@ -60,6 +60,7 @@ export interface ReadingSummary {
   ownReadWeight: number;
   totalWeight: number;
   readWeight: number;
+  remainingWeight: number;
 }
 
 export interface ProgressSummary {
@@ -454,6 +455,7 @@ interface AccumulatedReading {
   totalWeight: number;
   readWeight: number;
   incompleteChild: boolean;
+  descendantRemainingWeight: number;
 }
 
 function explicitMode(
@@ -501,6 +503,7 @@ function ownReading(
     totalWeight: weight,
     readWeight,
     incompleteChild: false,
+    descendantRemainingWeight: 0,
   };
 }
 
@@ -517,6 +520,13 @@ function stateOf(reading: AccumulatedReading): ReadingStatus {
   return reading.started ? "partial" : "unstarted";
 }
 
+function remainingWeight(reading: AccumulatedReading) {
+  const ownRemaining = ownComplete(reading)
+    ? 0
+    : reading.ownWeight - reading.ownReadWeight;
+  return ownRemaining + reading.descendantRemainingWeight;
+}
+
 function presentSummary(reading: AccumulatedReading): ReadingSummary {
   const { ownWeight, ownReadWeight, totalWeight, readWeight } = reading;
   const status = stateOf(reading);
@@ -527,13 +537,22 @@ function presentSummary(reading: AccumulatedReading): ReadingSummary {
       : share < 1
         ? share
         : Math.min(99, Math.floor(share));
-  return { status, percent, ownWeight, ownReadWeight, totalWeight, readWeight };
+  return {
+    status,
+    percent,
+    ownWeight,
+    ownReadWeight,
+    totalWeight,
+    readWeight,
+    remainingWeight: remainingWeight(reading),
+  };
 }
 
 function addChild(parent: AccumulatedReading, child: AccumulatedReading) {
   parent.started ||= child.started;
   parent.totalWeight += child.totalWeight;
   parent.readWeight += child.readWeight;
+  parent.descendantRemainingWeight += remainingWeight(child);
   parent.incompleteChild ||=
     child.totalWeight > 0 && stateOf(child) !== "complete";
 }

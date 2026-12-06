@@ -1209,6 +1209,9 @@ body:has(#reader:not([hidden])) .reader-toolbar {
 .outline-progress-percent {
   color: var(--muted);
   font-size: 0.85em;
+}
+
+.outline-progress-percent > span {
   white-space: nowrap;
 }
 
