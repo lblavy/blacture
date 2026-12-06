@@ -17,15 +17,27 @@ import type {
 } from "../src/sync/drive-panel";
 import type { DriveAuthorization } from "../src/sync/drive-transport";
 
-const { connect, synchronizeAll, hasPendingDriveProgress } = vi.hoisted(() => ({
+const {
+  connect,
+  synchronizeAll,
+  hasPendingDriveProgress,
+  organizeFiles,
+  hasRootFiles,
+} = vi.hoisted(() => ({
   connect:
     vi.fn<(auth: DriveAuthorization) => Promise<{ accountId: string }>>(),
   synchronizeAll: vi.fn(),
+  organizeFiles: vi.fn<(auth: DriveAuthorization) => Promise<number>>(),
+  hasRootFiles: vi.fn<(auth: DriveAuthorization) => Promise<boolean>>(),
   hasPendingDriveProgress: vi.fn<(accountId: string) => Promise<boolean>>(),
 }));
 vi.mock("../src/sync/drive-library", async (original) => ({
   ...(await original<typeof import("../src/sync/drive-library")>()),
   createDriveLibrary: () => ({ connect, synchronizeAll }),
+}));
+vi.mock("../src/sync/drive-transport", async (original) => ({
+  ...(await original<typeof import("../src/sync/drive-transport")>()),
+  createDriveTransport: () => ({ organizeFiles, hasRootFiles }),
 }));
 vi.mock("../src/storage", async (original) => ({
   ...(await original<typeof import("../src/storage")>()),
@@ -36,6 +48,7 @@ beforeEach(() => {
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.resetAllMocks();
   hasPendingDriveProgress.mockResolvedValue(false);
+  hasRootFiles.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -546,6 +559,7 @@ interface SyncFixtureOptions {
   localChanged: () => void;
   downloadActivity: (active: boolean) => void;
   editionInstalled: () => void;
+  progressApplied: () => void;
 }
 
 it("updates the activity and catalogue before the automatic exchange is complete", async () => {
@@ -570,6 +584,8 @@ it("updates the activity and catalogue before the automatic exchange is complete
     options.localChanged();
     options.editionInstalled();
     expect(refresh).toHaveBeenCalledOnce();
+    options.progressApplied();
+    expect(refresh).toHaveBeenCalledTimes(2);
     options.downloadActivity(false);
     expect(activity).toHaveBeenLastCalledWith("synchronizing");
     complete({ changed: true, conflicts: 0 });
@@ -579,9 +595,42 @@ it("updates the activity and catalogue before the automatic exchange is complete
     expect(status.textContent).toBe(
       "Bibliothèque et progression synchronisées.",
     );
-    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenCalledTimes(3);
   } finally {
     complete?.({ changed: false, conflicts: 0 });
+    await controller.settleForUpdate();
+  }
+});
+
+it("confirme le rangement et le sérialise avec les synchronisations", async () => {
+  hasRootFiles.mockResolvedValue(true);
+  vi.spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const { controller, panel, requestLock, activity, status } =
+    await connectedSyncFixture();
+  const button = panel.querySelector<HTMLButtonElement>("#drive-organize")!;
+  try {
+    organizeFiles.mockResolvedValue(45);
+    button.click();
+    expect(requestLock).not.toHaveBeenCalled();
+    expect(organizeFiles).not.toHaveBeenCalled();
+    button.click();
+    await vi.waitFor(() =>
+      expect(status.textContent).toBe("45 fichiers Blacture déplacés."),
+    );
+    expect(button.hidden).toBe(true);
+    expect(requestLock).toHaveBeenCalledExactlyOnceWith(
+      "blacture-drive",
+      { signal: expect.any(AbortSignal) },
+      expect.any(Function),
+    );
+    expect(organizeFiles).toHaveBeenCalledExactlyOnceWith({
+      token: "synthetic-token",
+      signal: expect.any(AbortSignal),
+    });
+    expect(activity.mock.calls).toEqual([["organizing"], [undefined]]);
+  } finally {
     await controller.settleForUpdate();
   }
 });

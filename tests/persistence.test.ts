@@ -13,6 +13,7 @@ import { createFragmentRenderer } from "../src/fragment-preview";
 import { maxProgressClock } from "../src/sync/local-progress";
 import {
   applyRemoteProgress,
+  applyVerifiedDriveProgress,
   bindDriveAccount,
   ensureProgressJournal,
   exportBookBackup,
@@ -23,6 +24,7 @@ import {
   matchesEditionRender,
   readDriveBinding,
   readDriveProgressCursor,
+  readDriveProgressState,
   readDriveSelections,
   readDriveTicket,
   readFontSize,
@@ -1302,6 +1304,95 @@ describe("application de la progression distante", () => {
     expect(
       (await applyRemoteProgress(key, index, [receipt])).observations.p,
     ).toEqual({ elapsedMs: 4000, coverage: 12 });
+  });
+
+  it("annule ensemble le reçu Drive et sa progression puis permet de les enregistrer", async () => {
+    const accountId = "compte-a";
+    await bindDriveAccount(accountId);
+    const { key } = await saveEdition(book());
+    await ensureProgressJournal(key);
+    const { deviceId } = (await readDriveProgressState(accountId, key))!;
+    const batch = {
+      accountId,
+      deviceId,
+      fingerprint: "index",
+      digests: ["lot"],
+    };
+    const before = await readProgress(key);
+    const controller = new AbortController();
+    const put = IDBObjectStore.prototype.put;
+    const cancel = vi
+      .spyOn(IDBObjectStore.prototype, "put")
+      .mockImplementation(function (
+        this: IDBObjectStore,
+        value: unknown,
+        key?: IDBValidKey,
+      ) {
+        const request = put.call(this, value, key);
+        if (this.name === "drive-progress-cursors") controller.abort();
+        return request;
+      });
+    try {
+      await expect(
+        applyVerifiedDriveProgress(
+          key,
+          index,
+          [receipt],
+          batch,
+          controller.signal,
+        ),
+      ).rejects.toMatchObject({ name: "AbortError" });
+      expect(await readProgress(key)).toEqual(before);
+      expect(await readDriveProgressState(accountId, key)).toEqual({
+        deviceId,
+      });
+    } finally {
+      cancel.mockRestore();
+    }
+    expect(await applyVerifiedDriveProgress(key, index, [receipt], batch)).toBe(
+      true,
+    );
+    expect(await readDriveProgressState(accountId, key)).toEqual({
+      deviceId,
+      receipt: batch,
+    });
+  });
+
+  it("refuse les reçus de progression d’un autre compte ou d’un journal remplacé", async () => {
+    const accountId = "compte-a";
+    await bindDriveAccount(accountId);
+    const { key } = await saveEdition(book());
+    await ensureProgressJournal(key);
+    const { deviceId } = (await readDriveProgressState(accountId, key))!;
+    const batch = {
+      accountId,
+      deviceId,
+      fingerprint: "index",
+      digests: ["lot"],
+    };
+    await expect(
+      applyVerifiedDriveProgress(key, index, [receipt], {
+        ...batch,
+        accountId: "compte-b",
+      }),
+    ).rejects.toThrow("Compte Google Drive différent");
+    await expect(readDriveProgressState("compte-b", key)).rejects.toThrow(
+      "Compte Google Drive différent",
+    );
+    expect(await applyVerifiedDriveProgress(key, index, [receipt], batch)).toBe(
+      true,
+    );
+    await removeLocalEdition(key);
+    expect(await readDriveProgressState(accountId, key)).toBeUndefined();
+    await saveEdition(book());
+    await ensureProgressJournal(key);
+    await expect(
+      applyVerifiedDriveProgress(key, index, [receipt], batch),
+    ).rejects.toThrow("journal de lecture a été remplacé");
+    expect(
+      (await readDriveProgressState(accountId, key))?.receipt,
+    ).toBeUndefined();
+    expect((await readProgress(key)).observations).toEqual({});
   });
 });
 

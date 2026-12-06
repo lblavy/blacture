@@ -254,6 +254,7 @@ export function createProgressSession(
   let unwatch: (() => void) | undefined;
   let watchesWindow = false;
   let suspended = false;
+  let skimming = false;
   let writes = Promise.resolve();
   let failedWrites = 0;
 
@@ -409,6 +410,7 @@ export function createProgressSession(
   function activate(session: BookProgress, passage: Passage) {
     if (suspended) return;
     publish(session.summary, session.state.modes);
+    if (skimming) return;
     save(
       session,
       (previous) => {
@@ -503,7 +505,8 @@ export function createProgressSession(
       activate(ready, passage);
       return;
     }
-    rememberWhileIndexing(passage, loading?.key !== passage.key);
+    if (!trackingPaused())
+      rememberWhileIndexing(passage, loading?.key !== passage.key);
     if (loading?.key === passage.key) return;
     loading?.controller.abort();
     ready = undefined;
@@ -536,6 +539,22 @@ export function createProgressSession(
       });
   }
 
+  function trackingPaused() {
+    return suspended || skimming;
+  }
+
+  function setSkimming(enabled: boolean) {
+    if (skimming === enabled) return;
+    skimming = enabled;
+    if (enabled) {
+      stopWatch();
+      return;
+    }
+    if (!current || trackingPaused()) return;
+    if (ready?.key === current.key) activate(ready, current);
+    else rememberWhileIndexing(current, true);
+  }
+
   function setMode(scope: string, mode: ReadingMode) {
     const session = ready;
     if (!session) return;
@@ -546,7 +565,7 @@ export function createProgressSession(
     if (mode === "unread")
       void writes.then(() => {
         if (
-          !suspended &&
+          !trackingPaused() &&
           !unwatch &&
           current?.key === session.key &&
           ready === session
@@ -630,13 +649,14 @@ export function createProgressSession(
     setBookMode,
     refresh,
     pause,
+    setSkimming,
     suspend() {
       const wasReady = ready;
       suspended = true;
       stopWatch();
       return () => {
         suspended = false;
-        if (!current || ready?.key !== current.key) return;
+        if (trackingPaused() || !current || ready?.key !== current.key) return;
         if (ready === wasReady) watchPassage(ready, current);
         else activate(ready, current);
       };

@@ -91,6 +91,8 @@ La mise à jour de la base IndexedDB de B02 ajoute un magasin de préférences e
 
 B23 conserve la préférence de taille existante et utilise le même magasin pour la famille de police, la largeur de lecture et l’interligne, sans migration du schéma IndexedDB. Les réglages appartiennent à l’appareil. Le lecteur s’appuie sur les polices système et leurs substitutions. Une modification de mise en page conserve une ancre du passage visible.
 
+B17 suspend l’observation et l’écriture automatique de la dernière consultation pendant le feuilletage. La position normale reste dans l’état de lecture existant. L’historique du navigateur identifie les destinations temporaires pour que le rechargement du lecteur puisse rétablir la position mémorisée dans IndexedDB. Les formats du stockage et de la synchronisation sont communs aux deux modes.
+
 B04 ajoute deux magasins en version 3, pour les index de progression par édition et les états de lecture. Le premier accès examine les fragments JSON existants un par un, sans charger leurs binaires, et met en cache les identifiants et poids des blocs pertinents. La lecture du fragment demandé peut commencer pendant la préparation de cet index. Les écritures relisent l’état courant et mettent à jour la progression et le résumé du catalogue dans la même transaction. Les observations, corrections et positions restent distinctes.
 
 B15 crédite les portions éditoriales vues pendant un défilement séquentiel. La mesure s’appuie sur les gestes de lecture et les blocs visibles autour de la fenêtre courante. Deux vues proches permettent de reconnaître des portions d’un même bloc sans attribuer le contenu sauté entre deux positions distantes. Les portions se cumulent par bandes dans le masque existant. Les observations de parcours réutilisent le journal de progression et s’enregistrent par lots avec le résumé. La fusion reste une union des bandes par identifiant de bloc, distincte de la dernière consultation et des corrections manuelles.
@@ -144,6 +146,10 @@ La projection B06 testée en simulation lit des lots JSON versionnés qui décla
 
 L’activation associe la bibliothèque locale à l’identité Drive `user.permissionId` de ce profil navigateur et déclenche le premier échange. Les transferts suivants vérifient cette identité. Un second compte utilise un profil séparé. [Identité Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/about/get)
 
+B29 sépare l’emplacement des objets et leur identité. Les dossiers **Blacture** et **Progression** ont un marqueur propre. Les objets conservent leurs identifiants et leurs métadonnées applicatives lorsqu’ils sont déplacés. La découverte couvre les anciens et nouveaux emplacements pendant la mise à jour des appareils. Le rangement des fichiers existants est déclenché par le propriétaire dans les réglages Drive. [Dossiers Drive](https://developers.google.com/workspace/drive/api/guides/folder)
+
+B30 filtre côté Drive les métadonnées nécessaires au cycle courant. La découverte des éditions et les échanges de suivi ne listent pas les images. Leur inventaire est chargé pour les transferts de contenu qui en ont besoin. La réception conserve les empreintes des lots vérifiés avec le compte, le journal local de l’édition et l’empreinte de l’index. La fusion et l’enregistrement de cette preuve partagent la transaction IndexedDB. Une reprise ne télécharge que les lots dont la fusion doit encore être confirmée. [Filtres Drive](https://developers.google.com/workspace/drive/api/guides/ref-search-terms)
+
 ## Sécurité et fiabilité
 
 Le Markdown enrichi et les fichiers Drive sont des entrées non fiables. Assainir le HTML avec une politique explicite (balises/attributs autorisés, URI sûres), empêcher scripts, gestionnaires d’événements, traversée de chemins et ressources externes chargées sans consentement. Restreindre les sources et autorisations par CSP ; ne pas exécuter de code issu des livres. Tester images data URI valides et malveillantes, SVG et HTML imbriqué selon le dialecte réel. Éviter le réseau pour le rendu local ; ouvrir les liens externes explicitement via mécanisme sûr.
@@ -160,6 +166,6 @@ Conserver les jetons GIS uniquement en mémoire. L’identifiant du client OAuth
 | Témoin Drive dans les deux sens, renouvellement | B01a validé. Expérimenter l’accès d’un second utilisateur et préparer Production en B06 |
 | Politique de fusion, journal, reprise et sécurité de la synchronisation | B06, après preuve B01a |
 | Migrations d'éditions, suppression et sauvegarde | B02/B07 |
-| Notes personnelles, thèmes supplémentaires, téléchargement sélectif | arbitrage produit |
+| Notes personnelles et thèmes supplémentaires | arbitrage produit |
 
 Consigner ici les décisions validées et leurs motifs au fur et à mesure ; pas de système ADR séparé nécessaire.

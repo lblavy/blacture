@@ -140,10 +140,13 @@ test("Chrome groups consecutive titles with their text offline and returns to th
       document.activeElement?.textContent ===
       "Le moulin a conservé sa roue d’origine.",
   );
-  await page.setViewportSize({ width: 320, height: 844 });
   const backToPassage = page.getByRole("button", { name: "Retour au passage" });
   const toolbar = page.locator("#reader-toolbar");
   assert.ok((await toolbar.boundingBox())!.height <= 48);
+
+  await page.setViewportSize({ width: 320, height: 844 });
+  // The seven touch targets can use two rows at 320 pixels.
+  assert.ok((await toolbar.boundingBox())!.height <= 96);
   const readingMenus = toolbar.locator(":scope > details > summary");
   assert.deepEqual(
     await readingMenus.evaluateAll((nodes) =>
@@ -162,7 +165,12 @@ test("Chrome groups consecutive titles with their text offline and returns to th
       ["Rechercher dans l’ouvrage", "svg"],
     ],
   );
-  for (const control of [backToPassage, ...(await readingMenus.all())]) {
+  for (const control of [
+    toolbar.getByRole("button", { name: "Retour à la bibliothèque" }),
+    backToPassage,
+    toolbar.getByRole("button", { name: "Feuilleter" }),
+    ...(await readingMenus.all()),
+  ]) {
     const bounds = (await control.boundingBox())!;
     assert.ok(bounds.width >= 44 && bounds.height >= 44);
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);

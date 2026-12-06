@@ -37,8 +37,10 @@ import {
   referenceOrigin,
 } from "./references";
 import {
+  isSkimmedEntry,
   parseReaderRoute,
   readerHash,
+  readerHistoryState,
   readReturnTrail,
   type ReaderRoute,
   type ReturnPoint,
@@ -61,6 +63,7 @@ interface ReaderControls {
   progress: ProgressControls;
   bookmarks: BookmarkPanelControls;
   search: BookSearchControls;
+  skim: HTMLButtonElement;
 }
 
 interface BookNavigation {
@@ -127,6 +130,7 @@ export function startReader(
   let focusBeforeReading: HTMLElement | undefined;
   let lastEntry: string | undefined;
   let reloadPosition: ReadingPosition | undefined;
+  let skimmingBook: string | undefined;
   let rendering: Promise<void> = Promise.resolve();
   const outline = createOutline(
     controls.outline,
@@ -181,6 +185,7 @@ export function startReader(
   function disableNavigation() {
     controls.previous.disabled = true;
     controls.next.disabled = true;
+    controls.skim.disabled = true;
     controls.returnToReference.hidden = trail.length === 0;
   }
 
@@ -207,6 +212,7 @@ export function startReader(
 
   function resetReader() {
     progress.close();
+    setSkimming(undefined);
     bookmarks.close();
     displayed = undefined;
     book = undefined;
@@ -223,6 +229,7 @@ export function startReader(
 
   function showLoading(route: ReaderRoute) {
     if (book?.key !== route.book) {
+      setSkimming(undefined);
       bookmarks.close();
       book = undefined;
       controls.heading.textContent = "Lecture";
@@ -302,6 +309,7 @@ export function startReader(
     displayed = { book: navigation, fragment, index: position.index };
     controls.previous.disabled = position.index === 0;
     controls.next.disabled = position.index === navigation.order.length - 1;
+    controls.skim.disabled = false;
     outline.select(position.section);
     progress.show({
       key: navigation.key,
@@ -405,20 +413,75 @@ export function startReader(
     showPosition(navigation, route, fragment, position, view, fromSearch);
   }
 
+  function setSkimming(key: string | undefined) {
+    skimmingBook = key;
+    const active = key !== undefined;
+    controls.skim.setAttribute("aria-pressed", String(active));
+    controls.skim.title = active ? "Feuilleter · suivi en pause" : "Feuilleter";
+    progress.setSkimming(active);
+  }
+
+  function toggleSkimming() {
+    const route = parseReaderRoute(location.hash);
+    if (!route || route.book !== displayed?.book.key || controls.panel.inert)
+      return;
+    const active = skimmingBook === undefined;
+    setSkimming(active ? route.book : undefined);
+    const state = readerHistoryState(route, trail, skimmingBook);
+    if (active) history.pushState(state, "");
+    else history.replaceState(state, "");
+  }
+
+  async function restoreAfterSkimming(route: ReaderRoute) {
+    request?.abort();
+    progress.pause();
+    setSkimming(undefined);
+    showLoading({ book: route.book });
+    const controller = new AbortController();
+    request = controller;
+    const position = await progress
+      .lastPosition(route.book, controller.signal)
+      .catch(() => undefined);
+    if (controller.signal.aborted) return;
+    const restored = position
+      ? readingRoute(route.book, position)
+      : { book: route.book };
+    history.replaceState(null, "", readerHash(restored));
+    lastEntry = location.hash + "[]";
+    await render(restored, [], false);
+  }
+
   function synchronize(fromSearch = false) {
     if (controls.panel.inert) return rendering;
     const hash = location.hash;
     const route = parseReaderRoute(hash);
     const nextTrail = route ? readReturnTrail(history.state, route.book) : [];
-    const entry = hash + JSON.stringify(nextTrail);
+    const recover = route ? shouldRestoreSkimmedRoute(route) : false;
+    const entry = hash + JSON.stringify(nextTrail) + (recover ? "skim" : "");
     if (entry !== lastEntry) {
-      pendingResume?.abort();
-      if (route?.book !== book?.key) search.reset();
-      else if (!fromSearch) search.close();
       lastEntry = entry;
-      rendering = render(route, nextTrail, fromSearch);
+      rendering = renderEntry(route, nextTrail, fromSearch, recover);
     }
     return rendering;
+  }
+
+  function renderEntry(
+    route: ReaderRoute | undefined,
+    points: ReturnPoint[],
+    fromSearch: boolean,
+    recover: boolean,
+  ) {
+    pendingResume?.abort();
+    if (route?.book !== book?.key) search.reset();
+    else if (!fromSearch) search.close();
+    return route && recover
+      ? restoreAfterSkimming(route)
+      : render(route, points, fromSearch);
+  }
+
+  function shouldRestoreSkimmedRoute(route: ReaderRoute) {
+    const temporary = isSkimmedEntry(history.state, route.book);
+    return temporary !== (skimmingBook === route.book);
   }
 
   function navigate(
@@ -429,10 +492,9 @@ export function startReader(
     pendingResume?.abort();
     const url = new URL(location.href);
     url.hash = route ? readerHash(route) : "";
-    const state = route
-      ? { blactureReturn: { book: route.book, points: returnPoints } }
-      : null;
-    if (fromSearch) history.replaceState(state, "", url);
+    const state = readerHistoryState(route, returnPoints, skimmingBook);
+    const withinSkimming = route && route.book === skimmingBook;
+    if (fromSearch || withinSkimming) history.replaceState(state, "", url);
     else history.pushState(state, "", url);
     return synchronize(fromSearch);
   }
@@ -573,6 +635,9 @@ export function startReader(
     signal: listeners.signal,
   });
   controls.next.addEventListener("click", () => step(1), {
+    signal: listeners.signal,
+  });
+  controls.skim.addEventListener("click", toggleSkimming, {
     signal: listeners.signal,
   });
   controls.returnToLibrary.addEventListener(

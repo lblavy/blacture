@@ -45,3 +45,7 @@ Regrouper les essais manuels du propriétaire en checkpoints espacés, quand un 
 ## Ordre de réalisation
 
 Suivre les dépendances et les validations du propriétaire consignées dans `BACKLOG.md`.
+
+Tenir la fiche détaillée et la vue d’ensemble de `BACKLOG.md` à jour dans la même modification pour tout ajout de ticket ou changement de statut, de priorité ou d’estimation. Chaque ticket figure une seule fois dans la vue d’ensemble.
+
+Garder deux tables en haut du backlog. La première regroupe les tickets ouverts, y compris les sujets non planifiés, dans l’ordre **En validation**, **En cours**, **À faire**, puis **Bloqué** le cas échéant. À statut égal, suivre les priorités indiquées dans le backlog. Déplacer tout ticket marqué **Terminé** dans la seconde table.

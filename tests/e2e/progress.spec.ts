@@ -686,3 +686,142 @@ test("Chrome marks a whole book from the library and keeps the latest passage th
     .getByText("Prairie", { exact: true })
     .waitFor();
 });
+
+test("Chrome preserves progress and the reading position during offline skimming", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet synthétique de feuilletage";
+  const chapter = (number: number) => `Escale ${number}`;
+  const passage = (number: number) => `Le carnet conserve le repère ${number}.`;
+  const source = Array.from({ length: 14 }, (_, index) => {
+    const number = index + 1;
+    return `# ${chapter(number)}\n\n${passage(number)}`;
+  }).join("\n\n");
+  const opener = bookOpener(page, title);
+  const toggle = page.getByRole("button", { name: "Feuilleter", exact: true });
+  const icon = toggle.locator("svg");
+  const label = toggle.locator(".reader-skim-label");
+  const pause = toggle.locator(".reader-skim-pause");
+
+  async function expectChapter(number: number) {
+    await page
+      .locator('#reader-toc [aria-current="location"]')
+      .getByText(chapter(number), { exact: true })
+      .waitFor({ state: "attached" });
+    await reading(page).getByText(passage(number), { exact: true }).waitFor();
+  }
+
+  async function jump(number: number) {
+    const outline = await openOutline(page);
+    await outline
+      .getByRole("button", { name: chapter(number), exact: true })
+      .tap();
+    await expectChapter(number);
+  }
+
+  await importBook(page, title, source);
+  await opener.tap();
+  await expectChapter(1);
+  await jump(2);
+  await centerPassage(page, passage(2));
+  await page.clock.runFor(12_000);
+  await expectSectionProgress(page, chapter(2), /^Terminé$/u);
+  assert.equal(await toggle.count(), 1, "The reader offers a skimming toggle");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  assert.ok(await icon.isVisible());
+  assert.equal(await label.count(), 1);
+  assert.equal(await label.isVisible(), false);
+  assert.equal(await pause.isVisible(), false);
+
+  await context.setOffline(true);
+  await page.waitForFunction(() => !navigator.onLine);
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  await pause.waitFor({ state: "visible" });
+  assert.equal(await icon.locator(".reader-skim-book").isVisible(), false);
+  const pauseHeight = await pause.boundingBox();
+  const iconBounds = await icon.boundingBox();
+  assert.ok(
+    pauseHeight && iconBounds && pauseHeight.height >= iconBounds.height * 0.6,
+  );
+  await jump(6);
+  await centerPassage(page, passage(6));
+  await page.clock.runFor(12_000);
+  await expectSectionProgress(page, chapter(6), /^Non commencé$/u);
+
+  await page.getByLabel("Rechercher dans l’ouvrage", { exact: true }).tap();
+  const query = page.getByRole("searchbox", { name: "Texte à rechercher" });
+  await query.fill(passage(10));
+  await expectChapter(10);
+  await page.getByRole("button", { name: "Fermer la recherche" }).tap();
+  await query.waitFor({ state: "hidden" });
+  assert.equal(await toggle.getAttribute("aria-pressed"), "true");
+  await centerPassage(page, passage(10));
+  await page.clock.runFor(12_000);
+  await expectSectionProgress(page, chapter(10), /^Non commencé$/u);
+
+  await page.getByRole("button", { name: "Retour à la bibliothèque" }).tap();
+  await opener.waitFor();
+  await page.reload();
+  await page.waitForFunction(
+    () => !navigator.onLine && Boolean(navigator.serviceWorker.controller),
+  );
+  await opener.tap();
+  await expectChapter(2);
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await expectSectionProgress(page, chapter(2), /^Terminé$/u);
+
+  // Reloading a live skim must also restore the real reading position.
+  await toggle.tap();
+  await jump(10);
+  await page.reload();
+  await expectChapter(2);
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+
+  await toggle.tap();
+  await jump(14);
+  await centerPassage(page, passage(14));
+  await page.clock.runFor(12_000);
+  await expectSectionProgress(page, chapter(14), /^Non commencé$/u);
+  const before = await page.evaluate(() => scrollY);
+  await toggle.tap();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await expectChapter(14);
+  const after = await page.evaluate(() => scrollY);
+  assert.ok(
+    Math.abs(after - before) <= 2,
+    `Skimming moved the viewport from ${before} to ${after}`,
+  );
+  await page.clock.runFor(3_000);
+  await expectSectionProgress(page, chapter(14), /^(Non commencé|En cours)/u);
+  await page.clock.runFor(12_000);
+  await expectSectionProgress(page, chapter(14), /^Terminé$/u);
+  await expectSectionProgress(page, chapter(6), /^Non commencé$/u);
+  await expectSectionProgress(page, chapter(10), /^Non commencé$/u);
+
+  await page.setViewportSize({ width: 1200, height: 844 });
+  await label.waitFor({ state: "visible" });
+  assert.equal(await label.textContent(), "Feuilleter");
+  await page.mouse.move(0, 0);
+  const chromeStyle = (control: Locator) =>
+    control.evaluate((element) => {
+      const { color, fontWeight, padding, backgroundColor, border } =
+        getComputedStyle(element);
+      return { color, fontWeight, padding, backgroundColor, border };
+    });
+  const settings = page.locator("#reader-settings > summary");
+  const idleStyle = await chromeStyle(toggle);
+  assert.deepEqual(idleStyle, await chromeStyle(settings));
+  await toggle.click();
+  assert.notEqual(
+    (await chromeStyle(toggle)).backgroundColor,
+    idleStyle.backgroundColor,
+  );
+  await pause.waitFor({ state: "visible" });
+});

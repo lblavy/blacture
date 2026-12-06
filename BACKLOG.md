@@ -6,13 +6,37 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 
 ### Tickets ouverts
 
-| Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
-|---|---|---|---|---|---|---|
-
-### Tickets terminés
+Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire**, puis **Bloqué** le cas échéant. À statut égal, suivre les priorités indiquées dans le backlog.
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B17 | Feuilleter en conservant sa progression | En validation | M | Moyenne | Moyen | Candidat 0.6.9, bouton harmonisé et pause agrandie |
+| B29 | Ranger les fichiers Blacture dans Google Drive | En validation | M à L | Moyenne | Élevé | Rangement réel confirmé, masquage du bouton dans le candidat 0.7.1 |
+| B30 | Accélérer la synchronisation de la progression | En validation | M à L | Élevée | Élevé | Icône Drive à emplacement fixe en 0.7.3, délai réel à confirmer |
+| B31 | Hiérarchie des titres dans le lecteur | En validation | XS | Faible | Faible | Titres agrandis dans le candidat 0.7.2 |
+| B18 | Import EPUB | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
+| B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
+| B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
+| B25 | Surlignages et notes personnelles | À faire | — | — | — | Non planifié, périmètre à arbitrer |
+| B32 | Estimation du temps de lecture | À faire | S | Faible | Faible | Cadrage validé, seul le temps restant apparaît dans le sommaire |
+| B33 | Navigation entre passages et consultations récentes | À faire | S à M | — | — | Candidat, retour précis dans le même ouvrage ou un autre |
+| B34 | Repères de passages à traiter | À faire | S | — | — | Candidat, essai des signets actuels d’abord |
+| B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
+| B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Différé, besoin transversal récurrent à confirmer |
+| B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
+| B38 | Comparaison entre ouvrages | À faire | — | — | — | Différé, fréquence et intérêt des comparaisons à confirmer |
+| B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
+| B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, besoin résiduel après B35 à confirmer |
+| B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
+| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, essai du partage d’écran et des signets |
+
+### Tickets clos
+
+| Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
+|---|---|---|---|---|---|---|
+| B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
+| B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
+| B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
 | B23 | Confort de lecture | Terminé | M | Moyenne | Moyen | 0.6.7 validée par le propriétaire |
 | B20 | Recherche dans le texte de l’ouvrage | Terminé | M à L | Élevée | Élevé | Recherche validée, clôture approuvée après l’ajustement 0.6.5 |
 | B21 | Filtrage du sommaire | Terminé | S à M | Moyenne | Moyen | Filtre validé sur Windows et Android en 0.6.3 |
@@ -36,6 +60,8 @@ Mettre la vue d’ensemble à jour en même temps que la fiche lors d’un ajout
 | B08 | Interface et expérience de lecture | Terminé | L | Moyenne | Moyen | Clôturé sur décision du propriétaire |
 
 Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Bloqué`, `Terminé`) et ajoute pour les items actifs les décisions, preuves et blocages utiles. Un item ne devient pas Terminé sur la seule base d'une intention ou d'un build. Voir `QUALITY.md`. Les étapes sont des résultats fonctionnels vérifiables, pas des micro-tâches imposant une approbation à chaque changement.
+
+Consigner un correctif dans le ticket qui couvre son comportement, avec sa vérification. Créer une fiche dédiée lorsque le changement a des critères d’acceptation ou une validation propres.
 
 Évaluer l'effort relatif, la complexité technique et l'incertitude/risque des tâches significatives. L'effort suit l'échelle XS (trivial et localisé), S (simple, solution connue), M (plusieurs composants ou tests significatifs), L (intégrations ou investigations importantes), XL (à décomposer). Utiliser faible, moyen ou élevé pour les deux autres dimensions. Affiner les estimations à mesure que les preuves arrivent. Consigner les durées réellement mesurées lorsqu'elles éclairent une décision.
 
@@ -87,6 +113,36 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 
 **Contrôles communs de clôture B15 et B16.** Le candidat destiné à `main` passe le build Vite, TypeScript, ESLint, Prettier et 657 tests Vitest sur 47 suites. V8 mesure 95,83 % de couverture des lignes et 88,67 % des branches. `jscpd` détecte 0 % de duplication. La première suite Chrome passe 43 scénarios sur 44. Le scénario de remise à zéro supposait que la branche était repliée. Après adaptation du test pour respecter l’état initial du sommaire, les 10 scénarios Chrome de progression et de Drive simulé passent. La contre-revue vérifie les anciens formats de lots et l’isolation des retouches de B10.
 
+## B17 — Feuilleter en conservant sa progression (F06, F07)
+
+**Statut** En validation. Le propriétaire valide le comportement et l’icône du bouton **Feuilleter** et lance B17 le 3 décembre 2026, après l’envoi de B23. Effort M, complexité et risque moyens pour la cohabitation avec la recherche et la reprise de lecture.
+
+**Comportement validé** Le mode est désactivé à l’ouverture. Une fois activé, le bouton montre clairement son état et le suivi automatique est en pause, comme pendant l’ouverture de la recherche. Le défilement, le sommaire et les renvois restent utilisables. À la désactivation, le lecteur reste au passage affiché et reprend le suivi normal à partir de là. Les passages traversés pendant la pause ne sont pas crédités rétroactivement. Fermer la recherche ne réactive pas le suivi si le mode Feuilleter est actif. Si l’ouvrage est fermé en mode Feuilleter, il se rouvre à la dernière consultation mémorisée avant l’activation.
+
+**Icône validée** Un livre ouvert avec une page qui se tourne, à côté de la loupe. En vue large, le libellé **Feuilleter** accompagne l’icône. En vue compacte, le bouton garde l’icône et son libellé accessible. Un fond accentué et un repère pause distinguent l’état actif. Le bouton expose son état enfoncé aux aides techniques.
+
+**Acceptation** Vérifier qu’en feuilletant, la progression et le point de reprise mémorisés restent identiques après un défilement, un saut et une fermeture, hors ligne compris. Vérifier la réactivation depuis le passage visible et l’indépendance des deux pauses lorsque la recherche est ouverte. Vérifier le bouton en vue compacte et au clavier.
+
+**Réalisation** Le feuilletage utilise une entrée temporaire dans l’historique pour préserver le passage de départ. Le rechargement retrouve la dernière consultation stockée. Le retour par le navigateur peut quitter le feuilletage, et le retour d’un renvoi reste disponible dans le lecteur. Le bandeau compact se replie sur deux lignes si nécessaire, avec des cibles tactiles conservées.
+
+**Contrôles 0.6.8** Les nouveaux scénarios échouent avant l’ajout de Feuilleter. Les régressions couvrent la reprise après interruption d’une mise à jour et l’entrée d’origine dans l’historique. La QA vérifie l’activation au clavier, la pause pendant la recherche, la réouverture et le rechargement hors ligne, puis la reprise sur place. La contre-revue vérifie les corrections après revue. Typage, ESLint, Prettier et 707 tests Vitest sur 49 suites réussis. Couverture de 95,85 % des lignes et 88,66 % des branches. Zéro clone avec le repli jscpd 4.3.0. Sur le ZIP, 49 scénarios Chrome sur 50 passent au premier essai. L’ancien test refusait deux lignes dans le bandeau à 320 px lors d’un renvoi. Après adaptation, les trois scénarios de défilement et de renvoi repassent sur le même build. Le contrôle exige toujours une ligne à 390 px, deux au maximum à 320 px et des cibles d’au moins 44 px.
+
+**Retouche 0.6.9** Au repos, Feuilleter reprend la couleur et les marges des commandes voisines du bandeau. En mode actif, un grand symbole pause remplace l’icône du livre sur le fond accentué. Les deux écarts sont reproduits par le test Chrome sur la 0.6.8. Les 11 scénarios Chrome de progression et de défilement passent sur la 0.6.9, ainsi que le typage, ESLint et Prettier ciblés. Le contrôle vérifie notamment le style en vue large et la taille de l’icône pause en vue compacte.
+
+**Checkpoint** Le ZIP `work/release-0.6.9/blacture-0.6.9.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Après publication, activer Feuilleter dans un ouvrage, sauter quelques chapitres et le fermer. Vérifier la réouverture à la dernière consultation de lecture, puis la reprise sur place lorsque le mode est désactivé. L’essai sur téléphone Android réel reste au checkpoint du propriétaire.
+
+## B18 — Import EPUB
+
+**Statut** À faire. Hors V1 et non planifié. Effort, complexité et risque à estimer si le besoin est confirmé.
+
+**Besoin à confirmer** Ajouter des ouvrages EPUB à la bibliothèque depuis le sélecteur d’import. Préciser les variantes EPUB à prendre en charge et le niveau de fidélité attendu pour les chapitres, le sommaire et les illustrations.
+
+## B19 — Import PDF
+
+**Statut** À faire. Hors V1 et non planifié. Effort, complexité et risque à estimer si le besoin est confirmé.
+
+**Besoin à confirmer** Ajouter des documents PDF à la bibliothèque depuis le sélecteur d’import. Préciser si l’objectif est de lire les pages telles quelles ou d’extraire le texte pour le lecteur, et si les documents numérisés font partie du besoin.
+
 ## B13 — Défilement continu entre les rubriques (F04, F05)
 
 **Statut** Terminé. Effort M, complexité et risque moyens pour la fluidité et la stabilité de la position de lecture.
@@ -100,6 +156,10 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 - Faire suivre le repère du sommaire à la rubrique parcourue. Vérifier la navigation en avant et en arrière, les rubriques courtes successives et la reprise avec un ouvrage déjà importé.
 
 **Mise en œuvre et preuves** Le lecteur précharge les rubriques voisines dans les deux sens, conserve au plus cinq passages montés et stabilise le passage visible lors d’un ajout au-dessus. Après défilement, le sommaire, la reprise et la cible du signet se repèrent au centre de la zone de lecture. Un signet posé juste après un saut cible le passage ouvert. Les tests de régression et la revue indépendante couvrent les rubriques courtes, les changements de direction, le redimensionnement et les sauts depuis le sommaire. Les scénarios Chrome de défilement dans les deux sens, reprise et restauration de l’édition précédente ont réussi.
+
+**Retour du propriétaire** Le sommaire suit le défilement et certaines rubriques affichent un rond à demi rempli avec 0 %. Selon la règle B04, une première observation indique une lecture en cours. Un bloc entre dans le pourcentage après 8 s cumulées de visibilité admissible et, pour les blocs longs, la couverture des quatre bandes. Le poids reconnu est arrondi à l’entier inférieur. Les 34 tests ciblés de progression et de sommaire et les 3 scénarios Chrome synthétiques de lecture et de défilement passent. Vérifier au checkpoint la variation du pourcentage dans une sous-section courte après une pause de lecture, puis lors d’une lecture habituelle.
+
+**Révision validée en B15** Le propriétaire a parcouru une table d’auteurs jusqu’à la rubrique suivante et a constaté que le pourcentage restait à 0 %. La révision F07–F08 s’appuie sur les repères de position de Kindle et KOReader, et sur la distinction entre position et avancement de Readwise Reader. [Kindle](https://d1ergij2b6wmg5.cloudfront.net/kug/kindle_paperwhite_11th/v1/en-US/html/kug.html) · [KOReader](https://koreader.rocks/user_guide/) · [Readwise Reader](https://docs.readwise.io/reader/docs/faqs#what-do-the-colors-on-the-progress-bar-mean)
 
 **Clôture du 2 décembre 2026.** Le propriétaire trouve le lecteur et le défilement satisfaisants sur la version publiée. Les scénarios Chrome vérifient l’enchaînement dans les deux sens et les tests automatisés couvrent le geste tactile. Le checkpoint consacré au calcul et aux corrections de progression est consigné dans B15 et B16.
 
@@ -607,7 +667,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 - La bibliothèque ouvre l’ouvrage en cliquant sur son titre, à la dernière consultation ou au début lors du premier accès. Le menu de l’ouvrage reste accessible dans la liste et sur la carte du haut.
 - L’icône **Signets** de la barre du lecteur donne accès à **Continuer ma lecture**, calculé à partir du premier passage non lu dans l’ordre du livre. Le panneau indique **Ouvrage terminé** quand le parcours est complet.
-- Créer un signet au passage visible, l’ouvrir et le supprimer directement depuis sa ligne dans la liste. La liste suit l’ordre du livre et présente le titre de section et un court extrait.
+- Créer un signet au passage visible avec la commande sous la liste. Le signet courant est mis en surbrillance et la commande d’ajout se masque à cet emplacement. La liste suit l’ordre du livre, présente le titre de section et un court extrait, et chaque ligne a sa croix de suppression.
 - Les signets personnels fonctionnent hors ligne, sont inclus dans les sauvegardes et suivent l’ouvrage quand Drive est activé. Lors d’un remplacement d’édition, retrouver le passage quand son ancre peut être reportée de façon fiable. Une entrée dont l’emplacement est introuvable reste identifiable et supprimable.
 
 **Acceptation.** Après relecture d’un chapitre antérieur, le titre ouvre la dernière consultation et le signet automatique ouvre le premier passage non lu. Créer, retrouver, ouvrir et supprimer un signet hors ligne sur Windows et Android, vérifier sa conservation après relance et sauvegarde, et vérifier que la suppression se propage après reconnexion entre deux appareils. Un changement d’édition préserve les repères dont l’ancre reste identifiable et signale les autres.
@@ -623,6 +683,10 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **Bandeau commun du lecteur.** La marque et les commandes partagent une rangée en vue large. La barre à icônes garde ses commandes à 320 px. Le sommaire se cale au bas de l’en-tête mesuré, y compris après redimensionnement. Le libellé de succès du cache hors ligne disparaît. La préparation, les erreurs et les mises à jour restent visibles. Sur le build de publication, la hauteur à 1 315 px passe de 110 à 53 px. La QA et la contre-revue couvrent le focus, le repli des panneaux, les alertes et le sommaire jusqu’au bas de la fenêtre. Effort S.
 
 **Candidat cumulatif.** `npm.cmd run quality` passe avec 526 tests, 95,54 % de couverture des lignes, 87,84 % des branches et zéro clone. Les 36 scénarios Chrome de la QA indépendante passent en séquentiel, dont Drive simulé et la relance hors ligne de la PWA Windows. Gitleaks ne signale aucun secret. Le ZIP `work/b09-checkpoint/blacture-b09-bandeau-drive.zip` contient 13 fichiers vérifiés, 327 603 octets, bundle `app-CNQwLkMZ.js`. La publication et le checkpoint groupé Windows et Android avec Drive réel restent à faire.
+
+**Correction du 1er décembre 2026.** Après une reconnexion réussie, l’alerte Drive disparaît du bandeau et l’envoi continue en arrière-plan. Les paramètres affichent l’état de l’échange. Les erreurs actives et les interruptions qui nécessitent une nouvelle autorisation restent signalées. Deux régressions ont échoué avant correction puis réussi, dont une reconnexion automatique après un échec de préparation. TypeScript, ESLint, Prettier et les 599 tests de `npm.cmd run quality` passent, avec 95,75 % de couverture des lignes et 88,49 % des branches. Le lancement de `jscpd.exe` reste bloqué. Gitleaks ne signale aucun secret dans le diff suivi. `npm.cmd run build` passe et l’archive cumulative `work/b12-b13-checkpoint/blacture-b12-b13-alerte-drive.zip` contient 13 fichiers vérifiés par empreinte, 333 916 octets, bundle `app-CQA5513o.js`. Le scénario Chrome complété attend le contrôle B14. Le résultat sous Android avec Drive réel reste à vérifier après publication par le propriétaire.
+
+**Archive cumulative du 1er décembre 2026.** Le ZIP `work/b12-b13-checkpoint/blacture-b12-b13-cumulatif-drive.zip` réunit le dernier candidat B12–B13 et la correction du bandeau Drive. Seul `src/sync/drive-panel.ts` a été remplacé dans la copie des sources du candidat. TypeScript, le build Vite et 48 tests Vitest ciblés passent sur cette copie. L’archive compte 13 fichiers vérifiés par SHA-256, 334 021 octets, bundle `app-C75FExbe.js`. Le lanceur B14 est validé séparément dans le dépôt. Chrome et Android n’ont pas été réexécutés pour cette archive.
 
 **Clôture du 2 décembre 2026.** Le propriétaire confirme le fonctionnement du panneau et la synchronisation des signets entre les deux appareils. Les scénarios Chrome vérifient les deux reprises, la suppression hors ligne et la relance. Le signet courant est mis en surbrillance, l’ajout est placé sous la liste et la croix supprime le signet.
 
@@ -673,17 +737,17 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Validé par le propriétaire le 30 novembre 2026.** La bibliothèque ouvre le même sélecteur pour le Markdown et les sauvegardes `.blacture`. Retirer la commande de remplacement du menu des ouvrages et la restauration des paramètres. Effort L, risque élevé sur la reprise des journaux, les conflits et le remplacement atomique.
 
-**Acceptation.** Importer directement un ouvrage inédit. Retrouver un Markdown déjà importé à partir de son identité. Proposer le remplacement des ouvrages reconnus, la création d’une copie indépendante ou l’annulation pour les éditions candidates. Une source sans correspondance reconnue est importée séparément. Préserver la sauvegarde de l’édition sortante, signaler une perte de suivi et demander confirmation si la sauvegarde précédente doit être renouvelée. Vérifier l’intégrité des archives avant toute écriture. Une sauvegarde de la même édition ajoute le suivi et les signets récupérables en conservant la position courante et les corrections en conflit. Le réimport de la même sauvegarde reste idempotent. Les commandes d’export et de suppression restent accessibles dans le menu des ouvrages.
+**Acceptation.** Importer directement un ouvrage inédit. Retrouver un Markdown déjà importé à partir de son identité. Proposer le remplacement des ouvrages reconnus, la création d’une copie indépendante ou l’annulation pour les éditions candidates. Préserver la sauvegarde de l’édition sortante, signaler une perte de suivi et demander confirmation si la sauvegarde précédente doit être renouvelée. Vérifier l’intégrité des archives avant toute écriture. Une sauvegarde de la même édition ajoute le suivi et les signets récupérables en conservant la position courante et les corrections en conflit. Le réimport de la même sauvegarde reste idempotent. Les commandes d’export et de suppression restent accessibles dans le menu des ouvrages.
 
 **Checkpoint.** Regrouper les essais réels de B09 à B11 après publication du build cumulatif par le propriétaire. La demande explicite de commit et de push intervient à la fin de B11.
 
 **Retouche du sommaire.** Le propriétaire demande avant le commit un triangle de dépliage dans la première colonne, suivi du rond de progression et du titre. Les lignes sans enfant réservent la même largeur. Déplier une rubrique ne modifie ni la lecture ni la position. Effort S.
 
+**Décision validée le 2 décembre 2026.** Retirer la commande dédiée **Choisir un ouvrage à remplacer**. **Importer** propose toujours le remplacement ou la copie pour les ouvrages reconnus, y compris si un correctif de l’importeur modifie le rendu de la même source. Une édition qui change de titre et de contenu sans correspondance reconnue est importée séparément.
+
 **Preuves.** `npm.cmd run quality` passe avec 576 tests, 95,72 % des lignes, 88,31 % des branches et zéro clone. `npm.cmd run build` passe. `node --test --test-concurrency=1 tests/e2e/*.spec.ts` passe les 40 scénarios Chrome sur le build final en 102,6 s. La QA vérifie l’import unifié hors ligne, l’annulation, la copie et le remplacement, la fusion réitérée d’une même édition avec position et signets, ainsi que l’alignement du sommaire et l’action de dépliage. Les contre-revues vérifient les limites du journal, les signets remappés ou issus d’un autre ouvrage et la récupération d’un suivi ancien sans journal.
 
 **Build de publication.** Le ZIP cumulatif B09–B11 `work/b11-checkpoint/blacture-b11-import-et-sommaire.zip` contient 13 fichiers vérifiés par empreinte, 332 269 octets, bundle `app-Dh9OwCPu.js`. La publication et un checkpoint groupé Windows et Android avec Drive réel restent au propriétaire. Les essais automatisés ont utilisé des données synthétiques et un Drive simulé.
-
-**Décision du 2 décembre 2026.** Retirer la commande dédiée **Choisir un ouvrage à remplacer**. **Importer** reconnaît un ouvrage de même source dont le rendu a changé et peut proposer son remplacement.
 
 **Clôture du 2 décembre 2026.** Le propriétaire a restauré une sauvegarde via **Importer** sur Windows et retrouvé l’ouvrage sur Android. Les scénarios automatisés couvrent le Markdown, le remplacement ou la copie et le réimport idempotent.
 
@@ -710,6 +774,26 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 2 décembre 2026.** Le propriétaire confirme le fonctionnement de la recherche et autorise la clôture après l’ajustement de reprise en 0.6.5. Le détail de la latence et du confort avec le clavier sur téléphone réel n’a pas été mesuré dans les contrôles ci-dessus.
 
+## B21 — Filtrage du sommaire
+
+**Statut** Terminé. Le propriétaire priorise B21 après B10 le 2 décembre 2026. Effort S à M, complexité moyenne, risque moyen pour les arborescences profondes et le clavier.
+
+**Acceptation** Filtrer les titres de tout le sommaire au fil de la saisie, indépendamment de la casse et des accents. Conserver l’ordre et les parents utiles pour situer chaque résultat. La sélection d’un titre ouvre la rubrique correspondante. La saisie seule conserve le passage courant et sa progression. Effacer le filtre restaure l’arborescence et ses dépliages. Vérifier les titres imbriqués ou répétés, les titres en chinois, l’absence de résultat, le clavier et la vue étroite tactile. Utiliser les titres déjà chargés par le lecteur afin de permettre le filtrage hors ligne.
+
+**Mise en œuvre** Le filtre reste visible au-dessus de la liste qui défile. Les résultats conservent les indicateurs et les commandes de progression. Le champ accepte la composition de caractères et Échap efface la saisie. Si l’utilisateur a navigué pendant le filtrage, l’effacement révèle la rubrique courante et conserve les autres dépliages.
+
+**Sonde sur gros sommaire** Avec 4 200 titres synthétiques répartis sous 42 rubriques, Chrome sur Windows en vue tactile simulée de 390 × 844 affiche la recherche `etape 42` en 23 ms après deux images. La requête `e`, qui affiche les 4 242 entrées, prend 166 ms dans le gestionnaire de saisie et 188 ms jusqu’à la seconde image. Mesures exploratoires d’un seul passage, avant l’ajustement des marges du panneau.
+
+**Contrôles du 2 décembre 2026.** Build Vite, typage, ESLint, Prettier, 681 tests Vitest sur 47 suites et zéro clone détecté par `jscpd`. V8 mesure 96,10 % des lignes et 89,03 % des branches. Les trois premiers tests unitaires B21 ont échoué avant implémentation. La revue indépendante et les tests Chrome ont relevé un écart de hauteur en vue étroite qui a été corrigé et revérifié. Les 47 scénarios Chrome passent en 116,9 s sur le candidat final. Ils couvrent le clavier, les titres répétés, l’effacement et la navigation hors ligne en mode tactile simulé à 320 px. L’archive `work/release-0.6.3-final/blacture-0.6.3.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Clôture du 2 décembre 2026.** Le propriétaire confirme que le filtre fonctionne sur Windows et Android avec le candidat 0.6.3. Les scénarios automatisés couvrent aussi les titres répétés, le clavier, l’effacement et la navigation hors ligne.
+
+## B22 — Choix du thème (F04)
+
+**Statut** À faire, non planifié. Périmètre à arbitrer et estimations provisoires.
+
+Évaluer les variantes de **Papier et encre**, notamment un thème sombre et le suivi du thème du système. Arbitrer si le choix s’applique au lecteur ou à toute l’application. Vérifier la lisibilité du texte, des liens, des indicateurs et du focus sur les deux plateformes. Le changement garde la position de lecture et le choix reste disponible hors ligne. Effort M, complexité et risque moyens.
+
 ## B23 — Confort de lecture (F04)
 
 **Statut** Terminé. Le propriétaire valide le regroupement de B23 et B27 et demande le 3 décembre 2026 la réalisation de la police, de la largeur et de l’interligne dans le même lot. Effort M, complexité et risque moyens. L’effort dépend surtout de la conservation du passage à l’écran et du contrôle des polices sur les deux plateformes.
@@ -735,41 +819,169 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 3 décembre 2026.** Le propriétaire valide B23 après l’ajout de l’interligne resserré.
 
-## B21 — Filtrage du sommaire
+## B24 — Affiner le suivi de la rubrique active (F04, F05)
 
-**Statut** Terminé. Le propriétaire priorise B21 après B10 le 2 décembre 2026. Effort S à M, complexité moyenne, risque moyen pour les arborescences profondes et le clavier.
+**Statut** Rejeté le 3 décembre 2026. Le propriétaire juge satisfaisant le suivi actuel de la rubrique active en lecture.
 
-**Acceptation** Filtrer les titres de tout le sommaire au fil de la saisie, indépendamment de la casse et des accents. Conserver l’ordre et les parents utiles pour situer chaque résultat. La sélection d’un titre ouvre la rubrique correspondante. La saisie seule conserve le passage courant et sa progression. Effacer le filtre restaure l’arborescence et ses dépliages. Vérifier les titres imbriqués ou répétés, les titres en chinois, l’absence de résultat, le clavier et la vue étroite tactile. Utiliser les titres déjà chargés par le lecteur afin de permettre le filtrage hors ligne.
+**Périmètre étudié** Ajuster le seuil de bascule quand deux rubriques partagent la zone de lecture.
 
-**Mise en œuvre** Le filtre reste visible au-dessus de la liste qui défile. Les résultats conservent les indicateurs et les commandes de progression. Le champ accepte la composition de caractères et Échap efface la saisie. Si l’utilisateur a navigué pendant le filtrage, l’effacement révèle la rubrique courante et conserve les autres dépliages.
+## B25 — Surlignages et notes personnelles (F13)
 
-**Sonde sur gros sommaire** Avec 4 200 titres synthétiques répartis sous 42 rubriques, Chrome sur Windows en vue tactile simulée de 390 × 844 affiche la recherche `etape 42` en 23 ms après deux images. La requête `e`, qui affiche les 4 242 entrées, prend 166 ms dans le gestionnaire de saisie et 188 ms jusqu’à la seconde image. Mesures exploratoires d’un seul passage, avant l’ajustement des marges du panneau.
+**Statut** À faire, non planifié. Périmètre à arbitrer avant estimation.
 
-**Contrôles du 2 décembre 2026.** Build Vite, typage, ESLint, Prettier, 681 tests Vitest sur 47 suites et zéro clone détecté par `jscpd`. V8 mesure 96,10 % des lignes et 89,03 % des branches. Les trois premiers tests unitaires B21 ont échoué avant implémentation. La revue indépendante et les tests Chrome ont relevé un écart de hauteur en vue étroite qui a été corrigé et revérifié. Les 47 scénarios Chrome passent en 116,9 s sur le candidat final. Ils couvrent le clavier, les titres répétés, l’effacement et la navigation hors ligne en mode tactile simulé à 320 px. L’archive `work/release-0.6.3-final/blacture-0.6.3.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+**Besoin à confirmer** Ajouter des surlignages et des notes à des passages et retrouver ces annotations sur ses appareils. Préciser les opérations utiles et la reprise des annotations après un changement d’édition. Les annotations personnelles ont leur propre périmètre, défini en F13.
 
-**Clôture du 2 décembre 2026.** Le propriétaire confirme que le filtre fonctionne sur Windows et Android avec le candidat 0.6.3. Les scénarios automatisés couvrent aussi les titres répétés, le clavier, l’effacement et la navigation hors ligne.
+**Recoupement avec les usages mobiles** B34 étudie le repérage avant une rédaction différée. B42 explore les conditions de rédaction pendant la lecture. Les essais pourront préciser si un surlignage ou une note attachée à un passage apporte une valeur propre à B25. La synthèse personnelle structurée dans Google Docs reste un usage distinct.
 
-## À arbitrer ultérieurement (pas d'implémentation automatique)
+## B26 — Téléchargement sélectif par partie (F10)
 
-Les sujets ci-dessous sont à cadrer et à prioriser. Les critères décrivent le résultat attendu et les estimations restent provisoires.
+**Statut** Rejeté le 3 décembre 2026. Le propriétaire a téléchargé l’ouvrage complet du corpus, d’environ 8 000 pages, sans rencontrer de problème. La bibliothèque conserve le téléchargement par ouvrage complet.
 
-### Choix du thème
+## B28 — Résolution manuelle des passages ambigus (F03)
 
-Évaluer les variantes de **Papier et encre**, notamment un thème sombre et le suivi du thème du système. Arbitrer si le choix s’applique au lecteur ou à toute l’application. Vérifier la lisibilité du texte, des liens, des indicateurs et du focus sur les deux plateformes. Le changement garde la position de lecture et le choix reste disponible hors ligne. Effort M, complexité et risque moyens.
+**Statut** Rejeté le 3 décembre 2026. Après remplacement d’édition, la migration automatique applique les correspondances fiables et l’ancien suivi reste dans la sauvegarde. La résolution manuelle des correspondances ambiguës est écartée.
 
-### Affichage des pourcentages de progression inférieurs à 1 %
+## B29 — Ranger les fichiers Blacture dans Google Drive (F11)
 
-Le calcul actuel arrondit à l’entier inférieur. Évaluer l’affichage **« < 1 % »** pour une progression strictement positive inférieure à 1 %, dans le sommaire et la bibliothèque. Distinguer ce cas d’un passage consulté dont aucun bloc n’a encore été comptabilisé. Vérifier les bornes autour de 1 %, les états non commencé et terminé, ainsi que la lecture des progressions déjà enregistrées. Garder les règles actuelles de calcul et de validation de la lecture. Effort S, complexité faible, risque moyen lié aux données déjà enregistrées.
+**Statut** En validation. Le propriétaire constate le 4 décembre 2026 que les fichiers Blacture encombrent la racine de Mon Drive et lance le rangement avec B30. Effort M à L, complexité moyenne et risque élevé lié au déplacement des fichiers existants.
 
-### Section active du sommaire pendant le défilement
+**Constat** Les créations omettent l’identifiant du dossier parent. Drive place donc ces fichiers à la racine. Blacture recherche ses objets par marqueur et les lit par identifiant, indépendamment du dossier. [Dossiers dans l’API Drive](https://developers.google.com/workspace/drive/api/guides/folder)
 
-Faire suivre la sélection du sommaire à la section qui devient dominante dans la zone de lecture visible, même si la précédente reste partiellement affichée. Le lecteur peut actuellement conserver le premier fragment visible ou celui qui contient le focus. Reproduire le cas à une limite de section, puis définir le seuil qui rend le changement stable dans les deux sens de défilement. Vérifier les sections courtes, le bandeau fixe et les vues larges et étroites. Le changement d’indicateur conserve le focus, la position du texte et les règles de comptabilisation de la lecture. Effort S à M, complexité et risque moyens.
+**Volume signalé le 4 décembre 2026** Le propriétaire compte environ 2 250 fichiers en cumulant les préfixes `blacture-resource` et `blacture-progress`, dont 210 `blacture-progress` pour toute sa bibliothèque. Ce dernier préfixe couvre la progression, les signets et les changements de catalogue. Le nombre de lots du plus gros ouvrage reste inconnu.
 
-### Autres pistes
+**Acceptation** Créer et réutiliser un dossier **Blacture** par compte et un sous-dossier **Progression** pour les lots de suivi, les signets et les opérations de catalogue. Ranger le contenu et les images dans **Blacture**. L’action confirmée organise les fichiers Blacture existants en conservant leurs identifiants. Vérifier la réutilisation du dossier par deux appareils, la reprise après interruption et l’isolation des autres fichiers avec Drive simulé. Les appareils qui n’ont pas encore été mis à jour continuent de retrouver les objets déplacés. Le propriétaire effectue la validation sur son compte.
 
-- Surlignages et notes personnelles synchronisées (F13), indépendamment des notes éditoriales déjà obligatoires.
-- Téléchargement sélectif et autres préférences de lecture.
-- Import EPUB/PDF ou autres formats ; uniquement si besoin confirmé.
+**Réalisation** Dans **Paramètres → Google Drive**, **Ranger les fichiers existants** déplace les objets Blacture encore à la racine par groupes de quatre maximum. Le rangement peut être relancé après une interruption. La sélection des dossiers vérifie leurs marqueurs, leur propriétaire et l’absence de partage au début de l’opération. La première création simultanée sur deux appareils peut laisser un dossier en double. Les prochains transferts convergent vers le même dossier quand les deux créations sont visibles sur Drive. Les objets des deux dossiers restent lisibles. Un transfert démarré par une ancienne version peut encore se terminer à la racine.
+
+**Contrôles** Les tests unitaires reproduisent les défauts de placement, de reprise et de confirmation avant implémentation. Dans Chrome avec Drive simulé, annuler laisse les objets à la racine. Confirmer les déplace dans les bons dossiers sans changer leurs identifiants. Le second profil retrouve les ouvrages et réutilise le dossier. Un fichier tiers de préfixe similaire reste à sa place. La revue indépendante vérifie le scope, l’isolation des dossiers et la confirmation. Le contrôle du partage du dossier a lieu au démarrage du rangement.
+
+**Retour du propriétaire le 4 décembre 2026** La racine de son Drive est de nouveau propre. Dans le candidat 0.7.1, le bouton apparaît uniquement quand un fichier Blacture reste à ranger. La vérification se fait à la connexion et à l’ouverture des paramètres, avec un résultat par page et un arrêt au premier fichier trouvé. Le bouton disparaît dès la fin du rangement. Typage, lint et formatage ciblés passent. Les 79 tests Vitest ciblés et les six scénarios Chrome avec Drive simulé passent. La revue indépendante de la retouche ne relève aucun défaut bloquant.
+
+## B30 — Accélérer la synchronisation de la progression (F11, F12)
+
+**Statut** En validation. Le propriétaire lance B30 le 4 décembre 2026 avec B29. Effort M à L, complexité et risque élevés pour la compatibilité des reprises et l’intégrité du suivi.
+
+**Constat** Un chapitre lu sur Android a mis plusieurs minutes à apparaître sous Windows. Le bandeau de synchronisation réapparaît pendant la lecture. Le listing récupère actuellement les métadonnées par pages de 100 au maximum. Une sonde locale avec Drive simulé a observé 21 téléchargements de lots séquentiels après l’arrivée d’un seul nouveau lot sur 20 déjà connus. La même relecture se produit après relance. Aucun paquet d’ouvrage n’a été téléchargé dans cette sonde.
+
+**Acceptation** Pour une édition déjà installée, limiter le listing courant aux fichiers utiles à la synchronisation de lecture et à la découverte d’éditions. Charger les métadonnées d’images quand un transfert de contenu en a besoin. Appliquer et mémoriser les lots vérifiés de manière à ne récupérer que les nouveaux, même après relance. Une lecture existante reste protégée si la fusion échoue, si l’édition change ou si l’appareil revient d’une ancienne version. Mesurer les requêtes sur des données synthétiques proches de 2 000 ressources et 210 fichiers de suivi. Préserver la convergence des corrections et des lectures hors ligne.
+
+**Réalisation** Filtrer les fichiers par type côté Drive pour couvrir aussi les lots créés à la racine par les anciennes versions. L’inventaire d’images est partagé entre les opérations de contenu d’un même cycle. Les empreintes des lots vérifiés sont mémorisées dans le magasin Drive existant avec le compte, l’édition, le journal et l’index. Une progression reçue rafraîchit le lecteur dès sa fusion locale. Le premier échange suivant la mise à jour peut encore lire les lots anciens pour établir ces reçus.
+
+**Contrôles** Drive simulé, 2 000 ressources et 210 lots de lecture d’une édition déjà récupérée. Avant correction, la relance provoque 210 téléchargements de suivi. Après correction, le listing courant renvoie 100, 100 puis 11 entrées sans images et télécharge zéro lot ancien. Un 211ᵉ lot corrompu échoue sans être mémorisé. Le prochain échange le récupère seul et applique sa lecture. Les tests vérifient l’annulation atomique, l’isolation des comptes et la reprise après retrait. Le test Chrome reçoit un nouveau lot laissé à la racine par un client ancien.
+
+**Candidat commun 0.7** Typage, ESLint, Prettier, 718 tests Vitest sur 49 suites et 52 scénarios Chrome réussis. Couverture de 95,78 % des lignes et 88,43 % des branches. Zéro clone avec le repli jscpd 4.3.0. Le ZIP `work/release-0.7.0/blacture-0.7.0.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build. Le propriétaire a confirmé le rangement. Le délai réel d’un échange de lecture reste à confirmer.
+
+**Retour sur le bandeau** Le propriétaire voit « Synchronisation en cours » apparaître par intermittence avec les deux lecteurs ouverts et sans défilement. Quand l’application est visible, elle vérifie Drive toutes les minutes et affiche ce bandeau pendant le contrôle, y compris si aucun changement n’est détecté. La cadence et la durée observées sur les appareils réels n’ont pas été mesurées.
+
+**Retouche 0.7.3** Le propriétaire signale que le libellé de synchronisation déplace le texte à chaque vérification, particulièrement sur Android. Une icône occupe désormais le même emplacement dans le bandeau que Drive soit actif ou au repos. La flèche de téléchargement distingue la récupération d’un ouvrage. Le libellé reste visible dans les paramètres et accessible aux lecteurs d’écran. Le test Chrome avec Drive simulé reproduit un déplacement sur la 0.7.2 à 320 et 1 120 px. Il vérifie sur la 0.7.3 que le bandeau, ses commandes et le passage courant gardent leur position avant, pendant et après l’échange. L’essai sur les appareils installés est à grouper au prochain checkpoint.
+
+**Contrôles 0.7.3** Les suites Chrome Drive et lecteur passent avec 21 tests et sous-tests. Le build Vite, le typage, le lint et le formatage ciblés passent. Le contrôle CSS avec le repli jscpd 4.3.0 relève zéro clone. Le ZIP local `work/release-0.7.3/blacture-0.7.3.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build.
+
+## B31 — Hiérarchie des titres dans le lecteur (F04)
+
+**Statut** En validation. Le 5 décembre 2026, le propriétaire signale des titres de section trop petits sur Windows et Android. Effort XS, complexité et risque faibles.
+
+**Constat et correctif** Dans Chrome, avec un corps de 20 px, les styles par défaut affichent les titres de niveaux 5 et 6 à 16,6 et 13,4 px. Une échelle commune de 110 à 180 % de la taille du corps rend les six niveaux plus grands que le texte et suit le curseur **Aa**. L’espacement vertical des titres est harmonisé. Le changement s’applique aux ouvrages déjà importés.
+
+**Contrôles du 5 décembre 2026** Les deux régressions Chrome échouent sur la 0.7.1 et passent sur la 0.7.2 en vue large et tactile simulée. Elles vérifient l’ordre des tailles au réglage standard et aux deux extrêmes. Les 23 scénarios Chrome du lecteur, du défilement et du suivi passent, ainsi que le build Vite, le typage, le lint et le formatage ciblés. Aucun clone CSS avec le repli jscpd 4.3.0 et aucun signalement Gitleaks sur le build. Le ZIP local `work/release-0.7.2/blacture-0.7.2.zip` contient 13 fichiers vérifiés par empreinte. La vérification visuelle sur les deux appareils installés est à grouper au prochain checkpoint.
+
+## Évolutions candidates à cadrer
+
+**Cadrage du 6 décembre 2026.** Les candidats répondent à la lecture approfondie et aux consultations non linéaires. Sur ordinateur, la lecture et la synthèse structurée dans Google Docs satisfont l’usage actuel, avec la traduction et GPT selon le besoin. Sur téléphone, le clavier et l’alternance entre applications peuvent interrompre la lecture ou masquer le texte source. Les cas décrits servent à comparer les possibilités du lecteur générique. Les tailles sont indicatives. Les choix, le périmètre et l’ordre de réalisation restent à valider après cadrage. Les essais sans code peuvent suffire à couvrir un besoin.
+
+### B32 — Estimation du temps de lecture (EV-01)
+
+**Statut** À faire, cadrage validé. Effort indicatif S, complexité et risque faibles.
+
+**Besoin** Connaître l’ordre de grandeur de la durée d’une rubrique avant de l’ouvrir, pour choisir une lecture adaptée au temps disponible.
+
+**Affichage retenu pour le premier essai** Afficher uniquement le temps restant, directement dans le sommaire sur Windows et Android, sous forme d’un suffixe compact. Le signe `~` suffit à indiquer l’approximation. Exemple pour un chapitre de 10 minutes lu à moitié, `Chapitre 2 (50 % · ~5 min)`. Avant le début de la lecture, le reste correspond au total. Pour une durée strictement comprise entre zéro et une minute, afficher `<1min`. Une rubrique terminée garde son rond plein et une rubrique sans contenu estimable garde sa ligne habituelle. Évaluer à l’usage si une durée totale distincte apporte une information utile.
+
+**Piste technique et calibration** Utiliser les poids déjà agrégés par la progression et calculer la quantité restante à partir des acquis avant arrondi. Clarifier le traitement des sous-rubriques terminées au seuil automatique pour que leur parent affiche une durée cohérente. L’index compte les caractères normalisés du texte retenu, dont celui des tableaux, avec un poids forfaitaire pour une illustration seule. Il écarte notamment les titres, le sommaire et les notes balisées comme telles. Les détails repliés comptent si leur contenu appartient à l’index. Appliquer un repère initial unique d’environ 1 000 unités de poids par minute, à vérifier sur des rubriques de tailles et de langues différentes. Cette approximation sert à planifier la lecture. La densité du chinois, les tableaux et la prise de notes peuvent éloigner la durée réelle du repère. Si les écarts gênent le choix entre rubriques, réexaminer la conversion ou envisager une métrique distincte. La piste actuelle utilise les index existants, y compris le mécanisme de construction déjà prévu pour les anciens ouvrages, et ne déclenche aucun nouveau balayage à l’ouverture du sommaire.
+
+**Acceptation proposée** Consulter les durées avant d’ouvrir une rubrique. Vérifier l’agrégation avant arrondi, y compris pour un parent avec du contenu propre, un arbre profond et un sommaire filtré. La durée restante suit les lectures, la correction manuelle et la remise à zéro. Le réglage typographique, le passage hors ligne et la relance préservent l’estimation à progression égale. Vérifier `<1min` pour une durée positive sous la minute, l’absence de durée pour une rubrique terminée, un ouvrage volumineux et une vue étroite. Un index en préparation ou indisponible laisse le livre et le sommaire utilisables. Une vitesse personnalisable et l’adaptation au rythme observé restent à arbitrer selon l’usage.
+
+### B33 — Navigation entre passages et consultations récentes (EV-02 et EV-03)
+
+**Statut** À faire, candidat non planifié. Effort indicatif S à M.
+
+**Besoin** Retrouver la position quittée après une consultation dans un autre ouvrage, revenir à un passage éloigné du même livre et retrouver une consultation récente après plusieurs allers-retours. Par exemple, quitter un commentaire pour consulter un ouvrage de référence puis revenir au commentaire, ou passer du chapitre 30 au chapitre 7 puis reprendre au point quitté.
+
+**Essai préalable** Comparer le nombre d’actions avec la bibliothèque, les deux reprises, les signets de B09, le retour de renvoi et **Feuilleter** de B17 dès qu’il est validé. Le code dispose de routes par ouvrage et passage et d’une pile de retours de renvois pour l’ouvrage ouvert. **Dernière consultation** et **Continuer ma lecture** répondent à deux reprises distinctes. Il reste à établir le besoin d’une vue d’ensemble pour plusieurs passages, dont plusieurs dans un même livre. Clore si les parcours actuels suffisent.
+
+**À arbitrer** Comparer une liste bornée de passages récents, l’historique précédent/suivant et les contextes actifs. Choisir la solution minimale après l’essai. Définir les positions, les événements qui créent une consultation, la déduplication, l’ordre, la fermeture, l’effacement et la rétention. Décider si la session suffit, avec le stockage local comme première piste. Examiner l’effet de la bascule sur la dernière consultation et le retour de renvoi. Définir le sort d’un passage indisponible, supprimé ou déplacé lors d’un remplacement et la réutilisation possible des correspondances existantes.
+
+**Acceptation proposée** Les deux parcours de référence permettent un retour précis. Deux positions dans un même ouvrage restent distinctes. Les acquis de lecture, les signets et le sens des deux reprises sont préservés. Utilisation hors ligne sur les ouvrages locaux et accès rapide sur Windows et Android. Charger uniquement les passages nécessaires. Affichage côte à côte et synchronisation des contextes actifs restent à justifier.
+
+### B34 — Repères de passages à traiter (EV-04)
+
+**Statut** À faire, candidat non planifié. Effort indicatif S si un ajout est justifié.
+
+**Besoin et essai préalable** La synthèse se rédige de préférence pendant la lecture. Essayer de poser des signets de B09 sur quelques passages sur téléphone et de les retrouver sur ordinateur pour écrire dans Google Docs. Évaluer si cette approche rend la lecture mobile plus fréquente et si la reprise en deux temps convient. Les signets existent hors ligne et suivent l’ouvrage via Drive lorsque la synchronisation est activée. Si ce parcours suffit, clore le ticket.
+
+**Périmètre conditionnel** Évaluer un type, un libellé ou un état du signet existant. Poser un repère rapidement, retrouver les passages par ouvrage dans un ordre utile à la rédaction, ouvrir la source et retirer ou traiter le repère. Décider du point ou de la plage, du filtre ou de la liste, de la conservation d’un signet ordinaire et des doublons. Le traitement du repère est indépendant de l’état lu et reste exploitable hors ligne. Si un nouvel état passe d’un appareil à l’autre, couvrir la sauvegarde, la migration d’édition et les modifications concurrentes avec les mécanismes de B09 et B11.
+
+**Acceptation proposée** Création simple sur Android, partage autorisé vers Windows, retour au bon passage et retrait durable sans réapparition après synchronisation. Les signets ordinaires et la progression sont préservés. La synthèse se rédige et se structure dans l’outil choisi par le lecteur. La dictée et la génération de notes ne font pas partie de cette piste.
+
+### B35 — Copie d’un passage avec son contexte (EV-05)
+
+**Statut** À faire, candidat non planifié. Effort indicatif XS à S.
+
+**Besoin et périmètre envisagé** Réduire les manipulations lorsque le lecteur veut poser une question à GPT ou mettre un passage en perspective. Copier localement la sélection avec le titre de l’ouvrage et le chemin de section, et ajouter l’auteur uniquement s’il est disponible de façon fiable. Le modèle d’import actuel expose un titre et des sections, sans champs structurés d’auteur ni de page. Un court contexte supplémentaire est à évaluer, sur choix explicite. Le lecteur compose sa question et colle lui-même le texte. Les interfaces de partage et l’ouverture de ChatGPT restent des variantes de cadrage.
+
+**À arbitrer** Vérifier que le gain justifie l’ajout. Comparer le geste sur Android au menu natif de sélection. Préciser la fidélité pour les sélections entre blocs, les notes, tableaux et caractères chinois. Prévoir une réponse claire si le presse-papiers est indisponible. Le contenu à copier reste sous le contrôle du lecteur, avec le passage sélectionné comme limite par défaut.
+
+**Acceptation proposée** Copie fidèle du contexte effectivement disponible sur Windows et Android, préparation locale utilisable hors ligne selon les capacités du navigateur, progression et position préservées. Tout partage externe relève d’une action explicite du lecteur. Une API, une clé ou un modèle intégré sont hors du premier périmètre.
+
+## Évolutions différées à réévaluer
+
+Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les questions à instruire. L’effort, la complexité et le risque seront estimés après confirmation de l’usage. Les orientations techniques restent à comparer au cadre local-first existant et aux outils qui satisfont déjà le besoin.
+
+### B36 — Recherche textuelle dans la bibliothèque (EV-06)
+
+**Statut** À faire, différé. Réévaluer si la bibliothèque grandit ou si des recherches entre ouvrages se répètent. Aujourd’hui B20 recherche dans le texte d’un ouvrage et B21 filtre le sommaire ouvert.
+
+**Piste** Requête textuelle sur tout ou partie du catalogue, avec ouvrage, rubrique, extrait, accès direct et retour au passage quitté (B33). Éprouver des requêtes d’usage et la réutilisation du balayage local par lots de B20 sur de gros ouvrages. Privilégier un accès hors ligne. Le besoin d’un index, de filtres, d’un classement avancé ou d’une recherche dans les notes reste à établir.
+
+### B37 — Recherche sémantique locale (EV-07)
+
+**Statut** À faire, différé. Réévaluer si la recherche textuelle présente des limites répétées sur un corpus suffisamment riche.
+
+**Piste** Retrouver des passages sourcés lorsque le lecteur se souvient de l’idée mais pas des mots. Comparer la recherche textuelle de B20/B36, sémantique et éventuellement hybride sur des requêtes concrètes. Évaluer la précision multilingue et spécialisée, la stabilité des références, la latence, le stockage et la maintenance d’un index sur les deux appareils. La récupération de passages peut fonctionner indépendamment d’un modèle génératif. Une base vectorielle distante est hors du cadre actuel.
+
+### B38 — Comparaison entre ouvrages (EV-08)
+
+**Statut** À faire, différé. Réévaluer si la sélection de sources pour des comparaisons fréquentes devient fastidieuse et si la bibliothèque couvre la matière recherchée. Les usages actuels de GPT, des corpus spécialisés et de la recherche externe satisfont les comparaisons occasionnelles.
+
+**Piste** Sélection explicite de passages pour examiner convergences et divergences, avec références vérifiables et ouverture des textes. Distinguer les propos des auteurs, leur interprétation et l’apport des sources externes. Évaluer ce que couvrent déjà B33 et B35, voire B41 si celui-ci répond à un besoin propre. L’accès à des sources externes et le mécanisme de synthèse restent à définir si l’intérêt est établi.
+
+### B39 — Rapprochements sémantiques entre ouvrages (EV-09)
+
+**Statut** À faire, différé. Réévaluer si le corpus s’enrichit et si des rapprochements utiles sont régulièrement difficiles à trouver avec la navigation et la recherche simples.
+
+**Piste** À partir d’un passage, retrouver sur demande des passages apparentés, ouvrir leur source et revenir au point de départ. Montrer clairement la provenance d’un renvoi éditorial ou d’un rapprochement calculé. Mesurer pertinence, bruit, coût et interruption éventuelle de la lecture. B33, B36 et B37 peuvent fournir des éléments après validation de leurs besoins respectifs.
+
+### B40 — Explication assistée d’un passage (EV-10)
+
+**Statut** À faire, différé. Réévaluer si les outils actuels et une éventuelle copie contextualisée (B35) laissent une friction fréquente ou empêchent certains usages.
+
+**Piste** Aide ponctuelle sur un passage difficile, avec distinction du texte, de l’explication et des connaissances extérieures. Évaluer la fidélité au passage, les sources et incertitudes, le contexte minimal, la qualité des options locales et la confidentialité et le coût des options distantes. Une intégration ou un service seraient à instruire selon les mécanismes et droits disponibles à ce moment. La reformulation personnelle reste au lecteur.
+
+### B41 — Accès à Blacture via MCP (EV-11)
+
+**Statut** À faire, différé. Réévaluer si un assistant doit consulter régulièrement un corpus Blacture riche ou évolutif et si la copie contextualisée ou les corpus statiques couvrent mal ce besoin.
+
+**Piste** Étudier, en lecture seule, l’accès autorisé au catalogue, à la recherche et aux extraits et métadonnées. Évaluer séparément l’intérêt de la progression et des signets. IndexedDB est local à l’origine du navigateur et Drive est facultatif. Au cadrage, vérifier la faisabilité et comparer accès local et distant, consentement par opération, isolation, confidentialité, fonctionnement hors ligne et coûts. Aucun point d’accès public ou exposant les jetons ne découle de cette piste. Toute évolution d’architecture requiert un arbitrage préalable.
+
+### B42 — Ergonomie de la prise de notes sur mobile (EV-12)
+
+**Statut** À faire, différé. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
+
+**Essais sans code** Essayer Blacture et Google Docs en écran partagé sur Android avec clavier ouvert. Évaluer l’espace et la lisibilité de chaque zone. Comparer à la lecture avec signets suivie d’une rédaction sur ordinateur (B34). Conserver la liberté de rédiger une synthèse avec titres, listes et références. Si une adaptation de Blacture apporte un gain propre, préciser ce parcours et son recoupement avec les annotations de B25 avant toute implémentation.
+
+## Autres pistes sans périmètre défini
+
+- Import de formats supplémentaires au-delà des pistes EPUB et PDF, uniquement si le besoin est confirmé.
 - Distribution Google Play, mises à jour automatiques, CI distante ; hors périmètre actuel.
 
 ## Suivi des décisions et des preuves

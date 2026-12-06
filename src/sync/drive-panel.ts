@@ -11,13 +11,15 @@ export interface DrivePanelActions {
   disconnect(): Promise<void>;
   review(): void;
   synchronizeNow(): void;
+  organize(signal: AbortSignal): Promise<DrivePanelResult>;
 }
 
-export type DriveSyncActivity = "synchronizing" | "downloading";
+export type DriveSyncActivity = "synchronizing" | "downloading" | "organizing";
 
 export const driveSyncActivityLabels: Record<DriveSyncActivity, string> = {
   synchronizing: "Synchronisation en cours",
   downloading: "Récupération de l’ouvrage",
+  organizing: "Rangement des fichiers Blacture…",
 };
 
 export interface DrivePanelNotice {
@@ -57,6 +59,7 @@ export function mountDrivePanel(
   const connect = element<HTMLButtonElement>("connect");
   const disconnect = element<HTMLButtonElement>("disconnect");
   const synchronize = element<HTMLButtonElement>("sync-now");
+  const organize = element<HTMLButtonElement>("organize");
   const cancelButton = element<HTMLButtonElement>("cancel");
   const review = panel.querySelector<HTMLButtonElement>("#drive-adopt");
   const status = element("status");
@@ -67,6 +70,7 @@ export function mountDrivePanel(
   let preparing = false;
   let prepareFailed = false;
   let progressPending = false;
+  let organizationPending = false;
   let operation: AbortController | undefined;
   let automaticOperation = false;
   let pending = Promise.resolve();
@@ -92,6 +96,9 @@ export function mountDrivePanel(
     synchronize.hidden = result.state !== "connected";
     synchronize.disabled =
       synchronize.hidden || !!operation || !navigator.onLine;
+    organize.hidden = synchronize.hidden || !organizationPending;
+    organize.disabled =
+      organize.hidden || synchronize.disabled || syncActivity !== undefined;
     // Keep keyboard focus while the exchange temporarily blocks a second click.
     if (syncActivity) synchronize.setAttribute("aria-disabled", "true");
     else synchronize.removeAttribute("aria-disabled");
@@ -257,6 +264,19 @@ export function mountDrivePanel(
     },
     { signal },
   );
+  organize.addEventListener(
+    "click",
+    () => {
+      if (panel.inert || organize.disabled) return;
+      if (
+        window.confirm(
+          "Déplacer les fichiers Blacture de la racine vers le dossier Blacture ? L’opération peut prendre quelques minutes. Vous pouvez reprendre le rangement après une interruption.",
+        )
+      )
+        start(driveSyncActivityLabels.organizing, actions.organize);
+    },
+    { signal },
+  );
   window.addEventListener("online", renderSynchronizeButton, { signal });
   window.addEventListener("offline", renderSynchronizeButton, { signal });
   review?.addEventListener("click", actions.review, { signal });
@@ -307,6 +327,10 @@ export function mountDrivePanel(
       if (progressPending === pending) return;
       progressPending = pending;
       renderControls();
+    },
+    setOrganizationPending(pending: boolean) {
+      organizationPending = pending;
+      renderSynchronizeButton();
     },
     reportActivity(message: string) {
       if (!operation && !signal.aborted) setStatus(message);

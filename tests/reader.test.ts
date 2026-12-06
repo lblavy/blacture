@@ -65,6 +65,8 @@ function makeControls() {
     next: document.createElement("button"),
     close: document.createElement("button"),
   };
+  const skim = document.createElement("button");
+  skim.setAttribute("aria-pressed", "false");
   search.panel.append(
     document.createElement("summary"),
     search.field,
@@ -74,7 +76,7 @@ function makeControls() {
     search.next,
     search.close,
   );
-  progress.toolbar.append(bookmarks.panel, search.panel);
+  progress.toolbar.append(bookmarks.panel, search.panel, skim);
   outlinePanel.append(outline);
   panel.append(
     heading,
@@ -106,6 +108,7 @@ function makeControls() {
     progress,
     bookmarks,
     search,
+    skim,
   };
 }
 
@@ -204,6 +207,14 @@ function stubBlobUrls() {
   return { create, revoke };
 }
 
+async function skimFixture() {
+  const { importMarkdown } = await import("../src/import");
+  const book = await importMarkdown(
+    "# Chapitre initial\n\nPremier texte.\n\n# Chapitre feuilleté\n\nAutre texte.",
+  );
+  return { book, entry: await saveEdition(book) };
+}
+
 describe("lecteur local", () => {
   let reader: ReturnType<typeof startReader> | undefined;
   beforeEach(reset);
@@ -211,6 +222,157 @@ describe("lecteur local", () => {
     reader?.dispose();
     document.body.replaceChildren();
     vi.unstubAllGlobals();
+  });
+
+  it.each(["bibliothèque", "rechargement"])(
+    "rétablit la dernière consultation après feuilletage via %s",
+    async (reopening) => {
+      const { book, entry } = await skimFixture();
+      const controls = makeControls();
+      reader = startReader(controls);
+      await reader.open(entry);
+      const first = book.sections[0]!.fragmentIds[0]!;
+      const second = book.sections[1]!.fragmentIds[0]!;
+      await vi.waitFor(async () =>
+        expect((await storage.readProgress(entry.key)).last?.fragmentId).toBe(
+          first,
+        ),
+      );
+
+      controls.skim.click();
+      controls.next.click();
+      await vi.waitFor(() =>
+        expect(
+          controls.outline.querySelector("[aria-current]")?.textContent,
+        ).toBe("Chapitre feuilleté"),
+      );
+      expect(location.hash).toBe(
+        readerHash({ book: entry.key, fragment: second }),
+      );
+      expect((await storage.readProgress(entry.key)).last?.fragmentId).toBe(
+        first,
+      );
+
+      if (reopening === "bibliothèque") {
+        controls.returnToLibrary.click();
+        expect(controls.library.hidden).toBe(false);
+        await reader.open(entry);
+      } else {
+        reader.dispose();
+        reader = startReader(controls);
+      }
+      await vi.waitFor(() =>
+        expect(
+          controls.outline.querySelector("[aria-current]")?.textContent,
+        ).toBe("Chapitre initial"),
+      );
+      expect(controls.skim.getAttribute("aria-pressed")).toBe("false");
+    },
+  );
+
+  it("reprend l’observation au passage affiché en quittant le feuilletage", async () => {
+    const { book, entry } = await skimFixture();
+    const controls = makeControls();
+    const stopped = vi.fn();
+    const observer = vi
+      .spyOn(readingObserver, "watchReading")
+      .mockReturnValue(stopped);
+    try {
+      reader = startReader(controls);
+      await reader.open(entry);
+      await vi.waitFor(() => expect(observer).toHaveBeenCalledOnce());
+      controls.skim.click();
+      expect(controls.skim.getAttribute("aria-pressed")).toBe("true");
+      expect(stopped).toHaveBeenCalledOnce();
+      controls.next.click();
+      await vi.waitFor(() =>
+        expect(
+          controls.outline.querySelector("[aria-current]")?.textContent,
+        ).toBe("Chapitre feuilleté"),
+      );
+      expect(observer).toHaveBeenCalledOnce();
+      const route = location.hash;
+      controls.skim.click();
+      expect(location.hash).toBe(route);
+      expect(controls.skim.getAttribute("aria-pressed")).toBe("false");
+      expect(observer).toHaveBeenCalledTimes(2);
+      await vi.waitFor(async () => {
+        const progress = await storage.readProgress(entry.key);
+        expect(progress.last?.fragmentId).toBe(
+          book.sections[1]!.fragmentIds[0],
+        );
+        expect(progress.observations).toEqual({});
+      });
+    } finally {
+      observer.mockRestore();
+    }
+  });
+
+  it("conserve l’entrée d’origine de l’historique après le feuilletage", async () => {
+    const { book, entry } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    const original = location.hash;
+    controls.skim.click();
+    controls.next.click();
+    await vi.waitFor(() => expect(controls.skim.disabled).toBe(false));
+    controls.skim.click();
+    await vi.waitFor(async () =>
+      expect((await storage.readProgress(entry.key)).last?.fragmentId).toBe(
+        book.sections[1]!.fragmentIds[0],
+      ),
+    );
+    history.back();
+    await vi.waitFor(() => {
+      expect(location.hash).toBe(original);
+      expect(
+        controls.outline.querySelector("[aria-current]")?.textContent,
+      ).toBe("Chapitre initial");
+    });
+  });
+
+  it("termine la récupération du feuilletage si la mise à jour est interrompue", async () => {
+    const { entry } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    controls.skim.click();
+    controls.next.click();
+    await vi.waitFor(() =>
+      expect(
+        controls.outline.querySelector("[aria-current]")?.textContent,
+      ).toBe("Chapitre feuilleté"),
+    );
+    reader.dispose();
+
+    const original = storage.readProgress;
+    let unblock = () => {};
+    const waiting = new Promise<void>((resolve) => (unblock = resolve));
+    const read = vi
+      .spyOn(storage, "readProgress")
+      .mockImplementationOnce(async (key, signal) => {
+        await waiting;
+        signal?.throwIfAborted();
+        return original(key, signal);
+      });
+    try {
+      reader = startReader(controls);
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      const updating = reader.prepareUpdate();
+      unblock();
+      const cancel = await updating;
+      cancel();
+      await vi.waitFor(() =>
+        expect(
+          controls.outline.querySelector("[aria-current]")?.textContent,
+        ).toBe("Chapitre initial"),
+      );
+      expect(controls.skim.disabled).toBe(false);
+    } finally {
+      unblock();
+      read.mockRestore();
+    }
   });
 
   it.each(["une saisie", "un renvoi"])(

@@ -129,6 +129,16 @@ interface JournalHead {
   clock: number;
 }
 
+interface DriveProgressReceipt {
+  accountId: string;
+  fingerprint: string;
+  digests: readonly string[];
+}
+
+interface VerifiedDriveProgress extends DriveProgressReceipt {
+  deviceId: string;
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open("blacture-library", 5);
@@ -802,6 +812,7 @@ function clearEditionDriveState(tx: IDBTransaction, keys: readonly string[]) {
       if (!account.result) return;
       const cursors = tx.objectStore(driveProgress);
       cursors.delete([account.result, key]);
+      cursors.delete(driveProgressReceiptKey(account.result, key));
       const restored: RestoredJournals | undefined = devices.result;
       for (const [deviceId, clocks] of restored ?? [])
         cursors.delete([
@@ -955,6 +966,7 @@ export function adoptDriveEdition(
   index: ReadingIndex,
   received: readonly ProgressEvent[],
   signal?: AbortSignal,
+  receipt?: DriveProgressReceipt,
 ) {
   const [workId, editionId] = JSON.parse(previousKey) as [string, string];
   if (
@@ -963,7 +975,15 @@ export function adoptDriveEdition(
     editionId === book.editionId
   )
     throw new Error("Cette édition ne remplace pas la copie locale.");
-  return publishReplacement(previousKey, book, index, received, signal);
+  return publishReplacement(
+    previousKey,
+    book,
+    index,
+    received,
+    signal,
+    undefined,
+    receipt,
+  );
 }
 
 function keepLocalConsultation(
@@ -985,6 +1005,7 @@ function publishReplacement(
   received: readonly ProgressEvent[],
   signal?: AbortSignal,
   source?: ReplacementSource,
+  receipt?: DriveProgressReceipt,
 ) {
   return transact<ReplacementResult>(
     [...editionLocalStores, ...editionDriveStores],
@@ -1029,6 +1050,7 @@ function publishReplacement(
                     previousIndex: archivedIndex.result,
                     entries: otherBooks.result,
                     ...(source?.backup ? { backup: source.backup } : {}),
+                    ...(receipt ? { receipt } : {}),
                   },
                   fail,
                 ),
@@ -1097,6 +1119,7 @@ interface EditionReplacement {
   entries: readonly CatalogEntry[];
   received: readonly ProgressEvent[];
   backup?: BookBackupSnapshot;
+  receipt?: DriveProgressReceipt;
 }
 
 function writeReplacement(
@@ -1110,6 +1133,7 @@ function writeReplacement(
     entries,
     received,
     backup,
+    receipt,
   }: EditionReplacement,
   fail: (error: unknown) => void,
 ): ReplacementResult {
@@ -1136,6 +1160,7 @@ function writeReplacement(
       : progress,
     received,
     previous.events,
+    receipt,
   );
   if (backup?.bookmarks?.length) mergeImportedBookmarks(tx, book, backup, fail);
   tx.objectStore("progress").add(merged, entry.key);
@@ -1158,6 +1183,7 @@ function importReplacementProgress(
   migrated: ProgressState,
   received: readonly ProgressEvent[],
   previous: readonly ProgressEvent[],
+  receipt?: DriveProgressReceipt,
 ) {
   const inherited = inheritedResetChanges(migrated, previous);
   const changes = initialProgressChanges(migrated, index.sections, true).map(
@@ -1184,6 +1210,13 @@ function importReplacementProgress(
     written,
     [],
   );
+  if (receipt)
+    saveDriveProgressReceipt(
+      tx,
+      key,
+      { ...receipt, deviceId: head.deviceId },
+      undefined,
+    );
   return progress;
 }
 
@@ -2627,6 +2660,45 @@ export function readProgressJournal(
   );
 }
 
+function driveProgressReceiptKey(accountId: string, key: string) {
+  return [accountId, key, "received"];
+}
+
+export function readDriveProgressState(
+  accountId: string,
+  key: string,
+  signal?: AbortSignal,
+) {
+  return transact<
+    { deviceId: string; receipt?: VerifiedDriveProgress } | undefined
+  >(
+    ["preferences", journalHeads, driveProgress],
+    "readonly",
+    (tx, capture, fail) => {
+      const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      const head = tx.objectStore(journalHeads).get(key);
+      const received = tx
+        .objectStore(driveProgress)
+        .get(driveProgressReceiptKey(accountId, key));
+      received.onsuccess = () => {
+        if (binding.result !== accountId) {
+          fail(differentDriveAccount());
+          return;
+        }
+        const journal = head.result as JournalHead | undefined;
+        const receipt = received.result as VerifiedDriveProgress | undefined;
+        capture(
+          journal && {
+            deviceId: journal.deviceId,
+            ...(receipt?.deviceId === journal.deviceId ? { receipt } : {}),
+          },
+        );
+      };
+    },
+    signal,
+  );
+}
+
 export function readRestoredProgressJournals(
   key: string,
   signal?: AbortSignal,
@@ -2696,6 +2768,7 @@ function appendRemoteEvents(
     knownRemote.map(({ deviceId, clock }) => JSON.stringify([deviceId, clock])),
   );
   let clock = head.clock;
+  let added = false;
   const store = tx.objectStore(remoteEvents);
   for (const event of received) {
     if (event.deviceId === head.deviceId) {
@@ -2710,24 +2783,92 @@ function appendRemoteEvents(
     if (known.has(identity)) continue;
     known.add(identity);
     store.add(event, [key, event.deviceId, event.clock]);
+    added = true;
   }
   if (clock !== head.clock)
     tx.objectStore(journalHeads).put({ ...head, clock }, key);
+  return added;
 }
 
-export function applyRemoteProgress(
+function saveDriveProgressReceipt(
+  tx: IDBTransaction,
+  key: string,
+  receipt: VerifiedDriveProgress,
+  previous: VerifiedDriveProgress | undefined,
+) {
+  const { accountId, deviceId, fingerprint, digests } = receipt;
+  const received =
+    previous?.deviceId === deviceId && previous.fingerprint === fingerprint
+      ? previous.digests
+      : [];
+  tx.objectStore(driveProgress).put(
+    { ...receipt, digests: [...new Set([...received, ...digests])] },
+    driveProgressReceiptKey(accountId, key),
+  );
+}
+
+function prepareDriveProgressReceipt(
+  tx: IDBTransaction,
+  key: string,
+  receipt: VerifiedDriveProgress,
+) {
+  const binding = tx.objectStore("preferences").get(driveBindingPreference);
+  const previous = tx
+    .objectStore(driveProgress)
+    .get(driveProgressReceiptKey(receipt.accountId, key));
+  return ({ deviceId }: JournalHead) => {
+    if (binding.result !== receipt.accountId) throw differentDriveAccount();
+    if (deviceId !== receipt.deviceId)
+      throw new Error(
+        "Le journal de lecture a été remplacé depuis le début de la réception.",
+      );
+    saveDriveProgressReceipt(tx, key, receipt, previous.result);
+  };
+}
+
+export async function applyRemoteProgress(
   key: string,
   index: ReadingIndex,
   received: readonly ProgressEvent[],
   signal?: AbortSignal,
 ): Promise<ProgressState> {
-  return transact(
-    ["catalog", "progress", journalHeads, journalEvents, remoteEvents],
+  return (await applyRemoteEvents(key, index, received, signal)).state;
+}
+
+export async function applyVerifiedDriveProgress(
+  key: string,
+  index: ReadingIndex,
+  received: readonly ProgressEvent[],
+  receipt: VerifiedDriveProgress,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return (await applyRemoteEvents(key, index, received, signal, receipt)).added;
+}
+
+function applyRemoteEvents(
+  key: string,
+  index: ReadingIndex,
+  received: readonly ProgressEvent[],
+  signal?: AbortSignal,
+  receipt?: VerifiedDriveProgress,
+) {
+  const stores = [
+    "catalog",
+    "progress",
+    journalHeads,
+    journalEvents,
+    remoteEvents,
+  ];
+  if (receipt) stores.push("preferences", driveProgress);
+  return transact<{ state: ProgressState; added: boolean }>(
+    stores,
     "readwrite",
     (tx, capture, fail) => {
       const headRequest = tx.objectStore(journalHeads).get(key);
       const localRequest = readLocalEvents(tx, key);
       const remoteRequest = readRemoteEvents(tx, key);
+      const saveReceipt =
+        receipt && prepareDriveProgressReceipt(tx, key, receipt);
       const catalog = tx.objectStore("catalog");
       const entry = catalog.get(key);
       entry.onsuccess = () => {
@@ -2746,7 +2887,15 @@ export function applyRemoteProgress(
             ...remote,
             ...received,
           ]);
-          appendRemoteEvents(tx, key, head, received, local, remote);
+          const added = appendRemoteEvents(
+            tx,
+            key,
+            head,
+            received,
+            local,
+            remote,
+          );
+          saveReceipt?.(head);
           signal?.throwIfAborted();
           const { status, percent } = summarizeProgress(index, state).book;
           tx.objectStore("progress").put(state, key);
@@ -2757,7 +2906,7 @@ export function applyRemoteProgress(
             },
             key,
           );
-          capture(state);
+          capture({ state, added });
         } catch (error) {
           fail(signal?.aborted ? signal.reason : error);
         }

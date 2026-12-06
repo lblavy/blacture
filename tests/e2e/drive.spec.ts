@@ -35,6 +35,8 @@ Un premier passage de test.
 # Deuxième passage
 
 Un deuxième passage de test.`;
+const readerImage =
+  "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
 const accountId = "synthetic-account";
 const consentMock = `window.google={accounts:{oauth2:{initTokenClient(config){
  if(config.scope!=="https://www.googleapis.com/auth/drive.file"||config.include_granted_scopes){
@@ -66,8 +68,36 @@ const consentMock = `window.google={accounts:{oauth2:{initTokenClient(config){
 type Descriptor = {
   id: string;
   name: string;
-  appProperties: { kind: string; edition?: string };
+  mimeType?: string;
+  parents?: string[];
+  shared?: boolean;
+  appProperties: {
+    blacture?: string;
+    blactureFolder?: string;
+    kind?: string;
+    edition?: string;
+  };
 };
+
+const folderMimeType = "application/vnd.google-apps.folder";
+
+function listedOnDrive(metadata: Descriptor, query: string) {
+  const folder = /key='blactureFolder' and value='([^']+)'/u.exec(query)?.[1];
+  const parent = /'([A-Za-z0-9_-]+)' in parents/u.exec(query)?.[1];
+  const kinds = [...query.matchAll(/key='kind' and value='([^']+)'/gu)].map(
+    (match) => match[1],
+  );
+  const properties = metadata.appProperties;
+  const parents = metadata.parents ?? ["root"];
+  return (
+    (!parent || parents.includes(parent)) &&
+    (folder
+      ? metadata.mimeType === folderMimeType &&
+        properties.blactureFolder === folder
+      : properties.blacture === "1" &&
+        (kinds.length === 0 || kinds.includes(properties.kind)))
+  );
+}
 
 function isReadingBatch(metadata: Descriptor, body: Buffer) {
   return (
@@ -82,9 +112,12 @@ function googleFixture(origin: string) {
   let nextId = 0;
   let expire = false;
   let resourceDownload: Promise<void> | undefined;
+  const movedFiles: string[] = [];
+  const readingDownloads: { context: BrowserContext; id: string }[] = [];
+  const listQueries: { context: BrowserContext; query: string }[] = [];
   const headers = {
     "access-control-allow-origin": origin,
-    "access-control-allow-methods": "GET,POST,PUT,OPTIONS",
+    "access-control-allow-methods": "GET,POST,PUT,PATCH,OPTIONS",
     "access-control-allow-headers":
       "authorization,content-type,content-range,x-upload-content-type,x-upload-content-length",
     "access-control-expose-headers": "Location,Range",
@@ -130,15 +163,63 @@ function googleFixture(origin: string) {
   }
 
   async function respondWithFile(route: Route, url: URL) {
-    const file = files.get(url.pathname.split("/").at(-1) ?? "");
+    const id = url.pathname.split("/").at(-1) ?? "";
+    const file = files.get(id);
     if (!file) return route.fulfill({ headers, status: 404 });
+    if (route.request().method() === "PATCH") {
+      assert.equal(file.metadata.appProperties.blacture, "1");
+      const parent = url.searchParams.get("addParents");
+      assert.ok(
+        parent && files.get(parent)?.metadata.mimeType === folderMimeType,
+      );
+      const previous = file.metadata.parents ?? ["root"];
+      assert.equal(url.searchParams.get("removeParents"), previous.join(","));
+      file.metadata.parents = [parent];
+      movedFiles.push(id);
+    }
     if (url.searchParams.get("alt") !== "media")
       return route.fulfill({ headers, json: describe(file) });
+    if (isReadingBatch(file.metadata, file.body))
+      readingDownloads.push({
+        context: route.request().frame().page().context(),
+        id,
+      });
     if (file.metadata.appProperties.kind === "resource") await resourceDownload;
     return route.fulfill({
       headers,
       body: file.body,
       contentType: "application/octet-stream",
+    });
+  }
+
+  async function folderOrFileList(route: Route, url: URL) {
+    if (route.request().method() === "POST") {
+      const descriptor = route.request().postDataJSON() as Omit<
+        Descriptor,
+        "id"
+      >;
+      assert.equal(descriptor.mimeType, folderMimeType);
+      const metadata = {
+        ...descriptor,
+        id: `synthetic_${++nextId}`,
+        parents: descriptor.parents ?? ["root"],
+        shared: false,
+      };
+      files.set(metadata.id, { metadata, body: Buffer.alloc(0) });
+      return route.fulfill({ headers, json: metadata });
+    }
+    const query = url.searchParams.get("q") ?? "";
+    listQueries.push({
+      context: route.request().frame().page().context(),
+      query,
+    });
+    return route.fulfill({
+      headers,
+      json: {
+        files: [...files.values()]
+          .filter(({ metadata }) => listedOnDrive(metadata, query))
+          .map(describe),
+      },
     });
   }
 
@@ -163,11 +244,7 @@ function googleFixture(origin: string) {
         headers,
         json: { ids: [`synthetic_${++nextId}`] },
       });
-    if (url.pathname === "/drive/v3/files")
-      return route.fulfill({
-        headers,
-        json: { files: [...files.values()].map(describe) },
-      });
+    if (url.pathname === "/drive/v3/files") return folderOrFileList(route, url);
     return respondWithFile(route, url);
   }
   async function attach(context: BrowserContext) {
@@ -185,6 +262,41 @@ function googleFixture(origin: string) {
   }
   return {
     attach,
+    seedOldRootFiles(ids?: readonly string[]) {
+      const moved: string[] = [];
+      for (const { metadata } of files.values()) {
+        if (metadata.appProperties.blacture !== "1") continue;
+        if (ids && !ids.includes(metadata.id)) continue;
+        metadata.parents = ["root"];
+        moved.push(metadata.id);
+      }
+      return moved;
+    },
+    seedUnrelatedFile() {
+      const metadata: Descriptor = {
+        id: "synthetic-unrelated",
+        name: "blacture-progress-unrelated",
+        parents: ["root"],
+        appProperties: {},
+      };
+      files.set(metadata.id, { metadata, body: Buffer.from("Unrelated") });
+      return metadata.id;
+    },
+    storedFiles: () =>
+      [...files.values()].map(({ metadata }) => structuredClone(metadata)),
+    movedFiles,
+    readingBatchIds: () =>
+      [...files.values()]
+        .filter(({ metadata, body }) => isReadingBatch(metadata, body))
+        .map(({ metadata }) => metadata.id),
+    readingDownloads: (context: BrowserContext) =>
+      readingDownloads
+        .filter((entry) => entry.context === context)
+        .map(({ id }) => id),
+    listQueries: (context: BrowserContext) =>
+      listQueries
+        .filter((entry) => entry.context === context)
+        .map(({ query }) => query),
     pauseResourceDownloads() {
       let release!: () => void;
       resourceDownload = new Promise<void>((resolve) => {
@@ -606,6 +718,101 @@ async function withDriveFixture(
   }
 }
 
+async function readerLayout(page: Page) {
+  return page.evaluate(async () => {
+    await new Promise<void>((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => done()));
+    });
+    const toolbar = document.getElementById("reader-toolbar")!;
+    return {
+      headerHeight: document.getElementById("site-header")!.offsetHeight,
+      toolbarRight: toolbar.getBoundingClientRect().right,
+      skimLeft: document.getElementById("reader-skim")!.getBoundingClientRect()
+        .left,
+      passageTop: document
+        .querySelector("#fragment-preview p:nth-of-type(16)")!
+        .getBoundingClientRect().top,
+      scrollY: window.scrollY,
+    };
+  });
+}
+
+test("Chrome keeps the reading position and toolbar still during background Drive checks", async (t) => {
+  await withDriveFixture(async (browser, origin, google) => {
+    for (const width of [320, 1120]) {
+      await t.test(`viewport ${width}px`, async (t) => {
+        const context = await browser.newContext({
+          viewport: { width, height: 640 },
+          hasTouch: width === 320,
+          isMobile: width === 320,
+          serviceWorkers: "block",
+        });
+        t.after(() => context.close());
+        await google.attach(context);
+        const page = await context.newPage();
+        page.setDefaultTimeout(10_000);
+        await page.goto(origin);
+        const title = `Carnet de lecture ${width}`;
+        const text = "Le sentier continue au bord de la rivière.\n\n".repeat(
+          32,
+        );
+        await chooseImport(page, {
+          name: `${title}.md`,
+          mimeType: "text/markdown",
+          buffer: Buffer.from(`# ${title}\n\n${text}`),
+        });
+        await bookOpener(page, title).waitFor();
+        await connect(page);
+        await closeSettings(page);
+        await bookOpener(page, title).click();
+        const passage = page.locator("#fragment-preview p:nth-of-type(16)");
+        await passage.scrollIntoViewIfNeeded();
+        const activity = page.locator("#drive-sync-activity");
+        const indicator = page.locator("#drive-sync-indicator svg");
+        await page.waitForFunction(
+          () => !document.getElementById("drive-sync-activity")?.textContent,
+        );
+
+        const idle = await readerLayout(page);
+        assert.ok(idle.scrollY > 0);
+        let release!: () => void;
+        const reply = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(
+          "https://www.googleapis.com/drive/v3/files?*",
+          async (route) => {
+            await reply;
+            await route.fallback();
+          },
+        );
+        try {
+          await focus(page);
+          await activity
+            .getByText("Synchronisation en cours", { exact: true })
+            .waitFor({ state: "attached" });
+          assert.deepEqual(await readerLayout(page), idle);
+          await indicator.waitFor();
+          const icon = await indicator.boundingBox();
+          const toolbar = await page.locator("#reader-toolbar").boundingBox();
+          assert.ok(icon && toolbar);
+          assert.ok(
+            icon.y >= toolbar.y &&
+              icon.y + icon.height <= toolbar.y + toolbar.height,
+          );
+        } finally {
+          release();
+        }
+        await page.waitForFunction(
+          () => !document.getElementById("drive-sync-activity")?.textContent,
+        );
+        assert.equal(await indicator.isVisible(), false);
+        assert.deepEqual(await readerLayout(page), idle);
+      });
+    }
+  });
+});
+
 test("Chrome starts a manual sync and shows each book before the remaining downloads finish", async () => {
   await withDriveFixture(async (browser, origin, google) => {
     const [receiver, publisher] = await Promise.all([
@@ -629,12 +836,10 @@ test("Chrome starts a manual sync and shows each book before the remaining downl
 
     const first = "Bergerie synthétique";
     const second = "Galerie synthétique";
-    const image =
-      "iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
     await publishing.goto(origin);
     for (const [title, body] of [
       [first, "Un premier texte à recevoir."],
-      [second, `![Image synthétique](data:image/png;base64,${image})`],
+      [second, `![Image synthétique](data:image/png;base64,${readerImage})`],
     ] as const) {
       await chooseImport(publishing, {
         name: `${title}.md`,
@@ -670,7 +875,12 @@ test("Chrome starts a manual sync and shows each book before the remaining downl
       );
       await closeSettings(receiving);
       const activity = receiving.locator("#drive-sync-activity");
-      await activity.getByText(/récupération de l’ouvrage/iu).waitFor();
+      await activity
+        .getByText(/récupération de l’ouvrage/iu)
+        .waitFor({ state: "attached" });
+      await receiving
+        .locator("#drive-sync-indicator .drive-sync-download")
+        .waitFor();
       assert.equal(
         await receiving
           .locator("#notification-list")
@@ -691,13 +901,200 @@ test("Chrome starts a manual sync and shows each book before the remaining downl
     }
     await bookOpener(receiving, second).waitFor();
     await receiving
-      .locator("#drive-sync-activity")
+      .locator("#drive-sync-indicator svg")
       .waitFor({ state: "hidden" });
     const settings = await openDriveSettings(receiving);
     await settings
       .getByRole("button", { name: "Synchroniser maintenant" })
       .and(settings.locator('button:enabled:not([aria-disabled="true"])'))
       .waitFor();
+  });
+});
+
+async function connectedReaderPair(
+  browser: Awaited<ReturnType<typeof launchChrome>>,
+  origin: string,
+  google: ReturnType<typeof googleFixture>,
+) {
+  const first = await browser.newContext({ serviceWorkers: "block" });
+  const second = await browser.newContext({ serviceWorkers: "block" });
+  await Promise.all([google.attach(first), google.attach(second)]);
+  const a = await first.newPage();
+  const b = await second.newPage();
+  a.setDefaultTimeout(10_000);
+  b.setDefaultTimeout(10_000);
+  await a.goto(origin);
+  await chooseImport(a, {
+    name: `${bookTitle}.md`,
+    mimeType: "text/markdown",
+    buffer: Buffer.from(
+      `${markdown}\n\n![Image synthétique](data:image/png;base64,${readerImage})`,
+    ),
+  });
+  await markSectionRead(a);
+  await connect(a);
+  return { a, b, first, second };
+}
+
+test("Chrome organizes existing Drive files only after confirmation and preserves the library on another profile", async () => {
+  await withDriveFixture(async (browser, origin, google) => {
+    const { a, b, second } = await connectedReaderPair(browser, origin, google);
+    const settings = await openDriveSettings(a);
+    const organize = settings.getByRole("button", {
+      name: "Ranger les fichiers existants",
+      exact: true,
+    });
+    assert.equal(await organize.isVisible(), false);
+    await closeSettings(a);
+    const beforeRanging = new Map(
+      google.storedFiles().map((file) => [file.id, file.parents]),
+    );
+    const oldIds = google.seedOldRootFiles();
+    const unrelatedId = google.seedUnrelatedFile();
+    await openDriveSettings(a);
+    await organize.waitFor({ state: "visible" });
+    assert.deepEqual(google.movedFiles, []);
+    const dismissed = a.waitForEvent("dialog").then(async (dialog) => {
+      assert.equal(dialog.type(), "confirm");
+      await dialog.dismiss();
+    });
+    await Promise.all([dismissed, organize.click()]);
+    assert.deepEqual(google.movedFiles, []);
+
+    const accepted = a.waitForEvent("dialog").then((dialog) => dialog.accept());
+    await Promise.all([accepted, organize.click()]);
+    await settings.getByText(/fichiers Blacture déplacés/iu).waitFor();
+    await organize.waitFor({ state: "hidden" });
+    const files = google.storedFiles();
+    const root = files.filter(
+      ({ appProperties }) => appProperties.blactureFolder === "library",
+    );
+    const progress = files.filter(
+      ({ appProperties }) => appProperties.blactureFolder === "progress",
+    );
+    const appFiles = files.filter(
+      ({ appProperties }) => appProperties.blacture === "1",
+    );
+    assert.ok(
+      appFiles.some(({ appProperties }) => appProperties.kind === "resource"),
+    );
+    assert.ok(
+      appFiles.some(({ appProperties }) => appProperties.kind === "edition"),
+    );
+    assert.ok(
+      appFiles.some(({ appProperties }) => appProperties.kind === "progress"),
+    );
+    assert.equal(root.length, 1);
+    assert.equal(progress.length, 1);
+    assert.deepEqual(root[0]!.parents, ["root"]);
+    assert.deepEqual(progress[0]!.parents, [root[0]!.id]);
+    assert.deepEqual([...google.movedFiles].sort(), [...oldIds].sort());
+    for (const id of oldIds) {
+      const file = files.find((item) => item.id === id);
+      assert.ok(file);
+      assert.deepEqual(file.parents, [
+        file.appProperties.kind === "progress" ? progress[0]!.id : root[0]!.id,
+      ]);
+      assert.deepEqual(file.parents, beforeRanging.get(id));
+    }
+    assert.deepEqual(files.find(({ id }) => id === unrelatedId)?.parents, [
+      "root",
+    ]);
+
+    await b.goto(origin);
+    await connect(b);
+    const otherSettings = await openDriveSettings(b);
+    assert.equal(
+      await otherSettings
+        .getByRole("button", {
+          name: "Ranger les fichiers existants",
+        })
+        .isVisible(),
+      false,
+    );
+    await closeSettings(b);
+    await bookOpener(b, bookTitle).click();
+    await openOutline(b);
+    await expectSectionProgress(b, bookTitle, /^Terminé$/u);
+    await second.setOffline(true);
+    await b.waitForFunction(() => !navigator.onLine);
+    await expectSectionProgress(b, "Deuxième passage", /^Non commencé$/u);
+    await markInOutline(b, "Deuxième passage");
+    await b.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+    const previousBatches = new Set(google.readingBatchIds());
+    await second.setOffline(false);
+    await waitForDriveSync(b);
+    const created = google
+      .readingBatchIds()
+      .filter((id) => !previousBatches.has(id));
+    assert.equal(created.length, 1);
+    const after = google.storedFiles();
+    assert.deepEqual(after.find(({ id }) => id === created[0])?.parents, [
+      progress[0]!.id,
+    ]);
+    assert.deepEqual(
+      after
+        .filter(({ appProperties }) => appProperties.blactureFolder)
+        .map(({ id }) => id),
+      [root[0]!.id, progress[0]!.id],
+    );
+  });
+});
+
+test("Chrome reconnects without downloading unchanged reading batches or listing image resources", async () => {
+  await withDriveFixture(async (browser, origin, google) => {
+    const { a, b, first, second } = await connectedReaderPair(
+      browser,
+      origin,
+      google,
+    );
+    await b.goto(origin);
+    await connect(b);
+    assert.ok(google.readingBatchIds().length > 0);
+    await b.reload();
+    const resume = await waitForResumeAction(b);
+    const priorDownloads = google.readingDownloads(second).length;
+    const priorQueries = google.listQueries(second).length;
+    await resume.click();
+    await waitForDriveSync(b);
+    assert.deepEqual(google.readingDownloads(second).slice(priorDownloads), []);
+    const queries = google
+      .listQueries(second)
+      .slice(priorQueries)
+      .filter(
+        (query) =>
+          query.includes("key='blacture'") &&
+          !query.includes("'root' in parents"),
+      );
+    assert.ok(queries.length > 0);
+    for (const query of queries) {
+      assert.match(query, /key='kind' and value='(?:edition|progress)'/u);
+      assert.doesNotMatch(query, /key='kind' and value='resource'/u);
+    }
+
+    const oldBatches = new Set(google.readingBatchIds());
+    await focus(a);
+    await first.setOffline(true);
+    await a.waitForFunction(() => !navigator.onLine);
+    await markSectionRead(a, true);
+    await first.setOffline(false);
+    await waitForDriveSync(a);
+    const newBatches = google
+      .readingBatchIds()
+      .filter((id) => !oldBatches.has(id));
+    assert.equal(newBatches.length, 1);
+    assert.deepEqual(google.seedOldRootFiles(newBatches), newBatches);
+
+    const beforeNewBatch = google.readingDownloads(second).length;
+    await closeSettings(b);
+    await focus(b);
+    await recentBook(b, bookTitle)
+      .getByText("Terminé", { exact: true })
+      .waitFor();
+    assert.deepEqual(
+      google.readingDownloads(second).slice(beforeNewBatch),
+      newBatches,
+    );
   });
 });
 

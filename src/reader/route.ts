@@ -36,6 +36,27 @@ export function readerHash(route: ReaderRoute): string {
   return routePrefix + parameters.toString();
 }
 
+export function readerHistoryState(
+  route: ReaderRoute | undefined,
+  points: ReturnPoint[],
+  skimmingBook: string | undefined,
+) {
+  if (!route) return null;
+  return {
+    blactureReturn: { book: route.book, points },
+    ...(skimmingBook === route.book ? { blactureSkim: route.book } : {}),
+  };
+}
+
+export function isSkimmedEntry(state: unknown, book: string) {
+  return (
+    state !== null &&
+    typeof state === "object" &&
+    "blactureSkim" in state &&
+    state.blactureSkim === book
+  );
+}
+
 export function readReturnTrail(state: unknown, book: string): ReturnPoint[] {
   if (!state || typeof state !== "object" || !("blactureReturn" in state))
     return [];

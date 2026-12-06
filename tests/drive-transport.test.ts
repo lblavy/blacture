@@ -10,6 +10,7 @@ const authorization = {
 const bytes = new TextEncoder().encode("Données fictives.");
 const digest = await sha256(bytes);
 const path = "https://www.googleapis.com/upload/drive/v3/files?upload_id=test";
+const folderMime = "application/vnd.google-apps.folder";
 const edition = {
   id: "object_1",
   kind: "edition",
@@ -29,6 +30,24 @@ function metadata(
     id: file,
     size: String(size),
     appProperties: { blacture: "1", kind, digest: content },
+  };
+}
+
+function folder(role: "library" | "progress", id = `folder_${role}`) {
+  return {
+    id,
+    mimeType: folderMime,
+    shared: false,
+    appProperties: { blactureFolder: role },
+  };
+}
+
+function withFolders(http: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const query = new URL(String(input)).searchParams.get("q");
+    if (!query?.includes("key='blactureFolder'")) return http(input, init);
+    const role = query.includes("value='progress'") ? "progress" : "library";
+    return Promise.resolve(Response.json({ files: [folder(role)] }));
   };
 }
 
@@ -57,6 +76,230 @@ it("identifie le compte et recherche les fichiers de l’application sur toutes 
   expect(new Headers(options?.headers).get("Authorization")).toBe(
     "Bearer test-token",
   );
+});
+
+it("filtre les objets demandés côté Google et exclut le reste", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ files: [metadata()] }));
+  const drive = createDriveTransport(http);
+  expect(
+    await drive.list(authorization, { kinds: ["progress", "edition"] }),
+  ).toMatchObject([{ kind: "progress" }]);
+  const query = new URL(String(http.mock.calls[0]?.[0])).searchParams.get("q");
+  expect(query).toContain(
+    "and (appProperties has { key='kind' and value='progress' } or appProperties has { key='kind' and value='edition' })",
+  );
+  expect(query).not.toContain("blactureFolder");
+});
+
+it("sonde la racine avec un seul identifiant et tolère une page intermédiaire vide", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ files: [], nextPageToken: "next" }))
+    .mockResolvedValueOnce(
+      Response.json({ files: [{ id: "file_1" }], nextPageToken: "unused" }),
+    )
+    .mockResolvedValueOnce(Response.json({ files: [] }));
+  const drive = createDriveTransport(http);
+  expect(await drive.hasRootFiles(authorization)).toBe(true);
+  expect(await drive.hasRootFiles(authorization)).toBe(false);
+  const queries = http.mock.calls.map(
+    ([url]) => new URL(String(url)).searchParams,
+  );
+  expect(queries.map((params) => params.get("pageToken"))).toEqual([
+    null,
+    "next",
+    null,
+  ]);
+  for (const params of queries) {
+    expect(params.get("q")).toContain("'root' in parents");
+    expect(params.get("q")).toContain("key='blacture'");
+    expect(params.get("pageSize")).toBe("1");
+    expect(params.get("fields")).toBe(
+      "nextPageToken,incompleteSearch,files(id)",
+    );
+  }
+});
+
+it("crée les dossiers réservés et range les nouveaux fichiers sous le bon parent", async () => {
+  const uploadResponse = () =>
+    new Response(null, { headers: { Location: path } });
+  const http = vi.fn<typeof fetch>();
+  const folders = new Map<string, ReturnType<typeof folder>>();
+  const placements: string[][] = [];
+  const expectedPlacement = {
+    library: { name: "Blacture", parents: undefined, searchParent: "root" },
+    progress: {
+      name: "Progression",
+      parents: ["folder_library"],
+      searchParent: "folder_library",
+    },
+  };
+  http.mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/upload/drive/v3/files") {
+      placements.push(JSON.parse(String(init?.body)).parents);
+      return uploadResponse();
+    }
+    if (init?.method === "POST") {
+      const { name, mimeType, parents, appProperties } = JSON.parse(
+        String(init.body),
+      );
+      expect(mimeType).toBe(folderMime);
+      const role = appProperties.blactureFolder as "library" | "progress";
+      expect(name).toBe(expectedPlacement[role].name);
+      expect(parents).toEqual(expectedPlacement[role].parents);
+      expect(appProperties.blacture).toBeUndefined();
+      const entry = folder(role);
+      folders.set(role, entry);
+      return Response.json(entry);
+    }
+    const query = url.searchParams.get("q") ?? "";
+    const role = query.includes("value='progress'") ? "progress" : "library";
+    expect(query).toContain(
+      `'${expectedPlacement[role].searchParent}' in parents`,
+    );
+    const match = folders.get(role);
+    return Response.json({ files: match ? [match] : [] });
+  });
+  const drive = createDriveTransport(http);
+  await drive.startUpload(authorization, edition);
+  const progress = {
+    id: "batch_1",
+    digest,
+    size: bytes.length,
+    kind: "progress",
+  } as const;
+  await drive.startUpload(authorization, progress);
+  await drive.startUpload(authorization, progress);
+  expect(placements).toEqual([
+    ["folder_library"],
+    ["folder_progress"],
+    ["folder_progress"],
+  ]);
+  expect(
+    http.mock.calls.filter(([, init]) => init?.method === "POST"),
+  ).toHaveLength(5);
+  expect(
+    http.mock.calls.filter(([, init]) => init?.method !== "POST"),
+  ).toHaveLength(4);
+});
+
+it("reprend le rangement après une interruption sans déplacer deux fois le même objet", async () => {
+  let resourceParent = "root_id";
+  let progressParent = "root_id";
+  let failProgressOnce = true;
+  const resource = metadata("image_1", digest, bytes.length, "resource");
+  const progress = metadata("batch_1");
+  const moves: [string, string | null, string | null][] = [];
+  const http: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (init?.method === "PATCH") {
+      const id = url.pathname.split("/").at(-1)!;
+      const parent = url.searchParams.get("addParents");
+      moves.push([id, parent, url.searchParams.get("removeParents")]);
+      if (id === "image_1") {
+        resourceParent = parent!;
+        return Response.json({ ...resource, parents: [resourceParent] });
+      }
+      if (failProgressOnce) {
+        failProgressOnce = false;
+        return new Response(null, { status: 503 });
+      }
+      progressParent = parent!;
+      return Response.json({ ...progress, parents: [progressParent] });
+    }
+    expect(url.searchParams.get("q")).toContain("'root' in parents");
+    expect(url.searchParams.get("q")).toContain("key='blacture'");
+    return Response.json({
+      files: [
+        ...(resourceParent === "root_id"
+          ? [{ ...resource, parents: [resourceParent] }]
+          : []),
+        ...(progressParent === "root_id"
+          ? [{ ...progress, parents: [progressParent] }]
+          : []),
+      ],
+    });
+  };
+  const drive = createDriveTransport(withFolders(http));
+  await expect(drive.organizeFiles(authorization)).rejects.toThrow(/503/u);
+  await expect(drive.organizeFiles(authorization)).resolves.toBe(1);
+  await expect(drive.organizeFiles(authorization)).resolves.toBe(0);
+  expect(moves).toEqual([
+    ["image_1", "folder_library", "root_id"],
+    ["batch_1", "folder_progress", "root_id"],
+    ["batch_1", "folder_progress", "root_id"],
+  ]);
+});
+
+it("refuse un dossier applicatif partagé avant tout envoi", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ files: [{ ...folder("library"), shared: true }] }),
+    );
+  await expect(
+    createDriveTransport(http).startUpload(authorization, edition),
+  ).rejects.toThrow(/partagé/u);
+  expect(http).toHaveBeenCalledOnce();
+});
+
+it("choisit le même plus ancien dossier privé même si la liste est désordonnée", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        files: [
+          {
+            ...folder("library", "folder_z"),
+            createdTime: "2026-12-01T10:00:00Z",
+          },
+          {
+            ...folder("library", "folder_shared"),
+            shared: true,
+            createdTime: "2026-11-30T10:00:00Z",
+          },
+          {
+            ...folder("library", "folder_b"),
+            createdTime: "2026-12-01T10:00:00Z",
+          },
+          {
+            ...folder("library", "folder_a"),
+            createdTime: "2026-12-02T10:00:00Z",
+          },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { headers: { Location: path } }));
+  await createDriveTransport(http).startUpload(authorization, edition);
+  expect(JSON.parse(String(http.mock.calls[1]?.[1]?.body)).parents).toEqual([
+    "folder_b",
+  ]);
+});
+
+it("revalide le dossier disparu et utilise son successeur sans publier à la racine", async () => {
+  const http = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({ files: [folder("library", "folder_gone")] }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(
+      Response.json({ files: [folder("library", "folder_next")] }),
+    )
+    .mockResolvedValueOnce(new Response(null, { headers: { Location: path } }));
+  const transfer = await createDriveTransport(http).startUpload(
+    authorization,
+    edition,
+  );
+  expect(transfer.file.id).toBe(edition.id);
+  expect(
+    http.mock.calls
+      .filter(([, options]) => options?.method === "POST")
+      .map(([, options]) => JSON.parse(String(options?.body)).parents),
+  ).toEqual([["folder_gone"], ["folder_next"]]);
 });
 
 it("contrôle la taille et l’empreinte des téléchargements", async () => {
@@ -203,7 +446,7 @@ it("transmet la lignée de la révision et contrôle les métadonnées finales",
       }),
     )
     .mockResolvedValueOnce(Response.json({ ...remote, appProperties }));
-  const drive = createDriveTransport(http);
+  const drive = createDriveTransport(withFolders(http));
   expect(await drive.metadata(authorization, edition.id)).toEqual(revision);
   const transfer = await drive.startUpload(authorization, revision);
   expect(
@@ -290,7 +533,7 @@ it("réserve un identifiant puis traite les accusés de réception d’un transf
     .mockResolvedValueOnce(
       Response.json(metadata("object_1", content, buffer.length, "resource")),
     );
-  const drive = createDriveTransport(http);
+  const drive = createDriveTransport(withFolders(http));
   const id = await drive.reserveId(authorization);
   const transfer = await drive.startUpload(authorization, {
     id,
@@ -330,7 +573,7 @@ it("reprend à la position confirmée et refuse une destination ou un accusé in
       new Response(null, { status: 308, headers: { Range: "bytes=0-99999" } }),
     )
     .mockResolvedValueOnce(new Response(null, { status: 401 }));
-  const drive = createDriveTransport(http);
+  const drive = createDriveTransport(withFolders(http));
   await expect(drive.startUpload(authorization, file)).rejects.toThrow(
     /adresse/iu,
   );

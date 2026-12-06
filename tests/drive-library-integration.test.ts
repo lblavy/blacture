@@ -43,6 +43,7 @@ import {
 } from "../src/sync/drive-library";
 import { createDriveTransport } from "../src/sync/drive-transport";
 import { encodeEditionPackage } from "../src/sync/edition-package";
+import { fingerprintProgressIndex } from "../src/sync/progress-batches";
 
 const png =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAAFUlEQVR4nGPQja9FQ89O9KAhhlFFAIjAnJFx1hCGAAAAAElFTkSuQmCC";
@@ -100,6 +101,7 @@ interface FixtureDescriptor {
   id: string;
   name: string;
   size: string;
+  parents?: string[];
   appProperties: {
     blacture: string;
     kind: string;
@@ -116,6 +118,15 @@ interface StoredFile {
   body: Uint8Array<ArrayBuffer>;
 }
 
+interface FixtureFolder {
+  id: string;
+  name: string;
+  mimeType: string;
+  parents?: string[];
+  shared: boolean;
+  appProperties: { blactureFolder: string };
+}
+
 function requestAccount(init: RequestInit | undefined) {
   const authorization = new Headers(init?.headers).get("Authorization");
   if (authorization === `Bearer ${tokens.other.token}`)
@@ -129,6 +140,7 @@ function requestAccount(init: RequestInit | undefined) {
 
 function fixtureDrive() {
   const files = new Map<string, StoredFile>();
+  const folders = new Map<string, { account: string; folder: FixtureFolder }>();
   const pending = new Map<string, Omit<StoredFile, "body">>();
   const faults = {
     loseProgressAcknowledgment: false,
@@ -143,6 +155,8 @@ function fixtureDrive() {
     reservations: 0,
     publications: [] as string[],
     editionDownloads: 0,
+    progressDownloads: 0,
+    listings: [] as { resources: number; total: number }[],
   };
 
   function beginUpload(account: string, init: RequestInit | undefined) {
@@ -261,11 +275,68 @@ function fixtureDrive() {
   }
 
   function countDownload(kind: string, body: Uint8Array) {
+    if (kind === "progress") counters.progressDownloads++;
     if (kind !== "edition") return;
     counters.editionDownloads++;
     if (!faults.corruptNextEditionDownload) return;
     faults.corruptNextEditionDownload = false;
     body[0] = 0;
+  }
+
+  function listFiles(account: string, url: URL) {
+    const query = url.searchParams.get("q") ?? "";
+    const kinds = [...query.matchAll(/key='kind' and value='([^']+)'/gu)].map(
+      ([, kind]) => kind,
+    );
+    const candidates = [...files.values()]
+      .reverse()
+      .filter(
+        ({ account: owner, descriptor }) =>
+          owner === account &&
+          (!kinds.length || kinds.includes(descriptor.appProperties.kind)),
+      );
+    const offset = Number(url.searchParams.get("pageToken") ?? 0);
+    const limit = Number(url.searchParams.get("pageSize") ?? 100);
+    const page = candidates.slice(offset, offset + limit);
+    counters.listings.push({
+      resources: page.filter(
+        ({ descriptor }) => descriptor.appProperties.kind === "resource",
+      ).length,
+      total: page.length,
+    });
+    return Response.json({
+      files: page.map((file) => advertisedFile(file).descriptor),
+      ...(offset + limit < candidates.length
+        ? { nextPageToken: String(offset + limit) }
+        : {}),
+    });
+  }
+
+  function folderRequest(account: string, url: URL, init?: RequestInit) {
+    if (init?.method === "POST") {
+      const metadata = JSON.parse(String(init.body)) as Omit<
+        FixtureFolder,
+        "id" | "shared"
+      >;
+      const id = `fixture-folder-${folders.size + 1}`;
+      const folder = { ...metadata, id, shared: false };
+      folders.set(id, { account, folder });
+      return Response.json(folder);
+    }
+    const query = url.searchParams.get("q") ?? "";
+    const role = /key='blactureFolder' and value='([^']+)'/u.exec(query)?.[1];
+    if (!role) return listFiles(account, url);
+    const parent = /'([^']+)' in parents/u.exec(query)?.[1];
+    return Response.json({
+      files: [...folders.values()]
+        .filter(
+          ({ account: owner, folder }) =>
+            owner === account &&
+            folder.appProperties.blactureFolder === role &&
+            (folder.parents?.[0] ?? "root") === parent,
+        )
+        .map(({ folder }) => folder),
+    });
   }
 
   function readBodyPrefix(body: Uint8Array<ArrayBuffer>, range: string) {
@@ -291,12 +362,7 @@ function fixtureDrive() {
           ids: [`fixture-file-${++counters.reservations}`],
         });
       case resourcePath:
-        return Response.json({
-          files: [...files.values()]
-            .reverse()
-            .filter((file) => file.account === account)
-            .map((file) => advertisedFile(file).descriptor),
-        });
+        return folderRequest(account, url, init);
       case uploadPath: {
         const id = url.searchParams.get("upload_id");
         return id
@@ -334,11 +400,36 @@ function fixtureDrive() {
     });
   }
 
+  function addObject(
+    kind: "progress" | "resource",
+    contents: string,
+    edition?: string,
+  ) {
+    const id = `fixture-file-${++counters.reservations}`;
+    const body = new TextEncoder().encode(contents);
+    files.set(id, {
+      account: primaryAccount,
+      body,
+      descriptor: {
+        id,
+        name: `Objet synthétique ${id}`,
+        size: String(body.byteLength),
+        appProperties: {
+          blacture: "1",
+          kind,
+          digest: createHash("sha256").update(body).digest("hex"),
+          ...(edition ? { edition } : {}),
+        },
+      },
+    });
+  }
+
   return {
     createLibrary: () => createDriveLibrary(createDriveTransport(http)),
     http,
     counters,
     faults,
+    addObject,
     addSharedDeletion,
     addEditionVariant(book: ImportedBook, name = book.title) {
       const id = `fixture-file-${++counters.reservations}`;
@@ -749,6 +840,114 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
       )!;
       expect(summary.sections[section.id]?.status).toBe("complete");
     }
+  });
+
+  it("ne reliste pas les images et ne reçoit que les nouveaux lots après relance", async () => {
+    const fixture = fixtureDrive();
+    const publisher = fixture.createLibrary();
+    const publishing = await publisher.connect(tokens.primary);
+    const book = await saveEdition(await importMarkdown(manuscript));
+    expect(
+      (await publisher.synchronizeAll(publishing)).failure,
+    ).toBeUndefined();
+
+    const { index, manifest } = await indexFor(book.key);
+    const fingerprint = await fingerprintProgressIndex(index);
+    const scope = createHash("sha256").update(book.key).digest("hex");
+    const deviceId = "fixture-reading-device";
+    const unitFor = (title: string) => {
+      const section = manifest.sections.find((entry) => entry.title === title)!;
+      return index.fragments[section.fragmentIds[0]!]![0]!.id;
+    };
+    const addBatch = (clock: number, unitId: string) =>
+      fixture.addObject(
+        "progress",
+        JSON.stringify({
+          schemaVersion: 1,
+          editionKey: book.key,
+          indexFingerprint: fingerprint,
+          deviceId,
+          events: [
+            {
+              kind: "observe",
+              clock,
+              deviceId,
+              samples: [
+                {
+                  unitId,
+                  elapsedMs: READING_TIME_MS,
+                  coverage: FULL_COVERAGE,
+                },
+              ],
+            },
+          ],
+        }),
+        scope,
+      );
+    for (let count = 0; count < 2_000; count++) {
+      fixture.addObject("resource", `image synthétique ${count}`);
+    }
+    for (let clock = 1; clock <= 210; clock++) {
+      addBatch(clock, unitFor("Chapitre 30"));
+    }
+
+    useReplica(new IDBFactory());
+    const receiver = fixture.createLibrary();
+    const receiving = await receiver.connect(tokens.primary);
+    expect((await receiver.synchronizeAll(receiving)).failure).toBeUndefined();
+    expect(
+      (await readProgress(book.key)).observations[unitFor("Chapitre 30")],
+    ).toMatchObject({ elapsedMs: READING_TIME_MS });
+
+    const restarted = fixture.createLibrary();
+    const afterRestart = await restarted.connect(tokens.renewed);
+    fixture.counters.progressDownloads = 0;
+    fixture.counters.listings.length = 0;
+    const localChanged = vi.fn();
+    const unchanged = await restarted.synchronizeAll(afterRestart, {
+      localChanged,
+    });
+    expect(fixture.counters.progressDownloads).toBe(0);
+    expect(unchanged).toEqual({ changed: false, conflicts: 0 });
+    expect(localChanged).not.toHaveBeenCalled();
+    expect(fixture.counters.listings).toEqual([
+      { resources: 0, total: 100 },
+      { resources: 0, total: 100 },
+      { resources: 0, total: 11 },
+    ]);
+
+    addBatch(211, unitFor("Chapitre 35"));
+    fixture.faults.corruptProgress = true;
+    const failed = await restarted.synchronizeAll(afterRestart);
+    expect(failed.failure).toBeInstanceOf(Error);
+    expect(
+      (await readProgress(book.key)).observations[unitFor("Chapitre 35")],
+    ).toBeUndefined();
+    expect(fixture.counters.progressDownloads).toBe(1);
+
+    fixture.faults.corruptProgress = false;
+    expect(
+      (await restarted.synchronizeAll(afterRestart, { localChanged })).changed,
+    ).toBe(true);
+    expect(fixture.counters.progressDownloads).toBe(2);
+    expect(localChanged).toHaveBeenCalledOnce();
+    expect(
+      (await readProgress(book.key)).observations[unitFor("Chapitre 35")],
+    ).toMatchObject({ elapsedMs: READING_TIME_MS });
+    expect(
+      (await restarted.synchronizeAll(afterRestart)).failure,
+    ).toBeUndefined();
+    expect(fixture.counters.progressDownloads).toBe(2);
+
+    await removeLocalEdition(book.key);
+    expect(await listBooks()).toEqual([]);
+    expect(
+      (await restarted.synchronizeAll(afterRestart)).failure,
+    ).toBeUndefined();
+    expect(fixture.counters.progressDownloads).toBe(2 + 211);
+    expect(
+      (await readProgress(book.key)).observations[unitFor("Chapitre 35")],
+    ).toMatchObject({ elapsedMs: READING_TIME_MS });
   });
 
   it.each([false, true])(

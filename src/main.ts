@@ -32,6 +32,7 @@ function showSettings() {
     settingsOpened = true;
   }
   settingsDialog.showModal();
+  drive?.refreshOrganization();
 }
 element("library-settings").addEventListener("click", showSettings);
 
@@ -194,6 +195,7 @@ const reader = startReader(
       next: element<HTMLButtonElement>("reader-search-next"),
       close: element<HTMLButtonElement>("reader-search-close"),
     },
+    skim: element<HTMLButtonElement>("reader-skim"),
   },
   catalog.refresh,
   (consulted) => {
@@ -228,8 +230,10 @@ if (import.meta.env.PROD) {
     const clientId = driveClient;
     const panel = element<HTMLDetailsElement>("drive-panel");
     const progressResume = element<HTMLButtonElement>("drive-progress-resume");
+    const activityIndicator = element("drive-sync-indicator");
     const activityStatus = element("drive-sync-activity");
     panel.hidden = false;
+    activityIndicator.hidden = false;
     function openDriveSettings() {
       panel.open = true;
       showSettings();
@@ -291,6 +295,9 @@ if (import.meta.env.PROD) {
             publishDriveNotice,
             (activity) => {
               const label = activity ? driveSyncActivityLabels[activity] : "";
+              if (activity) activityIndicator.dataset.activity = activity;
+              else delete activityIndicator.dataset.activity;
+              activityIndicator.title = label;
               if (activityStatus.textContent !== label)
                 activityStatus.textContent = label;
             },

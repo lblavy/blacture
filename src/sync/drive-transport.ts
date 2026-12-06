@@ -3,7 +3,12 @@ import { sha256 } from "../import/identity";
 const drive = "https://www.googleapis.com/drive/v3";
 const upload = "https://www.googleapis.com/upload/drive/v3/files";
 const marker = "1";
-const fileFields = "id,name,size,trashed,appProperties";
+const fileFields = "id,name,size,trashed,appProperties,parents";
+const ownedFiles = "trashed = false and 'me' in owners";
+const folderMime = "application/vnd.google-apps.folder";
+const folderFields = "id,mimeType,shared,trashed,appProperties,createdTime";
+const folderNames = { library: "Blacture", progress: "Progression" } as const;
+const moveConcurrency = 4;
 const binary = "application/octet-stream";
 const chunkSize = 8 * 1024 * 1024;
 const editionHeaderBytes = 16 * 1024;
@@ -27,7 +32,15 @@ export interface DriveFile {
   predecessorHash?: string;
   sourceHash?: string;
   title?: string;
+  parents?: string[];
 }
+
+interface DriveListOptions {
+  kinds?: readonly DriveFile["kind"][];
+  rootOnly?: boolean;
+}
+
+type FolderRole = keyof typeof folderNames;
 
 export interface DriveUpload {
   file: DriveFile;
@@ -43,6 +56,15 @@ export class DriveHttpError extends Error {
     super(`Google Drive a retourné le statut HTTP ${status}.`);
     this.name = "DriveHttpError";
     this.status = status;
+  }
+}
+
+export class DriveSharedFolderError extends Error {
+  constructor() {
+    super(
+      "Le dossier Blacture est partagé. Les envois et le rangement sont suspendus.",
+    );
+    this.name = "DriveSharedFolderError";
   }
 }
 
@@ -115,7 +137,7 @@ function fileSize(kind: DriveFile["kind"], size: number) {
 }
 
 function parseFile(value: unknown): DriveFile {
-  const { id, name, size, trashed, appProperties } = record(value);
+  const { id, name, size, trashed, appProperties, parents } = record(value);
   if (trashed === true)
     throw new Error(
       "Le fichier Blacture a été placé dans la corbeille Google Drive.",
@@ -127,12 +149,62 @@ function parseFile(value: unknown): DriveFile {
     !/^\d+$/.test(size)
   )
     throw new Error("Métadonnées de fichier Drive invalides.");
-  return driveFile(id, properties.kind, properties.digest, Number(size), {
+  const file = driveFile(id, properties.kind, properties.digest, Number(size), {
     editionHash: properties.edition,
     predecessorHash: properties.predecessor,
     sourceHash: properties.source,
     title: name,
   });
+  if (parents !== undefined) {
+    if (!Array.isArray(parents) || parents.length > 1)
+      throw new Error("Dossier parent Google Drive invalide.");
+    file.parents = parents.map(driveId);
+  }
+  return file;
+}
+
+function propertyQuery(key: string, value: string) {
+  return `appProperties has { key='${key}' and value='${value}' }`;
+}
+
+function listQuery({ kinds, rootOnly }: DriveListOptions) {
+  const clauses = [ownedFiles, propertyQuery("blacture", marker)];
+  if (rootOnly) clauses.push("'root' in parents");
+  if (kinds?.length)
+    clauses.push(
+      `(${kinds.map((kind) => propertyQuery("kind", kind)).join(" or ")})`,
+    );
+  return clauses.join(" and ");
+}
+
+function parseFolder(value: unknown, role: FolderRole) {
+  const { id, mimeType, shared, trashed, appProperties, createdTime } =
+    record(value);
+  if (
+    mimeType !== folderMime ||
+    trashed === true ||
+    record(appProperties).blactureFolder !== role
+  )
+    throw new Error("Dossier Blacture invalide.");
+  if (typeof shared !== "boolean")
+    throw new Error("Le partage du dossier Blacture n’a pas pu être vérifié.");
+  return {
+    id: driveId(id),
+    shared,
+    createdTime: typeof createdTime === "string" ? createdTime : "",
+  };
+}
+
+function confirmMove(expected: DriveFile, moved: DriveFile, parent: string) {
+  if (
+    moved.id !== expected.id ||
+    moved.kind !== expected.kind ||
+    moved.digest !== expected.digest ||
+    moved.size !== expected.size ||
+    moved.editionHash !== expected.editionHash ||
+    !moved.parents?.includes(parent)
+  )
+    throw new Error("Le déplacement du fichier Blacture n’a pas été confirmé.");
 }
 
 function uploadAddress(location: string | null) {
@@ -229,6 +301,11 @@ async function readUploadState(
 }
 
 export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
+  const requestedFolders = new WeakMap<
+    DriveAuthorization,
+    Map<string, Promise<string>>
+  >();
+
   async function request(
     auth: DriveAuthorization,
     url: string,
@@ -252,29 +329,225 @@ export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
     return response;
   }
 
-  async function list(auth: DriveAuthorization) {
+  async function* listPages(
+    auth: DriveAuthorization,
+    query: string,
+    fields: string,
+    pageSize = "100",
+  ) {
     const params = new URLSearchParams({
-      q: `trashed = false and 'me' in owners and appProperties has { key='blacture' and value='${marker}' }`,
+      q: query,
       spaces: "drive",
-      fields: `nextPageToken,incompleteSearch,files(${fileFields})`,
+      fields: `nextPageToken,incompleteSearch,files(${fields})`,
       orderBy: "modifiedTime desc,name",
-      pageSize: "100",
+      pageSize,
     });
-    const files: DriveFile[] = [];
     const visited = new Set<string>();
     for (;;) {
       const response = await request(auth, `${drive}/files?${params}`);
       const page = record(await response.json());
       if (page.incompleteSearch || !Array.isArray(page.files))
         throw new Error("La recherche Google Drive est incomplète.");
-      for (const file of page.files) files.push(parseFile(file));
+      yield page.files as unknown[];
       const next = page.nextPageToken;
-      if (next === undefined) return files;
+      if (next === undefined) return;
       if (typeof next !== "string" || !next || visited.has(next))
         throw new Error("Pagination Google Drive invalide.");
       visited.add(next);
       params.set("pageToken", next);
     }
+  }
+
+  async function collectFiles<File>(
+    auth: DriveAuthorization,
+    query: string,
+    fields: string,
+    parse: (value: unknown) => File,
+  ) {
+    const files: File[] = [];
+    for await (const page of listPages(auth, query, fields))
+      files.push(...page.map(parse));
+    return files;
+  }
+
+  async function list(
+    auth: DriveAuthorization,
+    options: DriveListOptions = {},
+  ) {
+    if (options.kinds?.length === 0) return [];
+    return collectFiles(auth, listQuery(options), fileFields, parseFile);
+  }
+
+  async function hasRootFiles(auth: DriveAuthorization) {
+    const pages = listPages(auth, listQuery({ rootOnly: true }), "id", "1");
+    for await (const page of pages) {
+      if (!page.length) continue;
+      driveId(record(page[0]).id);
+      return true;
+    }
+    return false;
+  }
+
+  async function findFolder(
+    auth: DriveAuthorization,
+    role: FolderRole,
+    parent?: string,
+  ) {
+    const query = [
+      ownedFiles,
+      `mimeType = '${folderMime}'`,
+      `'${parent ?? "root"}' in parents`,
+      propertyQuery("blactureFolder", role),
+    ].join(" and ");
+    const candidates = await collectFiles(auth, query, folderFields, (value) =>
+      parseFolder(value, role),
+    );
+    const unshared = candidates.filter(({ shared }) => !shared);
+    if (candidates.length && !unshared.length)
+      throw new DriveSharedFolderError();
+    unshared.sort(
+      (left, right) =>
+        left.createdTime.localeCompare(right.createdTime) ||
+        left.id.localeCompare(right.id),
+    );
+    return unshared[0]?.id;
+  }
+
+  async function ensureFolder(
+    auth: DriveAuthorization,
+    role: FolderRole,
+    parent?: string,
+  ) {
+    const existing = await findFolder(auth, role, parent);
+    if (existing) return existing;
+    const response = await request(
+      auth,
+      `${drive}/files?fields=${folderFields}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: folderNames[role],
+          mimeType: folderMime,
+          ...(parent ? { parents: [parent] } : {}),
+          appProperties: { blactureFolder: role },
+        }),
+      },
+    );
+    const created = parseFolder(await response.json(), role);
+    if (created.shared) throw new DriveSharedFolderError();
+    // Two devices can both create the same folder before they see each other.
+    return (await findFolder(auth, role, parent)) ?? created.id;
+  }
+
+  function getFolder(
+    auth: DriveAuthorization,
+    role: FolderRole,
+    parent?: string,
+  ) {
+    let folders = requestedFolders.get(auth);
+    if (!folders) {
+      folders = new Map();
+      requestedFolders.set(auth, folders);
+    }
+    const key = `${role}:${parent ?? "root"}`;
+    const cached = folders.get(key);
+    if (cached) return cached;
+    const pending = ensureFolder(auth, role, parent).catch((error: unknown) => {
+      folders.delete(key);
+      throw error;
+    });
+    folders.set(key, pending);
+    return pending;
+  }
+
+  async function parentFor(auth: DriveAuthorization, kind: DriveFile["kind"]) {
+    const library = await getFolder(auth, "library");
+    return kind === "progress" ? getFolder(auth, "progress", library) : library;
+  }
+
+  async function moveFile(
+    auth: DriveAuthorization,
+    file: DriveFile,
+    parent: string,
+  ) {
+    if (!file.parents?.length)
+      throw new Error(
+        "Impossible de vérifier l’emplacement actuel du fichier Blacture.",
+      );
+    const params = new URLSearchParams({
+      fields: fileFields,
+      addParents: parent,
+      removeParents: file.parents.join(","),
+    });
+    const response = await request(
+      auth,
+      `${drive}/files/${file.id}?${params}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      },
+    );
+    confirmMove(file, parseFile(await response.json()), parent);
+  }
+
+  async function organizeFiles(auth: DriveAuthorization) {
+    const existing = await list(auth, { rootOnly: true });
+    if (!existing.length) return 0;
+    // Revalidate the privacy of both destinations for every explicit operation.
+    requestedFolders.delete(auth);
+    const library = await getFolder(auth, "library");
+    const progress = await getFolder(auth, "progress", library);
+    let moved = 0;
+    for (let offset = 0; offset < existing.length; offset += moveConcurrency) {
+      auth.signal?.throwIfAborted();
+      const batch = existing.slice(offset, offset + moveConcurrency);
+      const results = await Promise.allSettled(
+        batch.map((file) =>
+          moveFile(auth, file, file.kind === "progress" ? progress : library),
+        ),
+      );
+      for (const result of results) {
+        if (result.status === "rejected") throw result.reason;
+        moved++;
+      }
+    }
+    return moved;
+  }
+
+  async function beginUpload(
+    auth: DriveAuthorization,
+    file: DriveFile,
+    parent: string,
+  ): Promise<DriveUpload> {
+    const fields = new URLSearchParams({
+      uploadType: "resumable",
+      fields: fileFields,
+    });
+    const response = await request(auth, `${upload}?${fields}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Upload-Content-Type": binary,
+        "X-Upload-Content-Length": String(file.size),
+      },
+      body: JSON.stringify({
+        id: file.id,
+        name: file.title || `blacture-${file.kind}-${file.digest.slice(0, 24)}`,
+        mimeType: binary,
+        parents: [parent],
+        appProperties: {
+          blacture: marker,
+          kind: file.kind,
+          digest: file.digest,
+          edition: file.editionHash,
+          predecessor: file.predecessorHash,
+          source: file.sourceHash,
+        },
+      }),
+    });
+    return { file, location: uploadAddress(response.headers.get("Location")) };
   }
 
   return {
@@ -286,6 +559,8 @@ export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
       return driveId(record(record(await response.json()).user).permissionId);
     },
     list,
+    hasRootFiles,
+    organizeFiles,
     async reserveId(auth: DriveAuthorization) {
       const response = await request(
         auth,
@@ -355,36 +630,14 @@ export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
         descriptor.size,
         descriptor,
       );
-      const fields = new URLSearchParams({
-        uploadType: "resumable",
-        fields: fileFields,
-      });
-      const response = await request(auth, `${upload}?${fields}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Upload-Content-Type": binary,
-          "X-Upload-Content-Length": String(file.size),
-        },
-        body: JSON.stringify({
-          id: file.id,
-          name:
-            file.title || `blacture-${file.kind}-${file.digest.slice(0, 24)}`,
-          mimeType: binary,
-          appProperties: {
-            blacture: marker,
-            kind: file.kind,
-            digest: file.digest,
-            edition: file.editionHash,
-            predecessor: file.predecessorHash,
-            source: file.sourceHash,
-          },
-        }),
-      });
-      return {
-        file,
-        location: uploadAddress(response.headers.get("Location")),
-      };
+      try {
+        return await beginUpload(auth, file, await parentFor(auth, file.kind));
+      } catch (error) {
+        if (!(error instanceof DriveHttpError) || error.status !== 404)
+          throw error;
+        requestedFolders.delete(auth);
+        return beginUpload(auth, file, await parentFor(auth, file.kind));
+      }
     },
     async probeUpload(auth: DriveAuthorization, transfer: DriveUpload) {
       const response = await request(

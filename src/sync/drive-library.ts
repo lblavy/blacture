@@ -2,9 +2,7 @@ import { sha256 } from "../import/identity";
 import type { ImportedBook } from "../import/types";
 import {
   adoptDriveEdition,
-  applyRemoteProgress,
   bindDriveAccount,
-  ensureProgressJournal,
   exportEdition,
   indexFromBook,
   listBooks,
@@ -12,11 +10,9 @@ import {
   readDriveProgressCursor,
   readDriveSelections,
   readDriveTicket,
-  readFragment,
   readManifest,
   readProgressJournal,
   readRestoredProgressJournals,
-  readReadingIndex,
   saveEdition,
   trackDriveEdition,
   writeDriveProgressCursor,
@@ -26,6 +22,7 @@ import {
 } from "../storage";
 import { createDriveBookmarkSync } from "./drive-bookmarks";
 import { createDriveLibraryStateSync } from "./drive-library-state";
+import { createDriveProgressReceiver } from "./drive-progress";
 import {
   createDriveTransport,
   DriveHttpError,
@@ -48,7 +45,6 @@ import {
   type EditionPackage,
 } from "./edition-package";
 import {
-  decodeProgressBatch,
   fingerprintProgressIndex,
   nextProgressBatch,
 } from "./progress-batches";
@@ -57,7 +53,6 @@ import { validateDriveEdition } from "./validate-edition";
 import type { ProgressJournal } from "./local-progress";
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
 const maxRenderProofs = 256;
 type RevisionIdentity = Pick<
   EditionPackage["manifest"],
@@ -101,6 +96,7 @@ interface AutomaticSyncOptions {
   reviewed?: DriveReplacementReview;
   canReplace?: () => boolean;
   localChanged?: () => void;
+  progressApplied?: () => void;
   downloadActivity?: (active: boolean) => void;
   editionInstalled?: () => void;
 }
@@ -112,13 +108,24 @@ interface InstallOptions {
 }
 
 interface RemoteSyncContext {
-  files: DriveFile[];
+  catalogue: DriveCatalogue;
   local: ReadonlyMap<string, CatalogEntry>;
   deleted: ReadonlySet<string>;
   options: AutomaticSyncOptions;
   result: DriveSyncResult;
   unresolved: Set<string>;
   uninspectable: boolean;
+}
+
+interface DriveCatalogue {
+  files: DriveFile[];
+  resources: () => Promise<Map<string, DriveFile>>;
+}
+
+interface LocalSyncNotifications {
+  localChanged: () => void;
+  preserveLocal: () => void;
+  progressApplied: () => void;
 }
 
 function transferStore(accountId: string): TransferStore {
@@ -145,16 +152,28 @@ function resourceFiles(files: readonly DriveFile[]) {
 export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   const syncBookmarks = createDriveBookmarkSync(drive, transferStore);
   const syncLibraryChanges = createDriveLibraryStateSync(drive, transferStore);
+  const { pullProgress, readRemoteProgress } =
+    createDriveProgressReceiver(drive);
   const verifiedEditionWorks = new Map<string, string>();
   const knownRenders = new Map<string, VerifiedRender>();
   const knownRevisionLinks = new Map<
     string,
     { predecessorHash: string; sourceHash: string }
   >();
-  const knownProgress = new Map<
-    string,
-    { signature: string; fingerprint: string }
-  >();
+
+  async function readCatalogue(
+    auth: DriveAuthorization,
+  ): Promise<DriveCatalogue> {
+    const files = await drive.list(auth, { kinds: ["edition", "progress"] });
+    let images: Promise<Map<string, DriveFile>> | undefined;
+    return {
+      files,
+      resources: () =>
+        (images ??= drive
+          .list(auth, { kinds: ["resource"] })
+          .then(resourceFiles)),
+    };
+  }
 
   async function resolvePredecessor(auth: DriveAuthorization, file: DriveFile) {
     if (
@@ -194,7 +213,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   async function list(connection: ConnectedDrive) {
     await checkBinding(connection.accountId);
     const local = await listBooks();
-    const files = await drive.list(connection.auth);
+    const files = await drive.list(connection.auth, { kinds: ["edition"] });
     await checkBinding(connection.accountId);
     const localHashes = new Set(
       await Promise.all(local.map(({ key }) => editionDigest(key))),
@@ -235,10 +254,11 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     connection: ConnectedDrive,
     key: string,
     scope: string,
-    files: DriveFile[],
+    catalogue: DriveCatalogue,
     preserveLocal?: () => void,
   ) {
     const { accountId, auth } = connection;
+    const { files } = catalogue;
     const book = await exportEdition(key, auth.signal);
     const bytes = encoder.encode(encodeEditionPackage(book));
     const digest = await sha256(bytes);
@@ -246,7 +266,9 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     if (existing.some((file) => file.digest !== digest))
       await requireSameRendering(auth, book, existing, preserveLocal);
     const tickets = transferStore(accountId);
-    const resources = resourceFiles(files);
+    const resources = book.resources.length
+      ? await catalogue.resources()
+      : new Map();
     for (const resource of book.resources) {
       if (resources.has(resource.id)) continue;
       const uploaded = await uploadDriveObject(
@@ -255,7 +277,6 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         tickets,
         drive,
       );
-      files.push(uploaded);
       resources.set(resource.id, uploaded);
     }
     if (!existing.length) {
@@ -275,54 +296,6 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       );
       files.push(uploaded);
     }
-  }
-
-  async function pullProgress(
-    connection: ConnectedDrive,
-    key: string,
-    scope: string,
-    files: DriveFile[],
-  ) {
-    const { auth } = connection;
-    const manifest = await readManifest(key, auth.signal);
-    if (!manifest) throw new Error("Ouvrage indisponible sur cet appareil.");
-    const index = await readReadingIndex(key, manifest, auth.signal);
-    const fingerprint = await fingerprintProgressIndex(index);
-    const events = await readRemoteProgress(
-      auth,
-      key,
-      scope,
-      fingerprint,
-      files,
-    );
-    await validateDriveProgressReferences(events, index, manifest, (id) =>
-      readFragment(key, id, auth.signal),
-    );
-    await ensureProgressJournal(key, auth.signal);
-    if (events.length)
-      await applyRemoteProgress(key, index, events, auth.signal);
-    return fingerprint;
-  }
-
-  async function readRemoteProgress(
-    auth: DriveAuthorization,
-    key: string,
-    scope: string,
-    fingerprint: string,
-    files: readonly DriveFile[],
-  ) {
-    const unique = new Map<string, DriveFile>();
-    for (const file of files) {
-      if (file.kind === "progress" && file.editionHash === scope)
-        unique.set(file.digest, file);
-    }
-    const events = [];
-    for (const file of unique.values()) {
-      const json = decoder.decode(await drive.download(auth, file));
-      for (const event of decodeProgressBatch(json, key, fingerprint))
-        events.push(event);
-    }
-    return events;
   }
 
   async function pushProgress(
@@ -394,13 +367,14 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   ) {
     await bindDriveAccount(connection.accountId);
     const scope = await editionDigest(key);
-    const files = await drive.list(connection.auth);
+    const catalogue = await readCatalogue(connection.auth);
+    const { files } = catalogue;
     const deleted = await syncLibraryChanges(connection, files);
     if (deleted.has(workIdentity(key))) throw new WorkDeletedError();
     if (progressOnly && !editionFiles(files, scope).length)
       throw new Error("L’ouvrage associé manque dans Google Drive.");
-    if (!progressOnly) await publishEdition(connection, key, scope, files);
-    const fingerprint = await pullProgress(connection, key, scope, files);
+    if (!progressOnly) await publishEdition(connection, key, scope, catalogue);
+    const { fingerprint } = await pullProgress(connection, key, scope, files);
     await pushProgress(connection, key, scope, fingerprint);
     await syncBookmarks(connection, workIdentity(key), files);
   }
@@ -408,9 +382,11 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   async function readDriveBook(
     auth: DriveAuthorization,
     pkg: EditionPackage,
-    files: readonly DriveFile[],
+    catalogue: DriveCatalogue,
   ) {
-    const resources = resourceFiles(files);
+    const resources = pkg.resources.length
+      ? await catalogue.resources()
+      : new Map<string, DriveFile>();
     return assembleEditionPackage(pkg, (descriptor) => {
       const remote = resources.get(descriptor.id);
       if (!remote || remote.size !== descriptor.size)
@@ -422,7 +398,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   async function installDriveEdition(
     auth: DriveAuthorization,
     pkg: EditionPackage,
-    files: readonly DriveFile[],
+    catalogue: DriveCatalogue,
     { confirmReplacement, accountId, canReplace }: InstallOptions,
   ) {
     const { workId, editionId, replacesEditionId } = pkg.manifest;
@@ -434,7 +410,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       : undefined;
     if (previous && !confirmReplacement?.(previous.title))
       throw new Error("Remplacement annulé. L’édition locale est conservée.");
-    const book = await readDriveBook(auth, pkg, files);
+    const book = await readDriveBook(auth, pkg, catalogue);
     if (!previous) {
       if (accountId) await trackDriveEdition(accountId, key);
       const saved = await saveEdition(
@@ -448,7 +424,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         );
       return false;
     }
-    await replaceDriveBook(auth, book, key, predecessor!, files, {
+    await replaceDriveBook(auth, book, key, predecessor!, catalogue.files, {
       accountId,
       canReplace,
     });
@@ -466,7 +442,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     const index = indexFromBook(book);
     const scope = await editionDigest(key);
     const fingerprint = await fingerprintProgressIndex(index);
-    const events = await readRemoteProgress(
+    const { events, digests } = await readRemoteProgress(
       auth,
       key,
       scope,
@@ -481,7 +457,14 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     );
     if (accountId) await trackDriveEdition(accountId, key);
     if (canReplace?.() === false) throw new ReplacementDeferred();
-    await adoptDriveEdition(predecessor, book, index, events, auth.signal);
+    await adoptDriveEdition(
+      predecessor,
+      book,
+      index,
+      events,
+      auth.signal,
+      accountId ? { accountId, fingerprint, digests } : undefined,
+    );
   }
 
   async function download(
@@ -491,7 +474,8 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   ) {
     const { auth, accountId } = connection;
     await bindDriveAccount(accountId);
-    const files = await drive.list(auth);
+    const catalogue = await readCatalogue(auth);
+    const { files } = catalogue;
     const file = files.find(
       (entry) => entry.id === id && entry.kind === "edition",
     );
@@ -513,7 +497,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
           "Une copie locale de cette édition possède un autre rendu.",
         );
     } else {
-      adopted = await installDriveEdition(auth, pkg, files, {
+      adopted = await installDriveEdition(auth, pkg, catalogue, {
         confirmReplacement,
       });
     }
@@ -634,11 +618,11 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     connection: ConnectedDrive,
     { key }: CatalogEntry,
     scope: string,
-    files: DriveFile[],
+    catalogue: DriveCatalogue,
     tracked: boolean,
-    localChanged: () => void,
-    preserveLocal: () => void,
+    { localChanged, preserveLocal, progressApplied }: LocalSyncNotifications,
   ) {
+    const { files } = catalogue;
     const editions = editionFiles(files, scope);
     if (tracked && editions.length === 0)
       throw new Error("L’ouvrage associé manque dans Google Drive.");
@@ -653,30 +637,18 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
         );
       }
     } else {
-      await publishEdition(connection, key, scope, files, preserveLocal);
+      await publishEdition(connection, key, scope, catalogue, preserveLocal);
       await trackDriveEdition(connection.accountId, key);
     }
-    await syncEditionProgress(connection, key, scope, files, localChanged);
-    await syncBookmarks(connection, workIdentity(key), files, localChanged);
-  }
-
-  async function syncEditionProgress(
-    connection: ConnectedDrive,
-    key: string,
-    scope: string,
-    files: DriveFile[],
-    localChanged: () => void,
-  ) {
-    const signature = remoteProgressSignature(files, scope);
-    const cached = knownProgress.get(key);
-    const before = cached?.signature;
-    const fingerprint =
-      cached && signature === before
-        ? cached.fingerprint
-        : await pullProgress(connection, key, scope, files);
-    knownProgress.set(key, { signature, fingerprint });
-    if (signature && signature !== before) localChanged();
+    const { fingerprint, changed } = await pullProgress(
+      connection,
+      key,
+      scope,
+      files,
+    );
+    if (changed) progressApplied();
     await pushProgress(connection, key, scope, fingerprint);
+    await syncBookmarks(connection, workIdentity(key), files, localChanged);
   }
 
   async function syncRemoteEdition(
@@ -684,7 +656,11 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     file: DriveFile,
     context: RemoteSyncContext,
   ) {
-    const { files, options, result } = context;
+    const {
+      catalogue: { files },
+      options,
+      result,
+    } = context;
     options.downloadActivity?.(true);
     const installed = await receiveRemoteEdition(
       connection,
@@ -694,8 +670,15 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     if (!installed) return;
     markLocalChanged(result, options);
     options.editionInstalled?.();
-    if (!installed.adopted)
-      await pullProgress(connection, installed.key, installed.scope, files);
+    if (!installed.adopted) {
+      const { changed } = await pullProgress(
+        connection,
+        installed.key,
+        installed.scope,
+        files,
+      );
+      if (changed) options.progressApplied?.();
+    }
     await syncBookmarks(connection, installed.workId, files);
   }
 
@@ -704,7 +687,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     file: DriveFile,
     context: RemoteSyncContext,
   ) {
-    const { files, local, deleted, options, result } = context;
+    const { catalogue, local, deleted, options, result } = context;
     const { key, pkg, scope } = await readPackage(auth, file);
     const { workId, replacesEditionId } = pkg.manifest;
     const current = local.get(workId);
@@ -717,7 +700,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
       return;
     }
     if (needsReview(current, file, result, options.reviewed)) return;
-    const adopted = await installDriveEdition(auth, pkg, files, {
+    const adopted = await installDriveEdition(auth, pkg, catalogue, {
       confirmReplacement: () => true,
       accountId,
       canReplace: options.canReplace,
@@ -766,7 +749,8 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     const { auth, accountId } = connection;
     await bindDriveAccount(accountId);
     const result: DriveSyncResult = { changed: false, conflicts: 0 };
-    const files = await drive.list(auth);
+    const catalogue = await readCatalogue(auth);
+    const { files } = catalogue;
     const deleted = await syncLibraryChanges(connection, files, () =>
       markLocalChanged(result, options),
     );
@@ -788,10 +772,17 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
           connection,
           entry,
           scope,
-          files,
+          catalogue,
           tracked.has(entry.key),
-          () => markLocalChanged(result, options),
-          () => conflictingLocal.set(scope, workIdentity(entry.key)),
+          {
+            localChanged: () => markLocalChanged(result, options),
+            progressApplied: () => {
+              markLocalChanged(result, options);
+              options.progressApplied?.();
+            },
+            preserveLocal: () =>
+              conflictingLocal.set(scope, workIdentity(entry.key)),
+          },
         ),
       );
     }
@@ -809,7 +800,7 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     );
     result.conflicts = plan.conflicts;
     const context: RemoteSyncContext = {
-      files,
+      catalogue,
       local: new Map(entries.map((entry) => [workIdentity(entry.key), entry])),
       deleted,
       options,
@@ -850,16 +841,6 @@ function markLocalChanged(
   if (result.changed) return;
   result.changed = true;
   options.localChanged?.();
-}
-
-function remoteProgressSignature(files: DriveFile[], scope: string) {
-  return files
-    .filter(
-      ({ kind, editionHash }) => kind === "progress" && editionHash === scope,
-    )
-    .map(({ digest }) => digest)
-    .sort()
-    .join(":");
 }
 
 function workIdentity(key: string) {

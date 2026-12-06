@@ -561,7 +561,22 @@ test("Chrome keeps an offline preparation error reachable in the compact reader 
       headerBounds.y + headerBounds.height,
     ),
   );
-  await page.getByRole("button", { name: "Retour au passage" }).tap();
+  const returnToPassage = page.getByRole("button", {
+    name: "Retour au passage",
+  });
+  await returnToPassage.waitFor();
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+    "The compact reader does not scroll horizontally with the return button",
+  );
+  const skim = page.getByRole("button", { name: "Feuilleter", exact: true });
+  const skimBounds = await skim.boundingBox();
+  assert.ok(
+    skimBounds && skimBounds.x >= 0 && skimBounds.x + skimBounds.width <= 320,
+  );
+  await returnToPassage.tap();
   await page.waitForFunction(
     () => document.activeElement?.textContent === "Note du balcon",
   );
@@ -751,6 +766,60 @@ async function checkFocusedTitleBelowToolbar(
       layout.titleTop < layout.viewportHeight,
     `Focused title is outside the visible reading area: ${JSON.stringify(layout)}`,
   );
+}
+
+for (const layout of ["desktop", "touch"] as const) {
+  test(`Chrome keeps deep section headings legible at every text size in ${layout} layout`, async (t) => {
+    const context = await browser.newContext(
+      layout === "touch"
+        ? {
+            viewport: { width: 390, height: 844 },
+            hasTouch: true,
+            isMobile: true,
+          }
+        : { viewport: { width: 1200, height: 850 } },
+    );
+    t.after(() => context.close());
+    const page = await context.newPage();
+    await loadShell(page);
+    const title = "Carnet des sentiers";
+    await importBook(
+      page,
+      title,
+      Buffer.from(
+        "#### Le sentier\n\nUne branche traverse le chemin.\n\n" +
+          "##### Le ruisseau\n\nL’eau coule entre les pierres.\n\n" +
+          "###### Le gué\n\n**La rive est ombragée.**",
+      ),
+    );
+    await book(page, title).click();
+    await reading(page).getByText("La rive est ombragée.").waitFor();
+    const headingSizes = () =>
+      reading(page).evaluate((article) =>
+        ["p strong", "h6", "h5", "h4"].map((selector) =>
+          Number.parseFloat(
+            getComputedStyle(article.querySelector(selector)!).fontSize,
+          ),
+        ),
+      );
+    const assertHierarchy = (sizes: number[]) => {
+      assert.ok(
+        sizes.slice(1).every((size, index) => size > sizes[index]!),
+        `Expected body < h6 < h5 < h4, received ${sizes.join(", ")} px`,
+      );
+    };
+    assertHierarchy(await headingSizes());
+
+    await page.locator("#reader-settings > summary").click();
+    const slider = page.getByLabel("Taille du texte");
+    await slider.press("Home");
+    const small = await headingSizes();
+    assertHierarchy(small);
+    await slider.press("End");
+    const large = await headingSizes();
+    assertHierarchy(large);
+    assert.ok(large.every((size, index) => size > small[index]!));
+  });
 }
 
 test("Chrome with a touch viewport reloads the current route and font size in a new offline tab", async (t) => {

@@ -19,7 +19,11 @@ import {
   type DriveSyncActivity,
 } from "./drive-panel";
 import { createDriveSession } from "./drive-session";
-import { DriveHttpError } from "./drive-transport";
+import {
+  createDriveTransport,
+  DriveHttpError,
+  DriveSharedFolderError,
+} from "./drive-transport";
 
 const lockName = "blacture-drive";
 const backgroundInterval = 60_000;
@@ -59,6 +63,7 @@ const knownErrors = new Map([
 ]);
 
 function failure(error: unknown): string {
+  if (error instanceof DriveSharedFolderError) return error.message;
   if (error instanceof DriveEditionRenderConflict)
     return `Conflit de rendu pour « ${error.title} ». Drive est connecté et les copies sont conservées.`;
   if (error instanceof DriveHttpError) {
@@ -81,7 +86,8 @@ export function startDriveController(
   onSyncActivity?: (activity?: DriveSyncActivity) => void,
 ) {
   const session = createDriveSession(clientId);
-  const library = createDriveLibrary();
+  const transport = createDriveTransport();
+  const library = createDriveLibrary(transport);
   let accountId: string | undefined;
   let bindingId: string | undefined;
   let everBound = false;
@@ -93,6 +99,8 @@ export function startDriveController(
   let preferenceWrite: Promise<void> | undefined;
   let selectAccount = false;
   let frozen = false;
+  let organizing = false;
+  let organizationCheck: AbortController | undefined;
   let queued = false;
   let timer: number | undefined;
   let progressTimer: number | undefined;
@@ -123,6 +131,8 @@ export function startDriveController(
 
   function forget() {
     session.forget();
+    cancelOrganizationCheck();
+    panel.setOrganizationPending(false);
     accountId = undefined;
     replacementReview = undefined;
     approvedReview = undefined;
@@ -242,6 +252,7 @@ export function startDriveController(
       everBound = true;
       selectAccount = false;
       automaticSetting.hidden = false;
+      refreshOrganization();
       schedule();
       return { state: "connected" };
     } catch (error) {
@@ -356,6 +367,7 @@ export function startDriveController(
       disconnect,
       review,
       synchronizeNow: () => run(true),
+      organize,
     },
     notify,
   );
@@ -400,6 +412,68 @@ export function startDriveController(
     setSyncActivity();
   }
 
+  function cancelOrganizationCheck() {
+    organizationCheck?.abort();
+    organizationCheck = undefined;
+  }
+
+  function refreshOrganization() {
+    if (frozen || organizing || organizationCheck || !navigator.onLine) return;
+    const controller = new AbortController();
+    const current = connection(controller.signal);
+    if (!current) return;
+    organizationCheck = controller;
+    void transport
+      .hasRootFiles(current.auth)
+      .then((pending) => {
+        if (!controller.signal.aborted) panel.setOrganizationPending(pending);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (organizationCheck === controller) organizationCheck = undefined;
+      });
+  }
+
+  async function organize(signal: AbortSignal): Promise<DrivePanelResult> {
+    organizing = true;
+    cancelOrganizationCheck();
+    try {
+      return await navigator.locks.request(lockName, { signal }, async () => {
+        signal.throwIfAborted();
+        if (!(await readDriveEnablement()).enabled)
+          return { state: "disconnected" };
+        const current = connection(signal);
+        if (!current) return reconnect();
+        setSyncActivity("organizing");
+        const moved = await transport.organizeFiles(current.auth);
+        signal.throwIfAborted();
+        panel.setOrganizationPending(false);
+        return {
+          state: "connected",
+          message:
+            moved === 0
+              ? "Aucun fichier Blacture à ranger à la racine."
+              : moved === 1
+                ? "1 fichier Blacture déplacé."
+                : `${moved} fichiers Blacture déplacés.`,
+        };
+      });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (error instanceof DriveHttpError && error.status === 401)
+        return reconnect();
+      const notice =
+        error instanceof DriveSharedFolderError
+          ? error.message
+          : "Rangement interrompu. Relancez le rangement pour continuer.";
+      return { state: "connected", message: notice, notice };
+    } finally {
+      organizing = false;
+      setSyncActivity();
+      if (queued) schedule();
+    }
+  }
+
   async function synchronize(signal: AbortSignal, manual: boolean) {
     await navigator.locks.request(
       lockName,
@@ -429,6 +503,7 @@ export function startDriveController(
             localChanged() {
               changed = true;
             },
+            progressApplied: refreshCatalog,
             downloadActivity(active) {
               if (!signal.aborted)
                 setSyncActivity(active ? "downloading" : "synchronizing");
@@ -449,6 +524,7 @@ export function startDriveController(
       !frozen &&
       accountId !== undefined &&
       !background &&
+      !organizing &&
       navigator.onLine &&
       !document.hidden
     );
@@ -491,7 +567,8 @@ export function startDriveController(
       return;
     }
     queued = true;
-    if (!background && timer === undefined) timer = window.setTimeout(run, 60);
+    if (!background && !organizing && timer === undefined)
+      timer = window.setTimeout(run, 60);
   }
 
   function progressChanged() {
@@ -509,8 +586,10 @@ export function startDriveController(
 
   function onOffline() {
     clearTimer();
+    cancelOrganizationCheck();
     abortExchange();
     panel.cancelAutomatic();
+    if (organizing) panel.cancel();
     if (accountId) reportProblem(offline);
     else if (syncEnabled) panel.report({ state: "reconnect", notice: offline });
     refreshPendingProgress();
@@ -568,6 +647,7 @@ export function startDriveController(
       panel.report({ state: "reconnect" });
       void panel.prepare();
     }
+    if (panelElement.closest("dialog")?.open) refreshOrganization();
     onReturn();
   });
   window.addEventListener("offline", onOffline);
@@ -625,11 +705,13 @@ export function startDriveController(
 
   return {
     refreshLocal: onReturn,
+    refreshOrganization,
     progressChanged,
     async settleForUpdate() {
       frozen = true;
       panelElement.inert = true;
       clearTimer();
+      cancelOrganizationCheck();
       abortExchange();
       panel.cancel();
       await Promise.all([background?.task, panel.settled(), preferenceWrite]);

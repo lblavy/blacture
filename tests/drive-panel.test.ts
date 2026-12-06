@@ -23,6 +23,9 @@ function fixture(overrides: Partial<DrivePanelActions> = {}) {
     disconnect: vi.fn<DrivePanelActions["disconnect"]>().mockResolvedValue(),
     review: vi.fn<DrivePanelActions["review"]>(),
     synchronizeNow: vi.fn(),
+    organize: vi
+      .fn<DrivePanelActions["organize"]>()
+      .mockResolvedValue(connected),
     ...overrides,
   };
   const notice = vi.fn<(notice?: DrivePanelNotice) => void>();
@@ -46,6 +49,40 @@ function fixture(overrides: Partial<DrivePanelActions> = {}) {
 afterEach(() => {
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it("demande confirmation pour ranger les fichiers et permet d’interrompre l’opération", async () => {
+  const confirm = vi
+    .spyOn(window, "confirm")
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(true);
+  const organize = vi
+    .fn<DrivePanelActions["organize"]>()
+    .mockImplementation(
+      (signal) =>
+        new Promise((resolve) =>
+          signal.addEventListener("abort", () => resolve(connected)),
+        ),
+    );
+  const { button, connect, mounted, status } = fixture({ organize });
+  expect(button("organize")?.hidden).toBe(true);
+  await connect();
+  expect(button("organize").hidden).toBe(true);
+  mounted.setOrganizationPending(true);
+  button("organize").click();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(organize).not.toHaveBeenCalled();
+  button("organize").click();
+  expect(organize).toHaveBeenCalledOnce();
+  expect(button("sync-now").disabled).toBe(true);
+  expect(status.textContent).toContain("Rangement");
+  button("cancel").click();
+  await mounted.settled();
+  expect(organize.mock.calls[0]?.[0].aborted).toBe(true);
+  expect(status.textContent).toContain("annulée");
+  expect(button("organize").disabled).toBe(false);
+  mounted.dispose();
 });
 
 it("prépare la connexion seulement à l’ouverture et attend un geste pour autoriser", async () => {
