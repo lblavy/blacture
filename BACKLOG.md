@@ -877,6 +877,8 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Contrôles 0.7.3** Les suites Chrome Drive et lecteur passent avec 21 tests et sous-tests. Le build Vite, le typage, le lint et le formatage ciblés passent. Le contrôle CSS avec le repli jscpd 4.3.0 relève zéro clone. Le ZIP local `work/release-0.7.3/blacture-0.7.3.zip` contient 13 fichiers vérifiés par empreinte. Gitleaks ne signale rien sur le build.
 
+**Vérification avant l’envoi sur `main`** La couverture complète réussit avec 719 tests sur 49 suites, 95,76 % des lignes et 88,34 % des branches. Le double du contrôleur vérifie désormais la demande de détection des fichiers à ranger à l’ouverture des paramètres. Le scénario Chrome de consultation entre deux profils attend la fin de la synchronisation sur le profil émetteur avant de passer au destinataire. Ces ajustements de test laissent le build 0.7.3 identique.
+
 ## B31 — Hiérarchie des titres dans le lecteur (F04)
 
 **Statut** En validation. Le 5 décembre 2026, le propriétaire signale des titres de section trop petits sur Windows et Android. Effort XS, complexité et risque faibles.

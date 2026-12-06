@@ -237,6 +237,8 @@ it("offers settings for Drive activation and preserves the direct renewal action
   vi.stubEnv("VITE_DRIVE_CLIENT_ID", "browser-test-client");
   start.mockReturnValue({ refresh: refreshCatalog });
   startReader.mockReturnValue({ open: openBook, refreshAfterSync });
+  const refreshOrganization = vi.fn();
+  startDrive.mockReturnValueOnce({ refreshOrganization });
   await import("../src/main");
   await vi.waitFor(() => expect(startDrive).toHaveBeenCalledOnce());
   const publish = startDrive.mock.calls[0]?.[3] as (
@@ -265,6 +267,7 @@ it("offers settings for Drive activation and preserves the direct renewal action
   expect(notifications.open).toBe(false);
   expect(showModal).toHaveBeenCalledOnce();
   expect(drivePanel.open).toBe(true);
+  expect(refreshOrganization).toHaveBeenCalledOnce();
   settings.open = false;
 
   publish({ message: "Jeton expiré.", resume });

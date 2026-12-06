@@ -1353,6 +1353,14 @@ async function openAndReturn(page: Page, title: string) {
   await recentBook(page, title).waitFor();
 }
 
+async function shareConsultation(page: Page, title: string) {
+  await openAndReturn(page, title);
+  const drive = await openDriveSettings(page);
+  await drive.getByRole("button", { name: "Synchroniser maintenant" }).click();
+  await waitForDriveSync(page);
+  await closeSettings(page);
+}
+
 test(
   "Chrome shares the last consulted book and an offline deletion survives stale reading and reloads",
   { timeout: 60_000 },
@@ -1387,11 +1395,11 @@ test(
       await focus(b);
       await connect(b);
       await closeSettings(b);
-      await openAndReturn(b, keptTitle);
+      await shareConsultation(b, keptTitle);
       await focus(a);
       await recentBook(a, keptTitle).waitFor();
 
-      await openAndReturn(a, bookTitle);
+      await shareConsultation(a, bookTitle);
       await focus(b);
       await recentBook(b, bookTitle).waitFor();
       assert.equal(await recentBook(b, keptTitle).count(), 0);
