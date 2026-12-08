@@ -3,11 +3,14 @@ import { mountBackupPanel } from "./backup/backup-panel";
 import { startImportScreen } from "./import-screen";
 import { startInstallSupport } from "./install-support";
 import { mountNotifications } from "./notifications";
+import { mountReadingTabs } from "./reading-tabs";
 import { startReader } from "./reader";
 import { mountReaderChrome } from "./reader/chrome";
+import { isSkimmedEntry, parseReaderRoute } from "./reader/route";
 import { mountReaderSplit } from "./reader/split-pane";
 import { setStatusMessage } from "./status-message";
 import { startStoragePersistence } from "./storage-persistence";
+import { changeReadingTabs, listBooks, readReadingTabs } from "./storage";
 import type { startDriveController } from "./sync/drive-controller";
 import {
   driveSyncActivityLabels,
@@ -39,7 +42,9 @@ element("library-settings").addEventListener("click", showSettings);
 const notificationPanel = element<HTMLDetailsElement>("notifications");
 const notificationToggle = element("notifications-toggle");
 function focusCurrentView() {
-  element(element("reader").hidden ? "library-settings" : "reader-back").focus({
+  element(
+    element("reader").hidden ? "library-settings" : "reading-library-tab",
+  ).focus({
     preventScroll: true,
   });
 }
@@ -113,12 +118,13 @@ const catalog = startImportScreen(
     latestReading: element("latest-reading"),
   },
   {
-    open: (entry) => reader.open(entry),
+    open: (entry) => tabs?.open(entry) ?? reader.open(entry),
     setBookMode: (entry, mode) => reader.setBookMode(entry, mode),
     backup,
     imported: announceLibraryChange,
     changed: (hasBooks) => {
       void drive?.refreshLocal();
+      void tabs?.refresh();
       persistence?.libraryChanged(hasBooks);
     },
   },
@@ -128,6 +134,7 @@ const contents = element("fragment-preview");
 const readerPanel = element("reader");
 const readerToolbar = element("reader-toolbar");
 const siteHeader = element("site-header");
+const tabList = element<HTMLUListElement>("reading-tab-list");
 const readerLayout = element("reader-layout");
 const splitter = element("reader-split");
 const outlinePanel = element<HTMLDetailsElement>("reader-toc-panel");
@@ -142,6 +149,7 @@ mountReaderChrome({
   search: searchPanel,
   splitter,
   notifications: notificationPanel,
+  tabs: tabList,
 });
 mountReaderSplit({
   viewport: document.body,
@@ -149,9 +157,19 @@ mountReaderSplit({
   handle: splitter,
   siteHeader,
 });
+const initialRoute = parseReaderRoute(window.location.hash);
+const navigation = performance.getEntriesByType("navigation")[0] as
+  PerformanceNavigationTiming | undefined;
+const reloadedBook =
+  navigation?.type === "reload" &&
+  initialRoute &&
+  !isSkimmedEntry(history.state, initialRoute.book)
+    ? initialRoute.book
+    : undefined;
 const reader = startReader(
   {
     library: element("library"),
+    libraryHeading: element("library-title"),
     panel: readerPanel,
     heading: element("reader-title"),
     contents,
@@ -168,7 +186,6 @@ const reader = startReader(
     },
     previous: element<HTMLButtonElement>("reader-previous"),
     next: element<HTMLButtonElement>("reader-next"),
-    returnToLibrary: element<HTMLButtonElement>("reader-back"),
     returnToReference: element<HTMLButtonElement>("reader-return"),
     status: element("reader-status"),
     progress: {
@@ -196,12 +213,37 @@ const reader = startReader(
       close: element<HTMLButtonElement>("reader-search-close"),
     },
     skim: element<HTMLButtonElement>("reader-skim"),
+    onTabRoute: (key) => tabs?.routeChanged(key),
+    onTabPosition: (key) => tabs?.readerPositionChanged(key),
+    onTabSkimming: () => tabs?.beforeSkimming(),
   },
   catalog.refresh,
   (consulted) => {
     if (consulted) announceLibraryChange();
     drive?.progressChanged();
   },
+);
+const tabs = mountReadingTabs(
+  {
+    list: tabList,
+    contents: readerPanel,
+  },
+  {
+    reader,
+    read: readReadingTabs,
+    change: changeReadingTabs,
+    catalog: listBooks,
+    changed: () => {
+      announceLibraryChange();
+      drive?.progressChanged();
+    },
+    report: (message) =>
+      notifications.set("reading-tabs", {
+        title: "Onglets de lecture",
+        message,
+      }),
+  },
+  reloadedBook,
 );
 
 function announceLibraryChange() {
@@ -323,10 +365,23 @@ if (import.meta.env.PROD) {
     installStatus: element("install-status"),
   });
   let preparation: Promise<() => void> | undefined;
+  async function prepareReaderAndTabs() {
+    const releaseTabs = await tabs.prepareUpdate();
+    try {
+      const releaseReader = await reader.prepareUpdate();
+      return () => {
+        releaseReader();
+        releaseTabs();
+      };
+    } catch (error) {
+      releaseTabs();
+      throw error;
+    }
+  }
   function prepareUpdate() {
     preparation ??= Promise.allSettled([
       catalog.prepareUpdate(),
-      reader.prepareUpdate(),
+      prepareReaderAndTabs(),
       driveLoading?.then((controller) => controller?.settleForUpdate()),
       backup.settleForUpdate(),
     ]).then(([catalogResult, readerResult, driveResult, backupResult]) => {

@@ -35,6 +35,15 @@ import {
   mergeProgressEvents,
   type ProgressEvent,
 } from "./domain/progress-sync";
+import {
+  mergeTabRecords,
+  openedTabs,
+  sameTabRecord,
+  tabChanges,
+  type ReadingTab,
+  type ReadingTabChange,
+  type ReadingTabRecord,
+} from "./domain/reading-tabs";
 import { migrateEditionProgress } from "./domain/edition-migration";
 import type {
   ImportedBook,
@@ -629,7 +638,154 @@ function removeWork(
   removeEditions(tx, removed);
   const store = tx.objectStore("preferences");
   for (const workId of workIds) store.delete(bookmarkStateKey(workId));
+  const tabs = store.get(readingTabsPreference) as IDBRequest<
+    ReadingTabsState | undefined
+  >;
+  tabs.onsuccess = () => {
+    const state = tabs.result;
+    if (!state) return;
+    const records = state.records.filter(({ workId }) => !workIds.has(workId));
+    if (records.length !== state.records.length)
+      writeReadingTabs(tx, {
+        ...state,
+        records,
+        pending: state.pending.filter(({ workId }) => !workIds.has(workId)),
+      });
+  };
   return removed.length > 0;
+}
+
+const readingTabsPreference = "reading-tabs";
+
+interface ReadingTabsState {
+  records: ReadingTabRecord[];
+  pending: ReadingTabRecord[];
+  digests: string[];
+}
+
+export interface ReadingTabBatch {
+  digest: string;
+  records: readonly ReadingTabRecord[];
+}
+
+function readTabsRequest(
+  tx: IDBTransaction,
+): IDBRequest<ReadingTabsState | undefined> {
+  return tx.objectStore("preferences").get(readingTabsPreference);
+}
+
+function writeReadingTabs(tx: IDBTransaction, state: ReadingTabsState) {
+  tx.objectStore("preferences").put(state, readingTabsPreference);
+}
+
+function emptyTabs(): ReadingTabsState {
+  return { records: [], pending: [], digests: [] };
+}
+
+export async function readReadingTabs(): Promise<ReadingTab[]> {
+  const state = await read<ReadingTabsState | undefined>(
+    "preferences",
+    (store) => store.get(readingTabsPreference),
+  );
+  return openedTabs(state?.records ?? []);
+}
+
+export function changeReadingTabs(
+  change: ReadingTabChange,
+): Promise<ReadingTab[]> {
+  return transact<ReadingTab[]>(["preferences"], "readwrite", (tx, capture) => {
+    const library = libraryChangeRequest(tx);
+    const tabs = readTabsRequest(tx);
+    tabs.onsuccess = () => {
+      const state = tabs.result ?? emptyTabs();
+      const edits = hasWorkDeletion(library.result, change.workId)
+        ? []
+        : tabChanges(state.records, change);
+      const records = mergeTabRecords(state.records, edits);
+      if (edits.length)
+        writeReadingTabs(tx, {
+          ...state,
+          records,
+          pending: mergeTabRecords(state.pending, edits),
+        });
+      capture(openedTabs(records));
+    };
+  });
+}
+
+export async function readReadingTabsSync(
+  accountId: string,
+  signal?: AbortSignal,
+) {
+  return transact<ReadingTabsState>(
+    ["preferences"],
+    "readonly",
+    (tx, capture, fail) => {
+      const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      const tabs = readTabsRequest(tx);
+      tabs.onsuccess = () => {
+        if (binding.result !== accountId) fail(differentDriveAccount());
+        else capture(tabs.result ?? emptyTabs());
+      };
+    },
+    signal,
+  );
+}
+
+function mergeTabBatches(
+  state: ReadingTabsState,
+  library: LibraryState | undefined,
+  batches: readonly ReadingTabBatch[],
+): ReadingTabsState {
+  const incoming = batches
+    .flatMap(({ records }) => records)
+    .filter(({ workId }) => !hasWorkDeletion(library, workId));
+  const remote = new Map(
+    mergeTabRecords([], incoming).map((record) => [record.workId, record]),
+  );
+  const records = mergeTabRecords(state.records, incoming);
+  const winners = new Map(records.map((record) => [record.workId, record]));
+  const pending = state.pending.filter(
+    (record) =>
+      sameTabRecord(record, winners.get(record.workId)) &&
+      !sameTabRecord(record, remote.get(record.workId)),
+  );
+  return {
+    records,
+    pending,
+    digests: [
+      ...new Set([...state.digests, ...batches.map(({ digest }) => digest)]),
+    ],
+  };
+}
+
+export function mergeReadingTabBatches(
+  accountId: string,
+  batches: readonly ReadingTabBatch[],
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return transact<boolean>(
+    ["preferences"],
+    "readwrite",
+    (tx, capture, fail) => {
+      const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      const library = libraryChangeRequest(tx);
+      const tabs = readTabsRequest(tx);
+      tabs.onsuccess = () => {
+        if (binding.result !== accountId) {
+          fail(differentDriveAccount());
+          return;
+        }
+        const state = tabs.result ?? emptyTabs();
+        const merged = mergeTabBatches(state, library.result, batches);
+        writeReadingTabs(tx, merged);
+        capture(
+          merged.records.some((record, i) => record !== state.records[i]),
+        );
+      };
+    },
+    signal,
+  );
 }
 
 export function deleteBookEverywhere(
@@ -2049,6 +2205,10 @@ export function hasPendingDriveProgress(accountId: string): Promise<boolean> {
         const library = libraryChangeRequest(tx);
         library.onsuccess = () => {
           if (library.result?.pending.length) capture(true);
+        };
+        const tabs = readTabsRequest(tx);
+        tabs.onsuccess = () => {
+          if (tabs.result?.pending.length) capture(true);
         };
         const editions = tx.objectStore("catalog").getAllKeys();
         editions.onsuccess = () => {

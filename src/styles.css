@@ -29,14 +29,13 @@ body {
   --reader-header-bottom: var(--reader-header-height);
   --reader-pane-height: max(0px, calc(100dvh - var(--reader-header-bottom)));
   margin: 0 auto;
-  padding: 1rem var(--page-gutter) 3rem;
+  padding: 0 var(--page-gutter) 3rem;
 }
 
 body:has(#reader:not([hidden])) {
   padding-block-end: 0;
 }
 
-.site-header,
 .site-status,
 .reader-toolbar,
 .reader-size,
@@ -49,11 +48,125 @@ body:has(#reader:not([hidden])) {
 }
 
 .site-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 2;
-  justify-content: space-between;
-  padding: 0.55rem 0 0.9rem;
+  background: var(--paper);
   border-bottom: 1px solid var(--border);
+}
+
+.site-tab-bar,
+.site-context {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.site-tab-bar {
+  min-height: 2.85rem;
+  background: var(--subtle);
+}
+
+.site-context {
+  min-height: 3.2rem;
+  padding-block: 0.2rem;
+}
+
+.reading-tabs {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.site-status {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.reading-tab-list {
+  display: flex;
+  min-width: 0;
+  align-items: stretch;
+  min-height: 100%;
+  gap: 0.14rem;
+  margin: 0;
+  padding: 0.25rem 0 0;
+  overflow-x: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.reading-tab {
+  display: flex;
+  min-width: 0;
+  max-width: min(17rem, 55vw);
+  flex: 0 0 auto;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-bottom-color: transparent;
+  border-radius: 0.5rem 0.5rem 0 0;
+  background: #eadecf;
+}
+
+.reading-tab:has([aria-current="page"]) {
+  border-top: 2px solid var(--accent);
+  background: var(--paper);
+  font-weight: 650;
+}
+
+.reading-tab > button {
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0.25rem 0.55rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  line-height: 1.15;
+}
+
+.reading-tab > button:focus-visible {
+  outline-offset: -3px;
+}
+
+.reading-tab > button:hover {
+  background: var(--subtle);
+}
+
+.reading-tab-select {
+  display: grid;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.reading-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reading-tab > .reading-tab-close {
+  width: 2rem;
+  flex: none;
+  color: var(--muted);
+}
+
+.reading-tab-library {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  flex: none;
+}
+
+@media (pointer: coarse) {
+  .reading-tab > button {
+    min-height: 2.75rem;
+  }
+
+  .reading-tab > .reading-tab-close {
+    min-width: 2.75rem;
+  }
 }
 
 .site-notifications {
@@ -142,23 +255,11 @@ body:has(#reader:not([hidden])) {
   white-space: nowrap;
 }
 
-body:has(#reader:not([hidden])) .site-header {
-  position: sticky;
-  top: 0;
-  row-gap: 0.25rem;
-  padding-block: 0.25rem;
-  background: var(--paper);
-}
-
-body:has(#reader:not([hidden])) .site-status {
-  margin-inline-start: auto;
-}
-
 .site-header h1 {
   display: flex;
   align-items: center;
   gap: 0.55rem;
-  margin: 0;
+  margin: 0 0.3rem 0 0.4rem;
   font:
     700 1.55rem Georgia,
     serif;
@@ -186,7 +287,7 @@ body:has(#reader:not([hidden])) .site-status {
 .library {
   display: grid;
   gap: 1rem;
-  padding-top: clamp(1rem, 4vw, 2.5rem);
+  padding-top: 0.65rem;
 }
 
 .library-heading h2,
@@ -208,7 +309,11 @@ body:has(#reader:not([hidden])) .site-status {
 }
 
 .library-heading {
-  flex-wrap: wrap;
+  width: 100%;
+}
+
+body:has(#reader:not([hidden])) .library-heading {
+  display: none;
 }
 
 .library-heading h2,
@@ -217,7 +322,7 @@ body:has(#reader:not([hidden])) .site-status {
 }
 
 .library-heading h2 {
-  font-size: clamp(1.42rem, 4vw, 2.4rem);
+  font-size: clamp(1.2rem, 3vw, 1.42rem);
 }
 
 .library-actions {
@@ -230,10 +335,6 @@ body:has(#reader:not([hidden])) .site-status {
 #library-settings {
   min-width: 2.75rem;
   font-size: 1.25rem;
-}
-
-body:has(#reader:not([hidden])) #library-settings {
-  display: none;
 }
 
 #offline-status[data-error] {
@@ -514,7 +615,6 @@ body:has(#reader:not([hidden])) #library-settings {
   flex: none;
   inline-size: 1.125rem;
   block-size: 1.125rem;
-  margin-inline-start: auto;
   place-items: center;
   color: var(--accent);
 }
@@ -743,18 +843,22 @@ input:focus-visible {
 }
 
 @media (width < 34rem) {
-  .drive-progress-label {
-    display: none;
+  #drive-progress-resume {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0;
+    font-size: 0;
   }
 
-  .site-status:has(#drive-progress-resume:not([hidden])) {
-    gap: 0.35rem;
+  #drive-progress-resume::before {
+    content: "↻" / "";
+    font-size: 1.4rem;
   }
 }
 
 .reader-toolbar {
   display: none;
-  flex: 1 0 auto;
+  flex: 1 1 100%;
   flex-wrap: nowrap;
   gap: 0.4rem;
 }
@@ -1385,12 +1489,51 @@ html:has(#reader:not([hidden])) {
 }
 
 @media (width < 52rem) {
-  body:has(#reader:not([hidden])) {
-    padding-block-start: 0;
+  .site-header h1 {
+    display: none;
   }
 
-  body:has(#reader:not([hidden])) .site-header h1 {
+  .reading-tab-library .reading-tab-select {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+    place-items: center;
+  }
+
+  .reading-tab-library .reading-tab-label {
     display: none;
+  }
+
+  .reading-tab-library .reading-tab-select::before {
+    width: 1.1rem;
+    height: 1rem;
+    border-bottom: 2px solid currentColor;
+    background: linear-gradient(
+      90deg,
+      currentColor 25%,
+      transparent 25% 35%,
+      currentColor 35% 63%,
+      transparent 63% 73%,
+      currentColor 73%
+    );
+    background-size: 100% 75%;
+    background-repeat: no-repeat;
+    content: "";
+  }
+
+  .reading-tabs {
+    min-width: min(8rem, 40vw);
+  }
+
+  .site-status p:not(:empty) {
+    overflow-wrap: anywhere;
+  }
+
+  #offline-status[data-error] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .reader-sheet > h2 {
@@ -1446,7 +1589,7 @@ html:has(#reader:not([hidden])) {
 }
 
 @media (width < 23rem) {
-  .site-header:has(#drive-sync-indicator:not([hidden])) {
+  .site-tab-bar:has(#drive-sync-indicator:not([hidden])) {
     column-gap: 0.2rem;
   }
 

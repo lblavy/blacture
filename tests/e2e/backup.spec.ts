@@ -76,7 +76,7 @@ async function importAndMarkRead(page: Page) {
   await markSectionRead(page, "Introduction");
   await centerBookmarkParagraph(page, introduction);
   await addBookmarkHere(page, introduction);
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
 }
 
 async function selectArchive(page: Page, filename: string, bytes: Buffer) {
@@ -121,7 +121,7 @@ async function importNamedMarkdown(page: Page, book: string, markdown: string) {
 }
 
 function backToLibrary(page: Page) {
-  return page.getByRole("button", { name: "Retour à la bibliothèque" });
+  return page.locator("#reading-library-tab");
 }
 
 async function openSection(page: Page, name: string) {
@@ -460,9 +460,7 @@ test(
     const nextEdition = `${stable}\n\n# Nouveau sentier {#sentier}\n\n${newPassage}`;
     const actionsTrigger = bookActions(page, title);
     const importStatus = page.locator("#import-status");
-    const backToLibrary = page.getByRole("button", {
-      name: "Retour à la bibliothèque",
-    });
+    const backToLibrary = page.locator("#reading-library-tab");
     async function selectMarkdown(contents: string) {
       await chooseImport(page, {
         name: `${title}.md`,

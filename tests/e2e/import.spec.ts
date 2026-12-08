@@ -170,7 +170,7 @@ test("Chrome fits catalog actions in one desktop row and keeps the book menu and
     .locator("#fragment-preview")
     .getByText("Une pierre marque l’entrée.")
     .waitFor();
-  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  const back = page.locator("#reading-library-tab");
   await back.click();
   const next = "Carnet du village témoin";
   await selectMarkdown(
@@ -325,7 +325,7 @@ test("Chrome recognizes identical Markdown, imports an unrelated title and repla
     "# Chemin du lac\n\nUne barque traverse le lac.\n\n# Chemin des pins\n\nUne allée longe la pinède.",
   );
   const reader = page.locator("#reader");
-  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  const back = page.locator("#reading-library-tab");
 
   await selectMarkdown(page, title, original);
   const before = await bookActions(page, title).getAttribute("data-book-key");
@@ -522,7 +522,7 @@ test("Chrome highlights the last local consultation and resumes the revised titl
   await catalogBook(page, evening).waitFor();
   assert.equal(await latest.isVisible(), false);
 
-  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  const back = page.locator("#reading-library-tab");
   for (const [index, title] of [morning, evening, morning].entries()) {
     await page.clock.setFixedTime(new Date(2026, 0, 1, 8, index));
     await bookOpener(page, title).tap();

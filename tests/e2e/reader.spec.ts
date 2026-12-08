@@ -399,18 +399,25 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
   const wide = page.locator("#reader-layout > #reader-toc-panel[open]");
   await wide.getByRole("button", { name: "Passerelle", exact: true }).waitFor();
   const header = page.locator("#site-header");
-  const brand = header.getByRole("heading", { name: "Blacture", exact: true });
+  const toolbar = page.locator("#reader-toolbar");
+  const library = page.locator("#reading-library-tab");
   const wideControls = [
-    page.locator("#reader-back"),
     page.locator("#reader-settings > summary"),
     page.locator("#reader-bookmarks > summary"),
   ];
-  const mark = (await brand.boundingBox())!;
+  const navigationBounds = (await library.boundingBox())!;
+  const toolbarBounds = (await toolbar.boundingBox())!;
+  assert.ok(
+    navigationBounds.y + navigationBounds.height <= toolbarBounds.y + 1,
+  );
   for (const control of wideControls) {
     const bounds = (await control.boundingBox())!;
-    assert.ok(bounds.x >= mark.x + mark.width - 1);
     assert.ok(
-      Math.abs(bounds.y + bounds.height / 2 - (mark.y + mark.height / 2)) <= 2,
+      Math.abs(
+        bounds.y +
+          bounds.height / 2 -
+          (toolbarBounds.y + toolbarBounds.height / 2),
+      ) <= 2,
     );
   }
   assert.equal(
@@ -418,16 +425,11 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
     0,
   );
   await page.setViewportSize({ width: 320, height: 844 });
-  assert.equal(await brand.isVisible(), false);
-  const toolbar = page.locator("#reader-toolbar");
   const narrow = page.locator("#reader-toolbar > #reader-toc-panel");
   const narrowToggle = narrow.locator(":scope > summary");
   await narrowToggle.waitFor();
   const settingsToggle = page.locator("#reader-settings > summary");
   assert.equal(await page.locator("#reader-progress").count(), 0);
-  const library = toolbar.getByRole("button", {
-    name: "Retour à la bibliothèque",
-  });
   assert.ok(
     (await toolbar.boundingBox())!.height <= 48,
     "The toolbar fits in a single compact row",
@@ -436,11 +438,12 @@ test("Chrome opens the outline on wide windows and keeps reading clear on narrow
     library,
     narrowToggle,
     settingsToggle,
-    wideControls[2]!,
+    wideControls[1]!,
   ]) {
     const bounds = (await control.boundingBox())!;
-    assert.ok(bounds.height >= 44 && bounds.width >= 44);
-    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+    const report = `${control.toString()} ${JSON.stringify(bounds)}`;
+    assert.ok(bounds.height >= 44 && bounds.width >= 44, report);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320, report);
   }
   assert.ok(
     await page.evaluate(
@@ -525,12 +528,13 @@ test("Chrome keeps an offline preparation error reachable in the compact reader 
   for (const control of [
     notification,
     fontToggle,
-    page.locator("#reader-back"),
+    page.locator("#reading-library-tab"),
     page.locator("#reader-bookmarks > summary"),
   ]) {
     const bounds = (await control.boundingBox())!;
-    assert.ok(bounds.width >= 44 && bounds.height >= 44);
-    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320);
+    const report = `${control.toString()} ${JSON.stringify(bounds)}`;
+    assert.ok(bounds.width >= 44 && bounds.height >= 44, report);
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320, report);
   }
   await notification.tap();
   await page
@@ -600,7 +604,7 @@ test("Chrome selects independent books and navigates a nested outline in canonic
   await reading(page)
     .getByText("Un autre récit, sans un seul titre interne.")
     .waitFor();
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
 
   await book(page, atlas).click();
   await reading(page).getByText("Préface du carnet des belvédères.").waitFor();
@@ -1060,7 +1064,7 @@ test("Chrome reads a B02 library database and recovers from an unavailable fragm
     .locator("#reader-status")
     .getByText(/introuvable|indisponible|impossible|absent/iu)
     .waitFor();
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
   await bookOpener(page, name).click();
   await reading(page)
     .getByText("Texte conservé de B02.", { exact: true })

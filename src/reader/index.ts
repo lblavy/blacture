@@ -1,4 +1,5 @@
 import type { ReadingIndex, ReadingPosition } from "../domain/progress";
+import type { ReadingTabPosition } from "../domain/reading-tabs";
 import { setStatusMessage } from "../status-message";
 import {
   readManifest,
@@ -15,6 +16,7 @@ import { visibleBookmarkTarget } from "./bookmark-position";
 import type { BookSearchMatch } from "./book-search";
 import {
   mountBookSearchPanel,
+  type BookSearchSnapshot,
   type BookSearchControls,
 } from "./book-search-panel";
 import {
@@ -46,9 +48,11 @@ import {
   type ReturnPoint,
 } from "./route";
 import { clearSearchHighlight, revealSearchMatch } from "./search-highlight";
+import { captureTabPosition, restoreTabPosition } from "./tab-position";
 
 interface ReaderControls {
   library: HTMLElement;
+  libraryHeading?: HTMLElement;
   panel: HTMLElement;
   heading: HTMLElement;
   contents: HTMLElement;
@@ -57,13 +61,24 @@ interface ReaderControls {
   preferences: ReadingPreferenceControls;
   previous: HTMLButtonElement;
   next: HTMLButtonElement;
-  returnToLibrary: HTMLButtonElement;
+  returnToLibrary?: HTMLButtonElement;
   returnToReference: HTMLButtonElement;
   status: HTMLElement;
   progress: ProgressControls;
   bookmarks: BookmarkPanelControls;
   search: BookSearchControls;
   skim: HTMLButtonElement;
+  onTabLibrary?: () => void;
+  onTabRoute?: (editionKey: string | undefined) => void;
+  onTabPosition?: (editionKey: string) => void;
+  onTabSkimming?: () => void;
+}
+
+export interface ReaderTabView {
+  position: ReadingTabPosition;
+  trail?: ReturnPoint[];
+  skimming?: boolean;
+  search?: BookSearchSnapshot;
 }
 
 interface BookNavigation {
@@ -132,6 +147,13 @@ export function startReader(
   let reloadPosition: ReadingPosition | undefined;
   let skimmingBook: string | undefined;
   let rendering: Promise<void> = Promise.resolve();
+  let publishedTabRoute: string | undefined;
+
+  function publishTabRoute(key: string | undefined) {
+    if (key === publishedTabRoute) return;
+    publishedTabRoute = key;
+    controls.onTabRoute?.(key);
+  }
   const outline = createOutline(
     controls.outline,
     controls.outlinePanel,
@@ -206,6 +228,7 @@ export function startReader(
       (element) => element.dataset.bookAction === bookAction,
     );
     const fallback =
+      controls.libraryHeading ??
       controls.library.querySelector<HTMLElement>("#library-title");
     (sameAction ?? controlsForBook[0] ?? fallback)?.focus();
   }
@@ -227,7 +250,7 @@ export function startReader(
     void progress.settled().then(refreshCatalog);
   }
 
-  function showLoading(route: ReaderRoute) {
+  function showLoading(route: ReaderRoute, tab?: ReaderTabView) {
     if (book?.key !== route.book) {
       setSkimming(undefined);
       bookmarks.close();
@@ -236,6 +259,7 @@ export function startReader(
       outline.show([]);
       flow.clear();
     }
+    if (tab) setSkimming(tab.skimming ? route.book : undefined);
     if (
       displayed?.book.key !== route.book ||
       displayed.fragment !== route.fragment
@@ -259,18 +283,37 @@ export function startReader(
     return book;
   }
 
-  function showPosition(
+  async function restoreTabScroll(
+    view: HTMLElement,
+    position: ReadingTabPosition,
+    signal: AbortSignal,
+  ) {
+    if (!restoreTabPosition(view, header, position)) return;
+    const grew = await flow.fillRestoredViewport(
+      position.offsetPx < 0 ? -1 : 1,
+    );
+    if (grew && !signal.aborted) restoreTabPosition(view, header, position);
+  }
+
+  async function showPosition(
     navigation: BookNavigation,
     route: ReaderRoute,
     fragment: string,
     position: { index: number; section: string },
     view: HTMLElement,
     fromSearch: boolean,
+    signal: AbortSignal,
+    tabPosition?: ReadingTabPosition,
   ) {
     const beginning =
       position.index === 0 ? controls.heading : (passageHeading(view) ?? view);
     showPassageTitle(navigation, position.section, view);
     const focused = fromSearch || focusPosition(view, beginning, route);
+    if (tabPosition) {
+      if (!focused) focusPosition(view, beginning, { book: navigation.key });
+      await restoreTabScroll(view, tabPosition, signal);
+      if (signal.aborted) return;
+    }
     flow.recordPosition(fragment);
     updatePosition(
       navigation,
@@ -279,7 +322,7 @@ export function startReader(
       reachedPosition(route, focused),
     );
     void bookmarks.refresh();
-    if (!focused)
+    if (!focused && !tabPosition)
       setStatusMessage(
         controls.status,
         "Renvoi indisponible dans ce passage.",
@@ -317,6 +360,7 @@ export function startReader(
       position: { fragmentId: fragment, ...target },
       ...(fromScroll ? { fromScroll } : {}),
     });
+    if (!fromScroll) controls.onTabPosition?.(navigation.key);
   }
 
   function showScrolledPosition(fragment: string) {
@@ -340,18 +384,20 @@ export function startReader(
     route: ReaderRoute | undefined,
     nextTrail: ReturnPoint[],
     fromSearch: boolean,
+    tab?: ReaderTabView,
   ) {
     request?.abort();
     progress.pause();
     if (!route) {
       resetReader();
+      publishTabRoute(undefined);
       return;
     }
     const started = performance.now();
     const next = new AbortController();
     request = next;
     trail = nextTrail;
-    showLoading(route);
+    showLoading(route, tab);
     try {
       const navigation = await loadBook(route.book, next.signal);
       if (!navigation) {
@@ -364,7 +410,14 @@ export function startReader(
         return;
       }
       next.signal.throwIfAborted();
-      await loadFragment(navigation, route, started, next.signal, fromSearch);
+      await loadFragment(
+        navigation,
+        route,
+        started,
+        next.signal,
+        fromSearch,
+        tab?.position,
+      );
     } catch {
       if (!next.signal.aborted) {
         setStatusMessage(
@@ -383,6 +436,7 @@ export function startReader(
     started: number,
     signal: AbortSignal,
     fromSearch: boolean,
+    tabPosition?: ReadingTabPosition,
   ) {
     const fragment = route.fragment ?? navigation.order[0];
     const position = fragment ? navigation.lookup.get(fragment) : undefined;
@@ -410,7 +464,17 @@ export function startReader(
     );
     if (!view || signal.aborted) return;
     performance.measure("fragment-open", { start: started });
-    showPosition(navigation, route, fragment, position, view, fromSearch);
+    await showPosition(
+      navigation,
+      route,
+      fragment,
+      position,
+      view,
+      fromSearch,
+      signal,
+      tabPosition,
+    );
+    if (!signal.aborted) publishTabRoute(navigation.key);
   }
 
   function setSkimming(key: string | undefined) {
@@ -426,8 +490,14 @@ export function startReader(
     if (!route || route.book !== displayed?.book.key || controls.panel.inert)
       return;
     const active = skimmingBook === undefined;
+    if (active) controls.onTabSkimming?.();
     setSkimming(active ? route.book : undefined);
-    const state = readerHistoryState(route, trail, skimmingBook);
+    const state = readerHistoryState(
+      route,
+      trail,
+      skimmingBook,
+      retainedTab(route),
+    );
     if (active) history.pushState(state, "");
     else history.replaceState(state, "");
   }
@@ -446,21 +516,25 @@ export function startReader(
     const restored = position
       ? readingRoute(route.book, position)
       : { book: route.book };
-    history.replaceState(null, "", readerHash(restored));
+    history.replaceState(
+      readerHistoryState(restored, [], undefined, retainedTab(restored)),
+      "",
+      readerHash(restored),
+    );
     lastEntry = location.hash + "[]";
     await render(restored, [], false);
   }
 
-  function synchronize(fromSearch = false) {
+  function synchronize(fromSearch = false, tab?: ReaderTabView) {
     if (controls.panel.inert) return rendering;
     const hash = location.hash;
     const route = parseReaderRoute(hash);
     const nextTrail = route ? readReturnTrail(history.state, route.book) : [];
-    const recover = route ? shouldRestoreSkimmedRoute(route) : false;
+    const recover = !tab && route ? shouldRestoreSkimmedRoute(route) : false;
     const entry = hash + JSON.stringify(nextTrail) + (recover ? "skim" : "");
-    if (entry !== lastEntry) {
+    if (tab || entry !== lastEntry) {
       lastEntry = entry;
-      rendering = renderEntry(route, nextTrail, fromSearch, recover);
+      rendering = renderEntry(route, nextTrail, fromSearch, recover, tab);
     }
     return rendering;
   }
@@ -470,18 +544,26 @@ export function startReader(
     points: ReturnPoint[],
     fromSearch: boolean,
     recover: boolean,
+    tab?: ReaderTabView,
   ) {
     pendingResume?.abort();
     if (route?.book !== book?.key) search.reset();
     else if (!fromSearch) search.close();
+    if (tab?.search) search.restore(tab.search);
     return route && recover
       ? restoreAfterSkimming(route)
-      : render(route, points, fromSearch);
+      : render(route, points, fromSearch, tab);
   }
 
   function shouldRestoreSkimmedRoute(route: ReaderRoute) {
     const temporary = isSkimmedEntry(history.state, route.book);
     return temporary !== (skimmingBook === route.book);
+  }
+
+  function retainedTab(route: ReaderRoute | undefined): string | undefined {
+    if (route && parseReaderRoute(location.hash)?.book === route.book)
+      return history.state?.blactureTab;
+    return undefined;
   }
 
   function navigate(
@@ -492,7 +574,12 @@ export function startReader(
     pendingResume?.abort();
     const url = new URL(location.href);
     url.hash = route ? readerHash(route) : "";
-    const state = readerHistoryState(route, returnPoints, skimmingBook);
+    const state = readerHistoryState(
+      route,
+      returnPoints,
+      skimmingBook,
+      retainedTab(route),
+    );
     const withinSkimming = route && route.book === skimmingBook;
     if (fromSearch || withinSkimming) history.replaceState(state, "", url);
     else history.pushState(state, "", url);
@@ -548,6 +635,69 @@ export function startReader(
     } finally {
       if (pendingResume === controller) pendingResume = undefined;
     }
+  }
+
+  function captureTab(): ReaderTabView | undefined {
+    if (!displayed || controls.panel.hidden) return;
+    const { book: navigation, fragment } = displayed;
+    const searchState = search.snapshot();
+    return {
+      position: captureTabPosition(
+        controls.contents,
+        header,
+        navigation.key,
+        fragment,
+        flow.hasExplicitPosition(),
+      ),
+      trail: [...trail],
+      skimming: skimmingBook === navigation.key,
+      ...(searchState ? { search: searchState } : {}),
+    };
+  }
+
+  async function showTab(entry: CatalogEntry, saved?: ReaderTabView) {
+    if (saved?.position.editionKey !== entry.key) return open(entry);
+    const opener = document.activeElement;
+    pendingResume?.abort();
+    const controller = new AbortController();
+    pendingResume = controller;
+    try {
+      const manifest = await tabManifest(entry.key, controller.signal);
+      if (controller.signal.aborted) return;
+      const { fragmentId } = saved.position;
+      if (
+        !manifest?.sections.some((section) =>
+          section.fragmentIds.includes(fragmentId),
+        )
+      )
+        return open(entry);
+      if (opener instanceof HTMLElement) focusBeforeReading = opener;
+      return restoreTabView(saved);
+    } finally {
+      if (pendingResume === controller) pendingResume = undefined;
+    }
+  }
+
+  function tabManifest(key: string, signal: AbortSignal) {
+    if (book?.key === key) return book.manifest;
+    return readManifest(key, signal).catch(() => undefined);
+  }
+
+  function restoreTabView(saved: ReaderTabView) {
+    const { editionKey, fragmentId, blockId } = saved.position;
+    const route: ReaderRoute = {
+      book: editionKey,
+      fragment: fragmentId,
+      ...(blockId ? { block: blockId } : {}),
+    };
+    const state = readerHistoryState(
+      route,
+      saved.trail ?? [],
+      saved.skimming ? editionKey : undefined,
+      retainedTab(route),
+    );
+    history.replaceState(state, "", readerHash(route));
+    return synchronize(false, saved);
   }
 
   function goToFragment(fragment: string) {
@@ -640,10 +790,11 @@ export function startReader(
   controls.skim.addEventListener("click", toggleSkimming, {
     signal: listeners.signal,
   });
-  controls.returnToLibrary.addEventListener(
+  controls.returnToLibrary?.addEventListener(
     "click",
     () => {
-      void navigate();
+      if (controls.onTabLibrary) controls.onTabLibrary();
+      else void navigate();
     },
     { signal: listeners.signal },
   );
@@ -701,6 +852,9 @@ export function startReader(
 
   return {
     open,
+    captureTab,
+    showTab,
+    showTabLibrary: () => navigate(),
     refreshAfterSync,
     setBookMode: progress.setBookMode,
     preservePositionForReload() {

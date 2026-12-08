@@ -27,6 +27,11 @@ const {
 }));
 vi.mock("../src/import-screen", () => ({ startImportScreen: start }));
 vi.mock("../src/reader", () => ({ startReader }));
+vi.mock("../src/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/storage")>()),
+  listBooks: vi.fn().mockResolvedValue([]),
+  readReadingTabs: vi.fn().mockResolvedValue([]),
+}));
 vi.mock("../src/worker-client", () => ({ registerOfflineWorker: register }));
 vi.mock("../src/install-support", () => ({ startInstallSupport: install }));
 vi.mock("../src/storage-persistence", () => ({

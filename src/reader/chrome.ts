@@ -7,6 +7,7 @@ interface ReaderChromeControls {
   search?: HTMLDetailsElement;
   splitter?: HTMLElement;
   notifications?: HTMLDetailsElement;
+  tabs?: HTMLElement;
 }
 
 type ReaderWidth = Pick<MediaQueryList, "matches" | "addEventListener">;
@@ -21,6 +22,7 @@ export function mountReaderChrome(
     search,
     splitter,
     notifications,
+    tabs,
   }: ReaderChromeControls,
   width: ReaderWidth | undefined = window.matchMedia?.("(min-width: 52rem)"),
 ) {
@@ -73,8 +75,9 @@ export function mountReaderChrome(
   layout.addEventListener("focusin", () => {
     if (outline.parentElement === toolbar) outline.open = false;
   });
-  toolbar.addEventListener("click", ({ target }) => {
-    if (!(target instanceof Element) || !target.closest("#reader-back")) return;
+  tabs?.addEventListener("click", ({ target }) => {
+    if (!(target instanceof Element) || !target.closest(".reading-tab-select"))
+      return;
     for (const menu of openMenus()) menu.open = false;
   });
   toolbar.addEventListener("keydown", (event) => {

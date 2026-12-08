@@ -390,12 +390,22 @@ export function createReadingFlow(
     clear();
   }
 
+  async function fillRestoredViewport(direction: Direction) {
+    const session = current;
+    if (!session?.ready) return false;
+    const before = edge(session, direction);
+    lastOffset = window.scrollY;
+    await fillAfterMovement(session, direction);
+    return current === session && before !== edge(session, direction);
+  }
+
   return {
     open,
     clear,
     dispose,
     get,
     recordPosition,
+    fillRestoredViewport,
     hasExplicitPosition: () => current?.explicitPosition === true,
   };
 }

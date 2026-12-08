@@ -224,6 +224,170 @@ describe("lecteur local", () => {
     vi.unstubAllGlobals();
   });
 
+  it("retrouve le passage et le feuilletage en revenant dans un onglet", async () => {
+    const { entry } = await skimFixture();
+    const controls = makeControls();
+    const onTabLibrary = vi.fn();
+    const onTabRoute = vi.fn();
+    reader = startReader({ ...controls, onTabLibrary, onTabRoute });
+    await reader.showTab(entry);
+    controls.skim.click();
+    controls.next.click();
+    await vi.waitFor(() =>
+      expect(
+        controls.outline.querySelector("[aria-current]")?.textContent,
+      ).toContain("Chapitre feuilleté"),
+    );
+    const saved = reader.captureTab();
+    expect(saved).toMatchObject({
+      skimming: true,
+      position: { editionKey: entry.key },
+    });
+    controls.returnToLibrary.click();
+    expect(onTabLibrary).toHaveBeenCalledOnce();
+    await reader.showTabLibrary();
+    expect(reader.captureTab()).toBeUndefined();
+    await reader.showTab(entry, saved);
+    expect(controls.skim.getAttribute("aria-pressed")).toBe("true");
+    expect(reader.captureTab()).toEqual(saved);
+    expect(onTabRoute.mock.calls).toEqual([
+      [entry.key],
+      [undefined],
+      [entry.key],
+    ]);
+  });
+
+  it("retrouve la position exacte dans le bloc ou la proportion sur un onglet redimensionné", async () => {
+    const { entry } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.showTab(entry);
+    let blockTop = -52;
+    let blockHeight = 400;
+    const toolbar = controls.progress.toolbar;
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === toolbar) return new DOMRect(0, 0, 800, 48);
+        if (
+          this.hasAttribute("data-block-id") ||
+          this.hasAttribute("data-reader-fragment")
+        )
+          return new DOMRect(0, blockTop, 400, blockHeight);
+        return new DOMRect();
+      });
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+    try {
+      const saved = reader.captureTab();
+      expect(saved?.position).toMatchObject({
+        offsetPx: 100,
+        offsetRatio: 0.25,
+        blockHeight: 400,
+      });
+      expect(saved?.position.blockId).toBeTruthy();
+      await reader.showTabLibrary();
+      blockTop = 200;
+      await reader.showTab(entry, saved);
+      expect(scroll).toHaveBeenLastCalledWith({
+        top: 252,
+        behavior: "instant",
+      });
+      blockHeight = 800;
+      await reader.showTab(entry, saved);
+      expect(scroll).toHaveBeenLastCalledWith({
+        top: 352,
+        behavior: "instant",
+      });
+    } finally {
+      bounds.mockRestore();
+      scroll.mockRestore();
+    }
+  });
+
+  it("retrouve le retour depuis un renvoi en basculant entre deux onglets", async () => {
+    stubBlobUrls();
+    const first = await saveEdition(sample());
+    const { entry: second } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.showTab(first);
+    controls.contents
+      .querySelector<HTMLAnchorElement>("a[data-target-anchor=note]")!
+      .click();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.id).toBe("blacture-anchor-note"),
+    );
+    const saved = reader.captureTab();
+    expect(saved?.trail).toHaveLength(1);
+    await reader.showTab(second);
+    expect(controls.returnToReference.hidden).toBe(true);
+    await reader.showTab(first, saved);
+    expect(controls.returnToReference.hidden).toBe(false);
+    controls.returnToReference.click();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.textContent).toBe("Note"),
+    );
+  });
+
+  it("charge le passage voisin si le retour dans un onglet atteint la fin du contenu monté", async () => {
+    const { entry, book } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.showTab(entry);
+    const saved = reader.captureTab()!;
+    let fragmentTop = 100;
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.hasAttribute("data-reader-fragment"))
+          return new DOMRect(0, fragmentTop, 400, window.innerHeight * 2);
+        return new DOMRect();
+      });
+    const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {
+      fragmentTop = -window.innerHeight - 100;
+    });
+    try {
+      saved.position.blockHeight = window.innerHeight * 2;
+      saved.position.offsetPx = window.innerHeight * 2 - 20;
+      saved.position.offsetRatio =
+        saved.position.offsetPx / saved.position.blockHeight;
+      await reader.showTabLibrary();
+      await reader.showTab(entry, saved);
+      const neighbor = book.sections[1]!.fragmentIds[0]!;
+      expect(
+        controls.contents.querySelector(`[data-reader-fragment="${neighbor}"]`),
+      ).not.toBeNull();
+    } finally {
+      bounds.mockRestore();
+      scroll.mockRestore();
+    }
+  });
+
+  it("utilise la reprise habituelle si la position d’onglet concerne un autre livre ou un passage absent", async () => {
+    const { book, entry } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    for (const editionKey of ["autre édition", entry.key]) {
+      await reader.showTab(entry, {
+        position: {
+          editionKey,
+          fragmentId: "absent",
+          offsetPx: 0,
+          offsetRatio: 0,
+          blockHeight: 0,
+        },
+        skimming: true,
+      });
+      expect(reader.captureTab()).toMatchObject({
+        position: {
+          editionKey: entry.key,
+          fragmentId: book.sections[0]!.fragmentIds[0],
+        },
+        skimming: false,
+      });
+    }
+  });
+
   it.each(["bibliothèque", "rechargement"])(
     "rétablit la dernière consultation après feuilletage via %s",
     async (reopening) => {
@@ -239,6 +403,8 @@ describe("lecteur local", () => {
         ),
       );
 
+      const workId = JSON.parse(entry.key)[0] as string;
+      history.replaceState({ ...history.state, blactureTab: workId }, "");
       controls.skim.click();
       controls.next.click();
       await vi.waitFor(() =>
@@ -269,6 +435,9 @@ describe("lecteur local", () => {
         ).toBe("Chapitre initial"),
       );
       expect(controls.skim.getAttribute("aria-pressed")).toBe("false");
+      if (reopening === "rechargement") {
+        expect(history.state?.blactureTab).toBe(workId);
+      }
     },
   );
 

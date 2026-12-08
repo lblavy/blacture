@@ -142,7 +142,7 @@ test("Chrome touch keeps independently named bookmarks and removes one offline a
   assert.ok(excerpts[0]?.includes(first) && excerpts[1]?.includes(second));
   await closeBookmarks(page);
   await chapter(page, "Le chemin", last);
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).tap();
+  await page.locator("#reading-library-tab").tap();
   await page.close();
 
   const reopened = await context.newPage();
@@ -168,9 +168,7 @@ test("Chrome touch keeps independently named bookmarks and removes one offline a
     .filter({ hasText: first })
     .waitFor({ state: "detached" });
   assert.equal(await bookmarkRows(reopened).count(), 1);
-  await reopened
-    .getByRole("button", { name: "Retour à la bibliothèque" })
-    .tap();
+  await reopened.locator("#reading-library-tab").tap();
   await reopened.close();
 
   const afterRemoval = await context.newPage();

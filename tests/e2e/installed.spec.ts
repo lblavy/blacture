@@ -127,7 +127,7 @@ async function addReadingState(app: Page) {
   await app.getByRole("button", { name: "Passage suivant" }).click();
   await app.getByText(ending, { exact: true }).waitFor();
   await addBookmarkHere(app, ending);
-  await app.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await app.locator("#reading-library-tab").click();
   await chooseBookAction(app, title, "Marquer comme lu");
   await recentBook(app, title).getByText("Terminé", { exact: true }).waitFor();
 }

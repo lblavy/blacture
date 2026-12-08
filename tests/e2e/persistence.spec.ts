@@ -171,7 +171,7 @@ test("Chrome remembers a refusal after reload and retries from Notifications whi
     .locator("#fragment-preview")
     .getByText(passage, { exact: true })
     .waitFor();
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
 
   await page.evaluate(() =>
     sessionStorage.setItem("qa-persistence-mode", "grant"),

@@ -114,6 +114,7 @@ function googleFixture(origin: string) {
   let resourceDownload: Promise<void> | undefined;
   const movedFiles: string[] = [];
   const readingDownloads: { context: BrowserContext; id: string }[] = [];
+  const closedTabDownloads: { context: BrowserContext; id: string }[] = [];
   const listQueries: { context: BrowserContext; query: string }[] = [];
   const headers = {
     "access-control-allow-origin": origin,
@@ -162,6 +163,20 @@ function googleFixture(origin: string) {
     return route.fulfill({ headers, json: describe({ metadata, body }) });
   }
 
+  function trackDownload(
+    context: BrowserContext,
+    file: { metadata: Descriptor; body: Buffer },
+  ) {
+    if (isReadingBatch(file.metadata, file.body))
+      readingDownloads.push({ context, id: file.metadata.id });
+    if (
+      file.metadata.appProperties.kind === "progress" &&
+      file.body.includes('"opening":') &&
+      file.body.includes('"kind":"closed"')
+    )
+      closedTabDownloads.push({ context, id: file.metadata.id });
+  }
+
   async function respondWithFile(route: Route, url: URL) {
     const id = url.pathname.split("/").at(-1) ?? "";
     const file = files.get(id);
@@ -179,11 +194,7 @@ function googleFixture(origin: string) {
     }
     if (url.searchParams.get("alt") !== "media")
       return route.fulfill({ headers, json: describe(file) });
-    if (isReadingBatch(file.metadata, file.body))
-      readingDownloads.push({
-        context: route.request().frame().page().context(),
-        id,
-      });
+    trackDownload(route.request().frame().page().context(), file);
     if (file.metadata.appProperties.kind === "resource") await resourceDownload;
     return route.fulfill({
       headers,
@@ -262,6 +273,12 @@ function googleFixture(origin: string) {
   }
   return {
     attach,
+    downloadedTabClosures: (context: BrowserContext) =>
+      new Set(
+        closedTabDownloads
+          .filter((entry) => entry.context === context)
+          .map(({ id }) => id),
+      ).size,
     seedOldRootFiles(ids?: readonly string[]) {
       const moved: string[] = [];
       for (const { metadata } of files.values()) {
@@ -409,12 +426,18 @@ async function markSectionRead(page: Page, next = false) {
       .click();
   }
   await markInOutline(page, next ? "Deuxième passage" : bookTitle);
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await readingTab(page, "Bibliothèque").click();
 }
 
 async function focus(page: Page) {
   await page.bringToFront();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+}
+
+function readingTab(page: Page, name: string) {
+  return page
+    .getByRole("navigation", { name: "Onglets de lecture" })
+    .getByRole("button", { name, exact: true });
 }
 
 async function waitForEditions(
@@ -441,7 +464,7 @@ async function publishUnreadSection(
     "Deuxième passage",
     /^Non commencé(?:\.|$)/u,
   );
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await readingTab(page, "Bibliothèque").click();
   await focus(page);
   for (
     let attempt = 0;
@@ -802,11 +825,11 @@ test("Chrome keeps the reading position and toolbar still during background Driv
           assert.deepEqual(await readerLayout(page), idle);
           await indicator.waitFor();
           const icon = await indicator.boundingBox();
-          const toolbar = await page.locator("#reader-toolbar").boundingBox();
-          assert.ok(icon && toolbar);
+          const tabBar = await page.locator(".site-tab-bar").boundingBox();
+          assert.ok(icon && tabBar);
           assert.ok(
-            icon.y >= toolbar.y &&
-              icon.y + icon.height <= toolbar.y + toolbar.height,
+            icon.y >= tabBar.y &&
+              icon.y + icon.height <= tabBar.y + tabBar.height,
           );
         } finally {
           release();
@@ -1032,7 +1055,7 @@ test("Chrome organizes existing Drive files only after confirmation and preserve
       /^Non commencé(?:\.|$)/u,
     );
     await markInOutline(b, "Deuxième passage");
-    await b.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+    await readingTab(b, "Bibliothèque").click();
     const previousBatches = new Set(google.readingBatchIds());
     await second.setOffline(false);
     await waitForDriveSync(b);
@@ -1150,7 +1173,7 @@ test(
       await recentBook(a, bookTitle)
         .getByText(/^En cours/u)
         .waitFor();
-      await b.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+      await readingTab(b, "Bibliothèque").click();
       const previousProgress = await recentBook(b, bookTitle)
         .locator(".recent-reading-progress")
         .textContent();
@@ -1361,17 +1384,196 @@ async function openAndReturn(page: Page, title: string) {
     .getByText(title, { exact: true })
     .waitFor();
   await page.locator("#fragment-preview p").first().waitFor();
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await readingTab(page, "Bibliothèque").click();
   await recentBook(page, title).waitFor();
 }
 
 async function shareConsultation(page: Page, title: string) {
   await openAndReturn(page, title);
+  await synchronizeNow(page);
+}
+
+async function synchronizeNow(page: Page) {
   const drive = await openDriveSettings(page);
   await drive.getByRole("button", { name: "Synchroniser maintenant" }).click();
   await waitForDriveSync(page);
   await closeSettings(page);
 }
+
+async function waitForTabClosure(
+  page: Page,
+  google: ReturnType<typeof googleFixture>,
+  count: number,
+) {
+  const context = page.context();
+  for (
+    let attempt = 0;
+    attempt < 100 && google.downloadedTabClosures(context) < count;
+    attempt++
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(
+    google.downloadedTabClosures(context) >= count,
+    "The active reader downloaded the tab closure after reconnecting",
+  );
+  await page.waitForFunction(
+    () => !document.getElementById("drive-sync-activity")?.textContent,
+  );
+}
+
+test(
+  "Chrome with synthetic Drive shares reading tabs, defers passive closure and preserves newer reading after a delayed closure",
+  { timeout: 60_000 },
+  async () => {
+    await withDriveFixture(async (browser, origin, google) => {
+      const { a, b, second } = await connectedReaderPair(
+        browser,
+        origin,
+        google,
+      );
+      const primary = "Balade le long de la rivière";
+      const other = "Sentier des crêtes";
+      const paragraph = "Les bouleaux bordent le chemin vers le nord. ".repeat(
+        110,
+      );
+      const positionMarker = "Repère central du sentier de la rivière.";
+
+      await closeSettings(a);
+      for (const title of [primary, other]) {
+        await chooseImport(a, {
+          name: `${title}.md`,
+          mimeType: "text/markdown",
+          buffer: Buffer.from(
+            `# Une randonnée\n\nCette randonnée est extraite de « ${title} ». ${paragraph}\n\n${title === primary ? positionMarker : "Un point de vue sur les crêtes."} ${paragraph}\n\n${paragraph}`,
+          ),
+        });
+        await bookOpener(a, title).waitFor();
+      }
+
+      await bookOpener(a, primary).click();
+      await a
+        .locator("#fragment-preview p")
+        .filter({ hasText: positionMarker })
+        .evaluate((node) => {
+          const header = document.querySelector("#site-header")!;
+          window.scrollBy({
+            top:
+              node.getBoundingClientRect().top -
+              header.getBoundingClientRect().bottom +
+              129,
+            behavior: "instant",
+          });
+        });
+      const readGeometry = (node: Element) => {
+        const header = document.querySelector("#site-header")!;
+        return {
+          gap:
+            node.getBoundingClientRect().top -
+            header.getBoundingClientRect().bottom,
+          height: node.getBoundingClientRect().height,
+          scrollY,
+          width: innerWidth,
+        };
+      };
+      const source = await a
+        .locator("#fragment-preview p")
+        .filter({ hasText: positionMarker })
+        .evaluate(readGeometry);
+      assert.ok(source.gap < -100 && source.gap > -150, JSON.stringify(source));
+      await readingTab(a, "Bibliothèque").click();
+      await bookOpener(a, other).click();
+      await readingTab(a, "Bibliothèque").click();
+      await synchronizeNow(a);
+
+      await b.goto(origin);
+      await focus(b);
+      await connect(b);
+      await closeSettings(b);
+      await b.locator("#library").waitFor();
+      await readingTab(b, other).waitFor();
+      await readingTab(b, primary).click();
+      const marker = b
+        .locator("#fragment-preview p")
+        .filter({ hasText: positionMarker });
+      const anchor = await marker.elementHandle();
+      assert.ok(anchor);
+      await b.waitForFunction(
+        ({ node, gap }) => {
+          const header = document.querySelector("#site-header")!;
+          return (
+            Math.abs(
+              node.getBoundingClientRect().top -
+                header.getBoundingClientRect().bottom -
+                gap,
+            ) <= 3
+          );
+        },
+        { node: anchor, gap: source.gap },
+      );
+      await second.setOffline(true);
+      await focus(a);
+      await readingTab(a, `Fermer l’onglet ${primary}`).click();
+      await synchronizeNow(a);
+
+      await second.setOffline(false);
+      await focus(b);
+      await waitForTabClosure(b, google, 1);
+      await b.locator("#reader-title").filter({ hasText: primary }).waitFor();
+      assert.ok(await readingTab(b, primary).isVisible());
+      const receiving = await anchor.evaluate(readGeometry);
+      assert.ok(
+        Math.abs(receiving.gap - source.gap) <= 3,
+        JSON.stringify(receiving),
+      );
+      await anchor.dispose();
+      await readingTab(b, other).click();
+      await readingTab(b, primary).waitFor({ state: "detached" });
+      await b.locator("#reader-title").filter({ hasText: other }).waitFor();
+
+      await focus(a);
+      await openAndReturn(a, primary);
+      await synchronizeNow(a);
+      await focus(b);
+      await readingTab(b, primary).waitFor();
+      await b.locator("#reader-title").filter({ hasText: other }).waitFor();
+      await readingTab(b, primary).click();
+      await marker.waitFor();
+      await b.locator("#reader-title").filter({ hasText: primary }).waitFor();
+      await second.setOffline(true);
+      await focus(a);
+      await readingTab(a, `Fermer l’onglet ${primary}`).click();
+      await synchronizeNow(a);
+      await focus(b);
+      const beforeWheel = await b.evaluate(() => scrollY);
+      await b.mouse.move(640, 450);
+      assert.equal(
+        await b.evaluate(
+          () => document.elementFromPoint(640, 450)?.closest("#reader")?.id,
+        ),
+        "reader",
+        "The wheel points into the active book",
+      );
+      await b.mouse.wheel(0, 164);
+      await b.waitForFunction((y) => scrollY >= y + 100, beforeWheel);
+      const afterWheel = await marker.evaluate(readGeometry);
+      await second.setOffline(false);
+      await waitForTabClosure(b, google, 2);
+      assert.ok(
+        Math.abs((await marker.evaluate(readGeometry)).gap - afterWheel.gap) <=
+          3,
+      );
+      await readingTab(b, other).click();
+      await b.locator("#reader-title").filter({ hasText: other }).waitFor();
+      await readingTab(b, primary).waitFor();
+      await readingTab(b, "Bibliothèque").click();
+      await synchronizeNow(b);
+      await focus(a);
+      await readingTab(a, primary).waitFor();
+      await a.locator("#library").waitFor();
+    });
+  },
+);
 
 test(
   "Chrome shares the last consulted book and an offline deletion survives stale reading and reloads",

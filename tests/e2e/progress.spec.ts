@@ -73,8 +73,8 @@ async function centerPassage(page: Page, text: string, fraction = 0.5) {
     if (!article) throw new Error("Reader article missing");
     article.style.paddingBlock = "60vh";
     element.scrollIntoView({ block: "center" });
-    const toolbar = document.querySelector(".reader-toolbar");
-    const occupied = Math.max(0, toolbar?.getBoundingClientRect().bottom ?? 0);
+    const header = document.querySelector("#site-header");
+    const occupied = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
     const passage = element.getBoundingClientRect();
     window.scrollBy(
       0,
@@ -389,7 +389,7 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
   await centerPassage(page, chapterSeven);
   await page.clock.runFor(1_200);
   await expectSectionProgress(page, "Chapitre 7", /terminé/iu);
-  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  const back = page.locator("#reading-library-tab");
   await back.click();
 
   await bookOpener(page, title).click();
@@ -543,7 +543,7 @@ test("Chrome accrues active dwell cumulatively and keeps a reset across offline 
   await page.clock.runFor(4_500);
   await expectSectionProgress(page, "Lanterne", /terminé/iu);
 
-  const back = page.getByRole("button", { name: "Retour à la bibliothèque" });
+  const back = page.locator("#reading-library-tab");
   await back.click();
   const completedEntry = recentBook(page, title);
   await completedEntry.getByText(/terminé/iu).waitFor();
@@ -655,7 +655,7 @@ test("Chrome marks a whole book from the library and keeps the latest passage th
     .getByRole("button", { name: "Le pont", exact: true })
     .click();
   await reading(page).getByText(second, { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
   const card = recentBook(page, title);
   await card.getByText("Terminé", { exact: true }).waitFor();
   await answerConfirmation(page, () =>
@@ -768,7 +768,7 @@ test("Chrome preserves progress and the reading position during offline skimming
   await page.clock.runFor(12_000);
   await expectSectionProgress(page, chapter(10), /^Non commencé(?:\.|$)/u);
 
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).tap();
+  await page.locator("#reading-library-tab").tap();
   await opener.waitFor();
   await page.reload();
   await page.waitForFunction(
@@ -810,6 +810,8 @@ test("Chrome preserves progress and the reading position during offline skimming
   await page.setViewportSize({ width: 1200, height: 844 });
   await label.waitFor({ state: "visible" });
   assert.equal(await label.textContent(), "Feuilleter");
+  // Clear the sticky :hover left by the touch toggle before comparing idle styles.
+  await page.touchscreen.tap(1, 1);
   await page.mouse.move(0, 0);
   const chromeStyle = (control: Locator) =>
     control.evaluate((element) => {

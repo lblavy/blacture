@@ -1,0 +1,312 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mountReadingTabs } from "../src/reading-tabs";
+import type { ReadingTab, ReadingTabChange } from "../src/domain/reading-tabs";
+import { readerHash } from "../src/reader/route";
+
+const book = (id: string) => ({
+  key: JSON.stringify([id, "edition"]),
+  title: id,
+  firstFragmentId: "first",
+  resourceBytes: 0,
+});
+
+const position = (id: string, offsetPx: number) => ({
+  editionKey: book(id).key,
+  fragmentId: "first",
+  blockId: "text",
+  blockHeight: 1000,
+  offsetPx,
+  offsetRatio: offsetPx / 1000,
+});
+
+let mounted: ReturnType<typeof mountReadingTabs> | undefined;
+afterEach(() => {
+  mounted?.dispose();
+  history.replaceState(null, "", location.pathname);
+});
+
+function fixture(reloadedBook?: string) {
+  document.body.innerHTML = `<ul></ul><section id="reader"><p>Texte</p></section>`;
+  const list = document.querySelector("ul")!;
+  const contents = document.querySelector<HTMLElement>("#reader")!;
+  const records = new Map<string, ReadingTab>();
+  const reader = {
+    captureTab: vi.fn(),
+    showTab: vi.fn().mockResolvedValue(undefined),
+    showTabLibrary: vi.fn().mockResolvedValue(undefined),
+  };
+  const tabRecords = () => Promise.resolve([...records.values()]);
+  const change = vi.fn(async (edit: ReadingTabChange) => {
+    if (edit.kind === "open") {
+      if (edit.replaces) records.delete(edit.replaces);
+      records.set(edit.workId, { workId: edit.workId, opening: edit.workId });
+    } else if (edit.kind === "close") {
+      records.delete(edit.workId);
+    } else if (edit.kind === "use") {
+      const current = records.get(edit.workId);
+      records.set(edit.workId, {
+        workId: edit.workId,
+        opening: edit.opening,
+        position: edit.position ?? current?.position,
+      });
+    } else {
+      const current = records.get(edit.workId);
+      if (current)
+        records.set(edit.workId, { ...current, position: edit.position });
+    }
+    return tabRecords();
+  });
+  const report = vi.fn();
+  mounted = mountReadingTabs(
+    { list, contents },
+    {
+      reader,
+      read: tabRecords,
+      change,
+      catalog: async () => [book("A"), book("B")],
+      changed: vi.fn(),
+      report,
+    },
+    reloadedBook,
+  );
+  const pick = (title: string) =>
+    Array.from(list.querySelectorAll<HTMLButtonElement>("button")).find(
+      (control) =>
+        (control.getAttribute("aria-label") ?? control.textContent) === title,
+    )!;
+  return {
+    tabs: mounted,
+    contents,
+    list,
+    records,
+    reader,
+    pick,
+    change,
+    report,
+  };
+}
+
+describe("reading tabs", () => {
+  it("reactivates an existing book and keeps the pinned library tab", async () => {
+    const { tabs, reader, pick, change } = fixture();
+    await tabs.open(book("A"));
+    reader.captureTab.mockReturnValue({
+      position: position("A", 450),
+      skimming: true,
+    });
+    pick("Bibliothèque").click();
+    await tabs.settled();
+    await tabs.open(book("A"));
+    expect(pick("Bibliothèque")).toBeTruthy();
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+    expect(reader.showTab).toHaveBeenLastCalledWith(book("A"), {
+      position: position("A", 450),
+      skimming: true,
+    });
+    expect(
+      change.mock.calls.filter(([edit]) => edit.kind === "open"),
+    ).toHaveLength(1);
+  });
+
+  it("keeps reading a remotely closed tab until the user switches", async () => {
+    const { tabs, records, reader, pick, change } = fixture();
+    await tabs.open(book("A"));
+    records.set("B", {
+      workId: "B",
+      opening: "B",
+      position: position("B", 650),
+    });
+    await tabs.refresh();
+    records.delete("A");
+    await tabs.refresh();
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+    expect(reader.showTab).toHaveBeenCalledOnce();
+    reader.captureTab.mockReturnValue({ position: position("A", 230) });
+    pick("A").focus();
+    window.dispatchEvent(new Event("scroll"));
+    pick("B").click();
+    await tabs.settled();
+    expect(pick("A")).toBeUndefined();
+    expect(reader.showTab).toHaveBeenLastCalledWith(book("B"), {
+      position: position("B", 650),
+    });
+    expect(change.mock.calls.map(([edit]) => [edit.workId, edit.kind])).toEqual(
+      [
+        ["A", "open"],
+        ["B", "use"],
+      ],
+    );
+    pick("Bibliothèque").click();
+    await tabs.settled();
+    expect(pick("Bibliothèque")).toBeTruthy();
+  });
+
+  it("applies a remote position on the next activation without moving the open reader", async () => {
+    const { tabs, records, reader, pick } = fixture();
+    const theBook = book("A");
+    const local = position("A", 125);
+    const remote = position("A", 650);
+    records.set("A", { workId: "A", opening: "first", position: local });
+    await tabs.settled();
+    reader.captureTab.mockReturnValue({ position: local });
+    await tabs.open(theBook);
+    records.set("A", { workId: "A", opening: "first", position: remote });
+    await tabs.refresh();
+    expect(reader.showTab).toHaveBeenCalledOnce();
+    pick("Bibliothèque").click();
+    await tabs.settled();
+    expect(records.get("A")?.position).toEqual(remote);
+    pick("A").click();
+    await tabs.settled();
+    expect(reader.showTab).toHaveBeenLastCalledWith(theBook, {
+      position: remote,
+    });
+  });
+
+  it("keeps open books when choosing another from the pinned library", async () => {
+    const { tabs, reader, records, pick } = fixture();
+    await tabs.open(book("A"));
+    reader.captureTab.mockReturnValue({ position: position("A", 50) });
+    await tabs.browse();
+    expect(records.has("A")).toBe(true);
+    expect(pick("Bibliothèque").getAttribute("aria-current")).toBe("page");
+    pick("A").click();
+    await tabs.settled();
+    expect(reader.showTab).toHaveBeenLastCalledWith(book("A"), {
+      position: position("A", 50),
+    });
+    await tabs.browse();
+    await tabs.open(book("B"));
+    expect([...records.keys()]).toEqual(["A", "B"]);
+    expect(pick("A")).toBeTruthy();
+    expect(pick("Bibliothèque").getAttribute("aria-current")).toBeNull();
+  });
+
+  it("restores the saved position when reloading an active reader", async () => {
+    const theBook = book("A");
+    const { tabs, reader, records } = fixture(theBook.key);
+    records.set("A", {
+      workId: "A",
+      opening: "A",
+      position: position("A", 125),
+    });
+    await tabs.settled();
+    tabs.routeChanged(theBook.key);
+    await tabs.settled();
+    expect(reader.showTab).toHaveBeenLastCalledWith(theBook, {
+      position: position("A", 125),
+    });
+  });
+
+  it("does not reopen a remotely closed tab from its old browser history", async () => {
+    const theBook = book("A");
+    const { tabs, reader, records, pick } = fixture(theBook.key);
+    await tabs.open(theBook);
+    history.replaceState({ blactureTab: "A" }, "");
+    records.delete("A");
+    await tabs.refresh();
+    tabs.routeChanged(theBook.key);
+    await tabs.settled();
+    expect(reader.showTabLibrary).toHaveBeenCalledOnce();
+    expect(pick("A")).toBeUndefined();
+    expect(records.size).toBe(0);
+  });
+
+  it("preserves another book's history marker during a scroll before its route is rendered", async () => {
+    const { tabs } = fixture();
+    await tabs.open(book("A"));
+    history.replaceState(
+      { blactureTab: "B" },
+      "",
+      readerHash({ book: book("B").key }),
+    );
+    window.dispatchEvent(new Event("scroll"));
+    expect(history.state?.blactureTab).toBe("B");
+  });
+
+  it("flushes the current position even during continuous scrolling", async () => {
+    const { tabs, reader, records } = fixture();
+    await tabs.open(book("A"));
+    vi.useFakeTimers();
+    try {
+      for (let i = 1; i < 5; i++) {
+        reader.captureTab.mockReturnValue({ position: position("A", i * 50) });
+        window.dispatchEvent(new Event("scroll"));
+        await vi.advanceTimersByTimeAsync(800);
+      }
+      await tabs.settled();
+      expect(records.get("A")?.position).toEqual(position("A", 200));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the library selected when opening another book fails", async () => {
+    const { tabs, reader, pick, change, report } = fixture();
+    await tabs.open(book("A"));
+    await tabs.browse();
+    change.mockRejectedValueOnce(new Error("Stockage indisponible"));
+    await tabs.open(book("B"));
+    expect(report).toHaveBeenCalledOnce();
+    expect(pick("Bibliothèque").getAttribute("aria-current")).toBe("page");
+    expect(pick("B")).toBeUndefined();
+    expect(reader.showTab).toHaveBeenCalledOnce();
+  });
+
+  it("blocks tab changes during an update and propagates a failed checkpoint", async () => {
+    const { tabs, list, change, pick, reader } = fixture();
+    await tabs.open(book("A"));
+    reader.captureTab.mockReturnValue({ position: position("A", 100) });
+    change.mockRejectedValueOnce(new Error("Stockage indisponible"));
+    await expect(tabs.prepareUpdate()).rejects.toThrow("Stockage indisponible");
+    expect(list.inert).toBe(false);
+    const release = await tabs.prepareUpdate();
+    expect(list.inert).toBe(true);
+    await tabs.open(book("B"));
+    expect(pick("B")).toBeUndefined();
+    release();
+    expect(list.inert).toBe(false);
+  });
+
+  it.each(["select", "scroll", "swipe"])(
+    "resumes a remotely closed active tab after a deliberate %s",
+    async (gesture) => {
+      const { tabs, contents, records, reader, pick, change } = fixture();
+      await tabs.open(book("A"));
+      records.delete("A");
+      await tabs.refresh();
+      reader.captureTab.mockReturnValue({ position: position("A", 230) });
+      if (gesture === "select") pick("A").click();
+      else {
+        window.dispatchEvent(new Event("scroll"));
+        if (gesture === "scroll")
+          contents.dispatchEvent(
+            new WheelEvent("wheel", { bubbles: true, deltaY: 100 }),
+          );
+        else {
+          contents.dispatchEvent(
+            new TouchEvent("touchstart", {
+              touches: [{ clientX: 100, clientY: 220 } as Touch],
+            }),
+          );
+          contents.dispatchEvent(
+            new TouchEvent("touchmove", {
+              touches: [{ clientX: 102, clientY: 150 } as Touch],
+            }),
+          );
+        }
+        await tabs.browse();
+      }
+      await tabs.settled();
+      expect(change).toHaveBeenLastCalledWith({
+        kind: "use",
+        workId: "A",
+        opening: "A",
+        at: expect.any(Number),
+        position: position("A", 230),
+      });
+      expect(records.has("A")).toBe(true);
+      expect(reader.showTab).toHaveBeenCalledOnce();
+    },
+  );
+});

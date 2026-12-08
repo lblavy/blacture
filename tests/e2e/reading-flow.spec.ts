@@ -166,7 +166,7 @@ test("Chrome groups consecutive titles with their text offline and returns to th
     ],
   );
   for (const control of [
-    toolbar.getByRole("button", { name: "Retour à la bibliothèque" }),
+    page.locator("#reading-library-tab"),
     backToPassage,
     toolbar.getByRole("button", { name: "Feuilleter" }),
     ...(await readingMenus.all()),
@@ -331,7 +331,7 @@ test("Chrome crosses a short grouping notice and continues through nested short 
     .waitFor();
   const saved = parseReaderRoute(new URL(page.url()).hash)?.fragment;
   assert.ok(saved);
-  await page.getByRole("button", { name: "Retour à la bibliothèque" }).click();
+  await page.locator("#reading-library-tab").click();
   await bookOpener(page, title).click();
   await later.waitFor();
   assert.equal(parseReaderRoute(new URL(page.url()).hash)?.fragment, saved);

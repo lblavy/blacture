@@ -67,16 +67,23 @@ async function anchorTop(target: Locator, align = false) {
   return target.evaluate((element, reposition) => {
     const toolbar = document.querySelector("#reader-toolbar");
     const header = document.querySelector("#site-header");
-    const top = Math.max(
-      toolbar?.getBoundingClientRect().bottom ?? 0,
-      header?.getBoundingClientRect().bottom ?? 0,
-    );
-    if (reposition)
+    const viewportTop = () =>
+      Math.max(
+        toolbar?.getBoundingClientRect().bottom ?? 0,
+        header?.getBoundingClientRect().bottom ?? 0,
+      );
+    function align() {
       window.scrollBy({
-        top: element.getBoundingClientRect().top - top - 4,
+        top: element.getBoundingClientRect().top - viewportTop() - 4,
         behavior: "instant",
       });
-    return element.getBoundingClientRect().top - top;
+    }
+    if (reposition) {
+      align();
+      // The header can reach its sticky edge during the first scroll.
+      align();
+    }
+    return element.getBoundingClientRect().top - viewportTop();
   }, align);
 }
 
@@ -235,9 +242,7 @@ test("Chrome keeps the reading passage stable while appearance changes and resto
   assert.equal(await restored.width.inputValue(), "wide");
 
   await reopened.setViewportSize(compactViewport);
-  await reopened
-    .getByRole("button", { name: "Retour à la bibliothèque" })
-    .tap();
+  await reopened.locator("#reading-library-tab").tap();
   await chooseImport(reopened, {
     name: `${editorialBook}.md`,
     mimeType: "text/markdown",

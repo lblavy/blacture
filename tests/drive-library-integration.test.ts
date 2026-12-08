@@ -15,6 +15,7 @@ import { writeExplicitImport } from "../src/import/readd-book";
 import type { ImportedBook } from "../src/import/types";
 import {
   addBookmark,
+  changeReadingTabs,
   deleteBookEverywhere,
   exportBookBackup,
   exportEdition,
@@ -30,6 +31,7 @@ import {
   readProgress,
   readProgressJournal,
   readReadingIndex,
+  readReadingTabs,
   removeBookmark,
   removeLocalEdition,
   replaceEdition,
@@ -544,6 +546,121 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () => {
+  it("partage les onglets et leurs positions en fusionnant deux ouvertures hors ligne", async () => {
+    const first = new IDBFactory();
+    const second = new IDBFactory();
+    const fixture = fixtureDrive();
+    useReplica(first);
+    const library = fixture.createLibrary();
+    const account = await library.connect(tokens.primary);
+    const position = {
+      editionKey: '["one","edition"]',
+      fragmentId: "chapter",
+      blockId: "block",
+      offsetRatio: 0.3,
+      offsetPx: -8,
+      blockHeight: 40,
+    };
+    const opened = (
+      await changeReadingTabs({
+        kind: "open",
+        workId: "one",
+        position,
+      })
+    )[0]!;
+    useReplica(second);
+    await changeReadingTabs({ kind: "open", workId: "two" });
+    useReplica(first);
+    expect(await library.synchronizeAll(account)).toMatchObject({
+      conflicts: 0,
+    });
+    useReplica(second);
+    expect((await library.synchronizeAll(account)).changed).toBe(true);
+    const both = await readReadingTabs();
+    expect(both).toContainEqual(opened);
+    expect(both.map(({ workId }) => workId).sort()).toEqual(["one", "two"]);
+    useReplica(first);
+    await library.synchronizeAll(account);
+    expect(await readReadingTabs()).toEqual(both);
+    const reader = fixture.createLibrary();
+    const closedAt = Date.now() + 1000;
+    await changeReadingTabs({ kind: "close", ...opened, at: closedAt });
+    await reader.synchronizeAll(account);
+    useReplica(second);
+    await changeReadingTabs({
+      kind: "position",
+      ...opened,
+      position: { ...position, offsetPx: 20 },
+    });
+    await reader.synchronizeAll(account);
+    expect((await readReadingTabs()).map(({ workId }) => workId)).toEqual([
+      "two",
+    ]);
+    const before = fixture.http.mock.calls.length;
+    await reader.synchronizeAll(account);
+    expect(
+      fixture.http.mock.calls
+        .slice(before)
+        .some(([url]) => String(url).includes("alt=media")),
+    ).toBe(false);
+    expect(fixture.counters.publications).toEqual([
+      "progress",
+      "progress",
+      "progress",
+    ]);
+    await changeReadingTabs({
+      kind: "use",
+      ...opened,
+      at: closedAt + 1,
+      position: { ...position, offsetPx: 40 },
+    });
+    await reader.synchronizeAll(account);
+    useReplica(first);
+    expect((await reader.synchronizeAll(account)).changed).toBe(true);
+    expect(await readReadingTabs()).toEqual([
+      { ...opened, position: { ...position, offsetPx: 40 } },
+      expect.objectContaining({ workId: "two" }),
+    ]);
+  });
+
+  it("isole un lot d’onglets invalide et continue la synchronisation de la bibliothèque", async () => {
+    const fixture = fixtureDrive();
+    const library = fixture.createLibrary();
+    const account = await library.connect(tokens.primary);
+    const entry = await saveEdition(
+      await importMarkdown("# Carnet fictif\n\nUne lecture."),
+    );
+    addTabBatch(
+      fixture,
+      "futur",
+      "9999999999999-ffffffff-ffff-ffff-ffff-ffffffffffff",
+    );
+    const now = `${Date.now()}-11111111-1111-1111-1111-111111111111`;
+    addTabBatch(fixture, "distant", now);
+    addTabBatch(fixture, "activite-negative", now, -1);
+    addTabBatch(fixture, "activite-fractionnaire", now, 0.5);
+    addTabBatch(
+      fixture,
+      "activite-apres-revision",
+      now,
+      Number(now.slice(0, 13)) + 1,
+    );
+    await changeReadingTabs({ kind: "open", workId: "local" });
+    const result = await library.synchronizeAll(account);
+    expect(result.failure).toMatchObject({
+      message: expect.stringMatching(/onglets/),
+    });
+    expect(fixture.editions()).toHaveLength(1);
+    expect(await listBooks()).toMatchObject([{ key: entry.key }]);
+    expect(await readReadingTabs()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ workId: "distant" })]),
+    );
+    expect(
+      (await readReadingTabs()).map(({ workId }) => workId).sort(),
+    ).toEqual(["distant", "local"]);
+    expect(fixture.counters.publications).toContain("progress");
+  });
+
   it("partage l’ordre de dernière consultation entre les appareils sans republier les ouvrages", async () => {
     const source = new IDBFactory();
     const target = new IDBFactory();
@@ -2081,3 +2198,31 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
     expect(await readDriveBinding()).toBe(primaryAccount);
   });
 });
+
+function addTabBatch(
+  fixture: ReturnType<typeof fixtureDrive>,
+  workId: string,
+  stamp: string,
+  at?: number,
+) {
+  const tabScope = createHash("sha256")
+    .update(JSON.stringify(["reading-tabs", 1]))
+    .digest("hex");
+  fixture.addObject(
+    "progress",
+    JSON.stringify({
+      schemaVersion: 1,
+      records: [
+        {
+          kind: "open",
+          workId,
+          opening: stamp,
+          rank: stamp,
+          revision: stamp,
+          at,
+        },
+      ],
+    }),
+    tabScope,
+  );
+}

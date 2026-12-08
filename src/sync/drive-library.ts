@@ -23,6 +23,7 @@ import {
 import { createDriveBookmarkSync } from "./drive-bookmarks";
 import { createDriveLibraryStateSync } from "./drive-library-state";
 import { createDriveProgressReceiver } from "./drive-progress";
+import { createDriveReadingTabsSync } from "./drive-reading-tabs";
 import {
   createDriveTransport,
   DriveHttpError,
@@ -152,6 +153,7 @@ function resourceFiles(files: readonly DriveFile[]) {
 export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   const syncBookmarks = createDriveBookmarkSync(drive, transferStore);
   const syncLibraryChanges = createDriveLibraryStateSync(drive, transferStore);
+  const syncReadingTabs = createDriveReadingTabsSync(drive, transferStore);
   const { pullProgress, readRemoteProgress } =
     createDriveProgressReceiver(drive);
   const verifiedEditionWorks = new Map<string, string>();
@@ -753,6 +755,11 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     const { files } = catalogue;
     const deleted = await syncLibraryChanges(connection, files, () =>
       markLocalChanged(result, options),
+    );
+    await independently(auth, result, () =>
+      syncReadingTabs(connection, files, () =>
+        markLocalChanged(result, options),
+      ),
     );
     const [catalog, trackedKeys] = await Promise.all([
       listBooks(),

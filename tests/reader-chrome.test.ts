@@ -15,8 +15,8 @@ class Viewport extends EventTarget {
 function controls() {
   document.body.innerHTML = `
     <header>
+      <nav id="tabs"><button class="reading-tab-select" type="button">Bibliothèque</button></nav>
       <div id="toolbar">
-        <button id="reader-back" type="button">Bibliothèque</button>
         <details id="settings"><summary>Réglages</summary><div id="options"><p>Taille du texte</p></div></details>
       </div>
     </header>
@@ -30,6 +30,7 @@ function controls() {
     </main>`;
   return {
     toolbar: document.querySelector<HTMLElement>("#toolbar")!,
+    tabs: document.querySelector<HTMLElement>("#tabs")!,
     layout: document.querySelector<HTMLElement>("#layout")!,
     outline: document.querySelector<HTMLDetailsElement>("#outline")!,
     splitter: document.querySelector<HTMLElement>("#splitter")!,
@@ -142,7 +143,7 @@ it("ferme les commandes étroites au retour en bibliothèque", () => {
   const ui = controls();
   mountReaderChrome(ui, new Viewport(false));
   ui.settings.open = true;
-  ui.toolbar.querySelector("button")!.click();
+  ui.tabs.querySelector("button")!.click();
   expect(ui.settings.open).toBe(false);
 });
 

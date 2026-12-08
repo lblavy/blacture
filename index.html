@@ -10,235 +10,71 @@
   </head>
   <body>
     <header id="site-header" class="site-header">
-      <h1><span class="brand-mark" aria-hidden="true"></span>Blacture</h1>
-      <div id="reader-toolbar" class="reader-toolbar">
-        <button
-          type="button"
-          id="reader-back"
-          aria-label="Retour à la bibliothèque"
-        >
-          <span class="reader-back-wide" aria-hidden="true"
-            >Retour à la bibliothèque</span
-          >
-          <span class="reader-back-narrow" aria-hidden="true">←</span>
-        </button>
-        <button
-          type="button"
-          id="reader-return"
-          aria-label="Retour au passage"
-          hidden
-        >
-          <span class="reader-back-wide" aria-hidden="true"
-            >Retour au passage</span
-          >
-          <span class="reader-back-narrow" aria-hidden="true">↶</span>
-        </button>
-        <details id="reader-settings" class="reader-settings">
-          <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
-          <div id="reader-settings-panel" class="reader-settings-panel">
-            <div class="reader-size">
-              <label for="reader-font-size">Taille du texte</label>
-              <input
-                id="reader-font-size"
-                type="range"
-                min="14"
-                max="30"
-                step="2"
-                value="20"
-              />
-            </div>
-            <div class="reader-size">
-              <label for="reader-font-family">Police</label>
-              <select id="reader-font-family">
-                <option value="serif">Avec empattements</option>
-                <option value="sans-serif">Sans empattements</option>
-              </select>
-            </div>
-            <div id="reader-width-setting" class="reader-size" hidden>
-              <label for="reader-text-width">Largeur du texte</label>
-              <select id="reader-text-width">
-                <option value="narrow">Étroite</option>
-                <option value="standard" selected>Standard</option>
-                <option value="wide">Large</option>
-              </select>
-            </div>
-            <div class="reader-size">
-              <label for="reader-line-spacing">Interligne</label>
-              <select id="reader-line-spacing">
-                <option value="tight">Resserré</option>
-                <option value="standard" selected>Standard</option>
-                <option value="airy">Aéré</option>
-              </select>
-            </div>
-          </div>
-        </details>
-        <details id="reader-bookmarks">
-          <summary title="Signets">Signets</summary>
-          <div id="reader-bookmarks-panel" class="reader-bookmarks-panel">
-            <button type="button" id="reader-continue" hidden>
-              Continuer ma lecture
-            </button>
-            <p id="reader-bookmark-status" role="status"></p>
-            <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
-            <button
-              type="button"
-              id="reader-bookmark-here"
-              aria-labelledby="reader-bookmark-here-label"
-              aria-describedby="reader-bookmark-target"
-              disabled
-            >
-              <span id="reader-bookmark-here-label">Ajouter un signet ici</span>
-              <span id="reader-bookmark-target"></span>
-            </button>
-          </div>
-        </details>
-        <details id="reader-search">
-          <summary
-            aria-label="Rechercher dans l’ouvrage"
-            title="Rechercher dans l’ouvrage"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-              <circle cx="10.5" cy="10.5" r="6.25" />
-              <path d="m15 15 5 5" />
-            </svg>
-          </summary>
-          <div
-            class="reader-search-panel"
-            role="search"
-            aria-label="Recherche dans l’ouvrage"
-          >
-            <div class="reader-search-controls">
-              <input
-                id="reader-search-query"
-                type="search"
-                aria-label="Texte à rechercher"
-                placeholder="Rechercher"
-                autocomplete="off"
-              />
-              <span
-                id="reader-search-count"
-                role="status"
-                aria-atomic="true"
-              ></span>
-              <button
-                id="reader-search-previous"
-                type="button"
-                aria-label="Résultat précédent"
-                title="Résultat précédent"
-                disabled
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M12 19V5m-6 6 6-6 6 6" />
-                </svg>
-              </button>
-              <button
-                id="reader-search-next"
-                type="button"
-                aria-label="Résultat suivant"
-                title="Résultat suivant"
-                disabled
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M12 5v14m-6-6 6 6 6-6" />
-                </svg>
-              </button>
-              <button
-                id="reader-search-close"
-                type="button"
-                aria-label="Fermer la recherche"
-                title="Fermer la recherche"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="m6 6 12 12M18 6 6 18" />
-                </svg>
-              </button>
-            </div>
-            <p id="reader-search-status" role="status"></p>
-          </div>
-        </details>
-        <button
-          id="reader-skim"
-          type="button"
-          aria-label="Feuilleter"
-          aria-pressed="false"
-          title="Feuilleter"
-          disabled
-        >
+      <div class="site-tab-bar">
+        <h1><span class="brand-mark" aria-hidden="true"></span>Blacture</h1>
+        <nav class="reading-tabs" aria-label="Onglets de lecture">
+          <ul class="reading-tab-list" id="reading-tab-list"></ul>
+        </nav>
+        <span id="drive-sync-indicator" hidden>
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <g class="reader-skim-book">
-              <path
-                d="M12 8C9 6 6 6 3 7v12c3-1 6-1 9 1 3-2 6-2 9-1V7c-1-.3-2-.5-3-.5M12 8v12"
-              />
-              <path d="M12 8c2-3 4-4 7-5l-2 6c-2 .2-3.5.8-5 2" />
-            </g>
             <path
-              class="reader-skim-pause"
-              d="M8 4v16m8-16v16"
-              stroke-width="3"
+              class="drive-sync-arrows"
+              d="M20 7v5h-5m5 0a8 8 0 0 0-13.5-5.8L4 9m0 8v-5h5m-5 0a8 8 0 0 0 13.5 5.8L20 15"
+            />
+            <path
+              class="drive-sync-download"
+              d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"
             />
           </svg>
-          <span class="reader-skim-label" aria-hidden="true">Feuilleter</span>
-        </button>
+          <span
+            id="drive-sync-activity"
+            class="visually-hidden"
+            role="status"
+          ></span>
+        </span>
+        <div class="site-status">
+          <button type="button" id="install-app" hidden>
+            Installer Blacture
+          </button>
+          <p id="install-status" role="status"></p>
+          <p id="offline-status" role="status"></p>
+          <button type="button" id="update" hidden>Mettre à jour</button>
+          <button
+            type="button"
+            id="drive-progress-resume"
+            aria-label="Reprendre Google Drive et synchroniser"
+            hidden
+          >
+            Synchroniser<span class="drive-progress-label">
+              la bibliothèque</span
+            >
+          </button>
+          <details id="notifications" class="site-notifications" hidden>
+            <summary id="notifications-toggle" aria-label="Notifications">
+              <span aria-hidden="true">!</span>
+              <span id="notification-count" aria-hidden="true"></span>
+            </summary>
+            <div class="notification-panel">
+              <h2>Notifications</h2>
+              <ul id="notification-list"></ul>
+            </div>
+          </details>
+          <span
+            id="notification-announcement"
+            class="visually-hidden"
+            role="status"
+          ></span>
+          <button
+            type="button"
+            id="library-settings"
+            aria-label="Paramètres"
+            title="Paramètres"
+          >
+            <span aria-hidden="true">⚙︎</span>
+          </button>
+        </div>
       </div>
-      <span id="drive-sync-indicator" hidden>
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path
-            class="drive-sync-arrows"
-            d="M20 7v5h-5m5 0a8 8 0 0 0-13.5-5.8L4 9m0 8v-5h5m-5 0a8 8 0 0 0 13.5 5.8L20 15"
-          />
-          <path
-            class="drive-sync-download"
-            d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"
-          />
-        </svg>
-        <span
-          id="drive-sync-activity"
-          class="visually-hidden"
-          role="status"
-        ></span>
-      </span>
-      <div class="site-status">
-        <button type="button" id="install-app" hidden>
-          Installer Blacture
-        </button>
-        <p id="install-status" role="status"></p>
-        <p id="offline-status" role="status"></p>
-        <button type="button" id="update" hidden>Mettre à jour</button>
-        <button
-          type="button"
-          id="drive-progress-resume"
-          aria-label="Reprendre Google Drive et synchroniser"
-          hidden
-        >
-          Synchroniser<span class="drive-progress-label"> la bibliothèque</span>
-        </button>
-        <details id="notifications" class="site-notifications" hidden>
-          <summary id="notifications-toggle" aria-label="Notifications">
-            <span aria-hidden="true">!</span>
-            <span id="notification-count" aria-hidden="true"></span>
-          </summary>
-          <div class="notification-panel">
-            <h2>Notifications</h2>
-            <ul id="notification-list"></ul>
-          </div>
-        </details>
-        <span
-          id="notification-announcement"
-          class="visually-hidden"
-          role="status"
-        ></span>
-        <button
-          type="button"
-          id="library-settings"
-          aria-label="Paramètres"
-          title="Paramètres"
-        >
-          <span aria-hidden="true">⚙︎</span>
-        </button>
-      </div>
-    </header>
-    <main>
-      <section id="library" class="library" aria-labelledby="library-title">
+      <div class="site-context">
         <div class="library-heading">
           <h2 id="library-title" tabindex="-1">Bibliothèque</h2>
           <form id="import-form" class="library-actions">
@@ -252,6 +88,171 @@
             <button type="button" id="import-submit">Importer</button>
           </form>
         </div>
+        <div id="reader-toolbar" class="reader-toolbar">
+          <button
+            type="button"
+            id="reader-return"
+            aria-label="Retour au passage"
+            hidden
+          >
+            <span class="reader-back-wide" aria-hidden="true"
+              >Retour au passage</span
+            >
+            <span class="reader-back-narrow" aria-hidden="true">↶</span>
+          </button>
+          <details id="reader-settings" class="reader-settings">
+            <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
+            <div id="reader-settings-panel" class="reader-settings-panel">
+              <div class="reader-size">
+                <label for="reader-font-size">Taille du texte</label>
+                <input
+                  id="reader-font-size"
+                  type="range"
+                  min="14"
+                  max="30"
+                  step="2"
+                  value="20"
+                />
+              </div>
+              <div class="reader-size">
+                <label for="reader-font-family">Police</label>
+                <select id="reader-font-family">
+                  <option value="serif">Avec empattements</option>
+                  <option value="sans-serif">Sans empattements</option>
+                </select>
+              </div>
+              <div id="reader-width-setting" class="reader-size" hidden>
+                <label for="reader-text-width">Largeur du texte</label>
+                <select id="reader-text-width">
+                  <option value="narrow">Étroite</option>
+                  <option value="standard" selected>Standard</option>
+                  <option value="wide">Large</option>
+                </select>
+              </div>
+              <div class="reader-size">
+                <label for="reader-line-spacing">Interligne</label>
+                <select id="reader-line-spacing">
+                  <option value="tight">Resserré</option>
+                  <option value="standard" selected>Standard</option>
+                  <option value="airy">Aéré</option>
+                </select>
+              </div>
+            </div>
+          </details>
+          <details id="reader-bookmarks">
+            <summary title="Signets">Signets</summary>
+            <div id="reader-bookmarks-panel" class="reader-bookmarks-panel">
+              <button type="button" id="reader-continue" hidden>
+                Continuer ma lecture
+              </button>
+              <p id="reader-bookmark-status" role="status"></p>
+              <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
+              <button
+                type="button"
+                id="reader-bookmark-here"
+                aria-labelledby="reader-bookmark-here-label"
+                aria-describedby="reader-bookmark-target"
+                disabled
+              >
+                <span id="reader-bookmark-here-label"
+                  >Ajouter un signet ici</span
+                >
+                <span id="reader-bookmark-target"></span>
+              </button>
+            </div>
+          </details>
+          <details id="reader-search">
+            <summary
+              aria-label="Rechercher dans l’ouvrage"
+              title="Rechercher dans l’ouvrage"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="10.5" cy="10.5" r="6.25" />
+                <path d="m15 15 5 5" />
+              </svg>
+            </summary>
+            <div
+              class="reader-search-panel"
+              role="search"
+              aria-label="Recherche dans l’ouvrage"
+            >
+              <div class="reader-search-controls">
+                <input
+                  id="reader-search-query"
+                  type="search"
+                  aria-label="Texte à rechercher"
+                  placeholder="Rechercher"
+                  autocomplete="off"
+                />
+                <span
+                  id="reader-search-count"
+                  role="status"
+                  aria-atomic="true"
+                ></span>
+                <button
+                  id="reader-search-previous"
+                  type="button"
+                  aria-label="Résultat précédent"
+                  title="Résultat précédent"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M12 19V5m-6 6 6-6 6 6" />
+                  </svg>
+                </button>
+                <button
+                  id="reader-search-next"
+                  type="button"
+                  aria-label="Résultat suivant"
+                  title="Résultat suivant"
+                  disabled
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="M12 5v14m-6-6 6 6 6-6" />
+                  </svg>
+                </button>
+                <button
+                  id="reader-search-close"
+                  type="button"
+                  aria-label="Fermer la recherche"
+                  title="Fermer la recherche"
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                    <path d="m6 6 12 12M18 6 6 18" />
+                  </svg>
+                </button>
+              </div>
+              <p id="reader-search-status" role="status"></p>
+            </div>
+          </details>
+          <button
+            id="reader-skim"
+            type="button"
+            aria-label="Feuilleter"
+            aria-pressed="false"
+            title="Feuilleter"
+            disabled
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <g class="reader-skim-book">
+                <path
+                  d="M12 8C9 6 6 6 3 7v12c3-1 6-1 9 1 3-2 6-2 9-1V7c-1-.3-2-.5-3-.5M12 8v12"
+                />
+                <path d="M12 8c2-3 4-4 7-5l-2 6c-2 .2-3.5.8-5 2" />
+              </g>
+              <path
+                class="reader-skim-pause"
+                d="M8 4v16m8-16v16"
+                stroke-width="3"
+              />
+            </svg>
+            <span class="reader-skim-label" aria-hidden="true">Feuilleter</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section id="library" class="library" aria-labelledby="library-title">
         <div class="import-feedback">
           <p id="import-status" role="status"></p>
           <div id="import-progress-display" hidden>

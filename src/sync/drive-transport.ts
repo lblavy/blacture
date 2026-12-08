@@ -250,8 +250,12 @@ async function readFileBytes(response: Response, size: number) {
 
 async function verifyDigest(bytes: Uint8Array<ArrayBuffer>, expected: string) {
   if ((await sha256(bytes)) !== expected)
-    throw new Error("L’empreinte du fichier Drive ne correspond pas.");
+    throw new DriveDigestMismatch(
+      "L’empreinte du fichier Drive ne correspond pas.",
+    );
 }
+
+export class DriveDigestMismatch extends Error {}
 
 function matchesHeader(response: Response, count: number, size: number) {
   if (response.status === 200) return count === size;

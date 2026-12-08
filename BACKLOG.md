@@ -14,16 +14,17 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
 | B25 | Surlignages et notes personnelles | À faire | — | — | — | Non planifié, périmètre à arbitrer |
-| B33 | Navigation entre passages et consultations récentes | À faire | S à M | — | — | Candidat, retour précis dans le même ouvrage ou un autre |
-| B34 | Repères de passages à traiter | À faire | S | — | — | Candidat, essai des signets actuels d’abord |
+| B34 | Repères de passages à traiter | À faire | S | — | — | Candidat, signet « À traiter » avec pense-bête facultatif à cadrer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
+| B43 | Classement des ouvrages en dossiers et sous-dossiers | À faire | — | — | — | Classement dans la bibliothèque à cadrer |
+| B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Retour rapide entre passages liés à cadrer |
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Différé, besoin transversal récurrent à confirmer |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
 | B38 | Comparaison entre ouvrages | À faire | — | — | — | Différé, fréquence et intérêt des comparaisons à confirmer |
 | B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, besoin résiduel après B35 à confirmer |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
-| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, essai du partage d’écran et des signets |
+| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, intérêt d’une note à transférer incertain, piste B34 à cadrer |
 
 ### Tickets clos
 
@@ -32,6 +33,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B33 | Onglets de lecture entre ouvrages | Terminé | L | Élevée | Moyen | 0.7.8 déployée et alignement validé sur Windows |
 | B32 | Estimation du temps de lecture | Terminé | S | Faible | Faible | Vitesse recalibrée en 0.7.5, validée à l’usage |
 | B31 | Hiérarchie des titres dans le lecteur | Terminé | XS | Faible | Faible | Titres agrandis, validés à l’usage |
 | B30 | Accélérer la synchronisation de la progression | Terminé | M à L | Élevée | Élevé | Échanges allégés en simulation et usage validé par le propriétaire |
@@ -915,21 +917,37 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 6 décembre 2026** Le propriétaire valide l’estimation après l’ajustement du rythme de référence en 0.7.5. Les ZIP 0.7.4 et 0.7.5 contiennent chacun 13 fichiers vérifiés par empreinte et passent Gitleaks. Le ZIP validé est `work/release-0.7.5/blacture-0.7.5.zip`.
 
+## B33 — Onglets de lecture entre ouvrages (EV-02)
+
+**Statut** Terminé. Effort L, complexité élevée, risque moyen.
+
+**Besoin principal confirmé** Garder plusieurs ouvrages ouverts et basculer rapidement entre eux. Par exemple, relever un hexagramme cité dans le Dao De Jing, ouvrir le Yi Jing au bon passage, puis faire des allers-retours entre les deux. Chaque ouvrage conserve exactement sa position. Essayer de vrais onglets sur Windows et Android, avec une seule lecture visible à la fois. L’affichage côte à côte est reporté.
+
+**Périmètre initial** Un onglet par ouvrage. B44 étudie séparément les allers-retours entre passages d’un même ouvrage et le besoin éventuel de vues parallèles.
+
+**Parcours retenu** L’onglet **Bibliothèque** reste à gauche, avec une icône en vue étroite. Choisir un ouvrage ouvre son onglet ou réactive celui déjà ouvert à sa position mémorisée. Les onglets de lecture défilent horizontalement. Ils se trouvent au-dessus d’une rangée de commandes contextuelles de même hauteur en lecture et en bibliothèque. Fermer l’onglet actif revient au dernier onglet utilisé ou à la bibliothèque.
+
+**Partage entre appareils retenu** Retrouver les ouvrages ouverts et leurs positions sur les appareils associés au même compte Drive. La session locale reste utilisable hors ligne. Le choix de l’onglet actif est propre à l’appareil. La fermeture distante laisse la page active visible. Une sélection explicite de l’onglet ou un défilement volontaire intervenu après la fermeture annule celle-ci et restaure l’onglet sur les autres appareils. Sans geste ultérieur, la fermeture prend effet à la prochaine bascule. Les appareils comparent l’heure des gestes, indépendamment de l’ordre des échanges. Une position distante ne déplace pas le texte en cours de lecture.
+
+**Choix de réalisation** Au démarrage, la bibliothèque s’ouvre et les onglets d’ouvrages disponibles sont restaurés. Une ancre de contenu retient le décalage vertical et adapte sa proportion si le bloc change de hauteur. L’onglet garde sa recherche, ses retours de renvois et son mode **Feuilleter** pendant la session locale. Une consultation enregistrée suit les règles du lecteur. En cas d’édition remplacée, la reprise habituelle de l’édition courante s’applique. Les ouvertures d’ouvrages différents se fusionnent. Une restauration de position et le retour au premier plan conservent l’heure du dernier geste. La fermeture prime en cas d’égalité.
+
+**Acceptation** Ouvrir deux ouvrages depuis la bibliothèque et retrouver les deux positions après plusieurs bascules. Choisir à nouveau un ouvrage déjà ouvert conserve un seul onglet. Un second appareil retrouve les ouvrages et peut reprendre leurs passages après synchronisation. Après une fermeture distante, faire défiler le texte ou sélectionner son onglet rétablit le partage même si la fermeture arrive plus tard. Une fermeture suivie d’une bascule sans geste de reprise retire l’onglet. Les acquis de lecture, les signets et le sens des deux reprises sont préservés. Les onglets restent utilisables hors ligne avec les ouvrages locaux, en fenêtre large et sur téléphone. Le lecteur charge les passages nécessaires au fur et à mesure.
+
+**Contrôles du 7 décembre 2026** 749 tests unitaires et d’intégration réussis, avec 95,53 % de lignes et 87,82 % de branches couvertes. Les 60 essais Chrome réussissent sur le build du checkpoint, y compris les onglets tactiles, deux profils Drive simulés et les régressions du lecteur. Typage, lint, formatage, duplication et contrôle des secrets réussis. L’audit npm relève un avis faible sur la dépendance de développement `minimatch`. Les revues indépendantes du lecteur et de la synchronisation ont couvert le rechargement, la sauvegarde et le rejet des lots invalides. Le paquet statique compte 13 fichiers vérifiés et pèse 352 817 octets compressé.
+
+**Contrôles 0.7.7 du 8 décembre 2026** 756 tests unitaires et d’intégration réussis, 95,45 % de lignes et 87,62 % de branches couvertes. Les 60 essais Chrome passent sur le même build après reprise ciblée des assertions de position de l’icône Drive et du survol tactile de **Feuilleter**. La reprise après une fermeture tardive a été vérifiée entre deux profils Drive simulés, avec une molette réelle sur le contenu synthétique. Le test tactile à 320 px vérifie la bibliothèque fixe, la reprise des passages et la hauteur du bandeau. Typage, lint, formatage, duplication et contrôle des secrets réussis. Le ZIP local `work/release-0.7.7-checkpoint/blacture-0.7.7.zip` contient 13 fichiers vérifiés et pèse 353 494 octets.
+
+**Checkpoint manuel** Le 8 décembre 2026, le propriétaire confirme sur la 0.7.6 la réception des deux ouvrages et de leurs positions sur Android. Le délai a été perceptible et la fermeture après bascule a paru surprenante. La reprise volontaire après fermeture distante est couverte par le scénario Chrome entre deux profils synchronisés. L’usage prolongé permettra d’observer la croissance des lots d’onglets dans le dossier **Progression**.
+
+**Retour 0.7.7** Le propriétaire relève 16 px au-dessus des onglets en bibliothèque sur Windows et indique que le reste semble correct. La 0.7.8 aligne le haut de la barre d’onglets dans les deux vues.
+
+**Contrôles 0.7.8** La régression Chrome Windows reproduit les positions à 16, 0 puis 16 px sur la 0.7.7. Elle vérifie une position à 0 px dans les trois états après correction. Les huit contrôles Chrome ciblés passent, dont le tactile, la reprise de position et le bandeau pendant une synchronisation simulée. Typage, lint et formatage ciblés passent. Le ZIP local `work/release-0.7.8/blacture-0.7.8.zip` contient 13 fichiers vérifiés et le contrôle Gitleaks réussit.
+
+**Clôture du 8 décembre 2026.** Le propriétaire confirme le déploiement de la 0.7.8 et valide l’alignement du bandeau sur Windows. Il approuve la clôture du ticket.
+
 ## Évolutions candidates à cadrer
 
 **Cadrage du 6 décembre 2026.** Les candidats répondent à la lecture approfondie et aux consultations non linéaires. Sur ordinateur, la lecture et la synthèse structurée dans Google Docs satisfont l’usage actuel, avec la traduction et GPT selon le besoin. Sur téléphone, le clavier et l’alternance entre applications peuvent interrompre la lecture ou masquer le texte source. Les cas décrits servent à comparer les possibilités du lecteur générique. Les tailles sont indicatives. Les choix, le périmètre et l’ordre de réalisation restent à valider après cadrage. Les essais sans code peuvent suffire à couvrir un besoin.
-
-### B33 — Navigation entre passages et consultations récentes (EV-02 et EV-03)
-
-**Statut** À faire, candidat non planifié. Effort indicatif S à M.
-
-**Besoin** Retrouver la position quittée après une consultation dans un autre ouvrage, revenir à un passage éloigné du même livre et retrouver une consultation récente après plusieurs allers-retours. Par exemple, quitter un commentaire pour consulter un ouvrage de référence puis revenir au commentaire, ou passer du chapitre 30 au chapitre 7 puis reprendre au point quitté.
-
-**Essai préalable** Comparer le nombre d’actions avec la bibliothèque, les deux reprises, les signets de B09, le retour de renvoi et **Feuilleter** de B17 dès qu’il est validé. Le code dispose de routes par ouvrage et passage et d’une pile de retours de renvois pour l’ouvrage ouvert. **Dernière consultation** et **Continuer ma lecture** répondent à deux reprises distinctes. Il reste à établir le besoin d’une vue d’ensemble pour plusieurs passages, dont plusieurs dans un même livre. Clore si les parcours actuels suffisent.
-
-**À arbitrer** Comparer une liste bornée de passages récents, l’historique précédent/suivant et les contextes actifs. Choisir la solution minimale après l’essai. Définir les positions, les événements qui créent une consultation, la déduplication, l’ordre, la fermeture, l’effacement et la rétention. Décider si la session suffit, avec le stockage local comme première piste. Examiner l’effet de la bascule sur la dernière consultation et le retour de renvoi. Définir le sort d’un passage indisponible, supprimé ou déplacé lors d’un remplacement et la réutilisation possible des correspondances existantes.
-
-**Acceptation proposée** Les deux parcours de référence permettent un retour précis. Deux positions dans un même ouvrage restent distinctes. Les acquis de lecture, les signets et le sens des deux reprises sont préservés. Utilisation hors ligne sur les ouvrages locaux et accès rapide sur Windows et Android. Charger uniquement les passages nécessaires. Affichage côte à côte et synchronisation des contextes actifs restent à justifier.
 
 ### B34 — Repères de passages à traiter (EV-04)
 
@@ -937,7 +955,9 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Besoin et essai préalable** La synthèse se rédige de préférence pendant la lecture. Essayer de poser des signets de B09 sur quelques passages sur téléphone et de les retrouver sur ordinateur pour écrire dans Google Docs. Évaluer si cette approche rend la lecture mobile plus fréquente et si la reprise en deux temps convient. Les signets existent hors ligne et suivent l’ouvrage via Drive lorsque la synchronisation est activée. Si ce parcours suffit, clore le ticket.
 
-**Périmètre conditionnel** Évaluer un type, un libellé ou un état du signet existant. Poser un repère rapidement, retrouver les passages par ouvrage dans un ordre utile à la rédaction, ouvrir la source et retirer ou traiter le repère. Décider du point ou de la plage, du filtre ou de la liste, de la conservation d’un signet ordinaire et des doublons. Le traitement du repère est indépendant de l’état lu et reste exploitable hors ligne. Si un nouvel état passe d’un appareil à l’autre, couvrir la sauvegarde, la migration d’édition et les modifications concurrentes avec les mécanismes de B09 et B11.
+**Piste à spécifier** Ajouter un signet « À traiter » en un geste, avec la possibilité d’y joindre un pense-bête. Le repère existe même si la saisie est laissée vide. Quelques mots peuvent suffire à retrouver l’idée ou l’intérêt du passage lors de la rédaction finale. Sur ordinateur, retrouver le repère, son extrait et l’éventuel pense-bête depuis l’ouvrage. Ouvrir la source, puis traiter ou retirer le repère quand la synthèse est rédigée dans Google Docs.
+
+**Questions ouvertes** Décider si « À traiter » est un état du signet existant ou un type distinct, et si un filtre dans le panneau Signets suffit. Préciser quand proposer la saisie, comment éditer le pense-bête, ce que conserve l’action de traitement, la gestion des doublons et l’ancrage à un point ou une sélection. Le traitement du repère est indépendant de l’état lu et reste exploitable hors ligne. Si le nouvel état et le pense-bête sont partagés d’un appareil à l’autre, couvrir la sauvegarde, la migration d’édition et les modifications concurrentes avec les mécanismes de B09 et B11.
 
 **Acceptation proposée** Création simple sur Android, partage autorisé vers Windows, retour au bon passage et retrait durable sans réapparition après synchronisation. Les signets ordinaires et la progression sont préservés. La synthèse se rédige et se structure dans l’outil choisi par le lecteur. La dictée et la génération de notes ne font pas partie de cette piste.
 
@@ -950,6 +970,22 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **À arbitrer** Vérifier que le gain justifie l’ajout. Comparer le geste sur Android au menu natif de sélection. Préciser la fidélité pour les sélections entre blocs, les notes, tableaux et caractères chinois. Prévoir une réponse claire si le presse-papiers est indisponible. Le contenu à copier reste sous le contrôle du lecteur, avec le passage sélectionné comme limite par défaut.
 
 **Acceptation proposée** Copie fidèle du contexte effectivement disponible sur Windows et Android, préparation locale utilisable hors ligne selon les capacités du navigateur, progression et position préservées. Tout partage externe relève d’une action explicite du lecteur. Une API, une clé ou un modèle intégré sont hors du premier périmètre.
+
+### B43 — Classement des ouvrages en dossiers et sous-dossiers (F01)
+
+**Statut** À faire, non planifié. Périmètre et estimation à préciser lors du cadrage.
+
+**Besoin** Organiser les ouvrages de la bibliothèque Blacture dans des dossiers et sous-dossiers pour les retrouver plus facilement à mesure que le catalogue grandit.
+
+**À cadrer** Définir la navigation dans les dossiers sur Windows et Android, la création, le renommage et le déplacement des dossiers et des ouvrages, ainsi que l’emplacement des nouveaux imports. Préciser le devenir des ouvrages si un dossier est supprimé et la manière de retrouver le même classement sur les appareils synchronisés, y compris après un changement hors ligne. Conserver la progression et les signets d’un ouvrage quand il change de dossier.
+
+### B44 — Historique de navigation dans un ouvrage (F05, EV-02 et EV-03)
+
+**Statut** À faire, non planifié. Périmètre et estimation à préciser lors du cadrage.
+
+**Besoin** Suivre des liens entre chapitres d’un ouvrage de référence puis revenir précisément aux passages visités. Dans le futur Markdown du Yi Jing, les hexagrammes seront des chapitres du sommaire reliés par des liens éditoriaux. Ce parcours doit rester générique.
+
+**Piste à cadrer** Comparer le retour de renvoi actuel à des flèches d’historique qui parcourent les sauts explicites dans les deux sens. Définir les actions qui entrent dans l’historique, la précision du retour et le lien avec **Feuilleter** et les reprises. Évaluer si garder plusieurs vues d’un même ouvrage apporte un gain supplémentaire, et quelle vue pilote alors sa dernière consultation. Ce cadrage peut précéder la disponibilité du Yi Jing avec un ouvrage synthétique.
 
 ## Évolutions différées à réévaluer
 
@@ -995,7 +1031,9 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 **Statut** À faire, différé. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
 
-**Essais sans code** Essayer Blacture et Google Docs en écran partagé sur Android avec clavier ouvert. Évaluer l’espace et la lisibilité de chaque zone. Comparer à la lecture avec signets suivie d’une rédaction sur ordinateur (B34). Conserver la liberté de rédiger une synthèse avec titres, listes et références. Si une adaptation de Blacture apporte un gain propre, préciser ce parcours et son recoupement avec les annotations de B25 avant toute implémentation.
+**Retour sur l’écran partagé** Le propriétaire a essayé Blacture et Google Docs sur son téléphone Android avec le clavier ouvert. La zone visible de Blacture se réduit à quelques lignes et la lecture est inconfortable. L’essai des signets suivis d’une rédaction sur ordinateur (B34) reste une piste pour les séances qui se prêtent à la rédaction différée.
+
+**Choix ouvert** Le propriétaire craint que l’étape de transfert d’une note autonome vers Google Docs réduise son intérêt. La piste d’un signet « À traiter » complété au besoin par quelques mots est à cadrer dans B34. Elle servirait à retrouver le passage et l’idée au moment de rédiger la synthèse. Une saisie courte avec extrait visible reste à évaluer dans B42 si le repère répond seulement à une partie du besoin. Vérifier alors la reprise du brouillon, la récupération sur ordinateur et le recoupement avec B25.
 
 ## Autres pistes sans périmètre défini
 

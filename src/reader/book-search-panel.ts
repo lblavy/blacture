@@ -38,6 +38,12 @@ interface SearchResults {
   selected: number;
 }
 
+export interface BookSearchSnapshot {
+  key: string;
+  field: string;
+  results: SearchResults | undefined;
+}
+
 const searchDelayMs = 180;
 
 function firstResult(source: SearchSource, matches: BookSearchResults) {
@@ -223,6 +229,17 @@ export function mountBookSearchPanel(
   return {
     close,
     reset,
+    snapshot(): BookSearchSnapshot | undefined {
+      if (queryBook && controls.field.value)
+        return { key: queryBook, field: controls.field.value, results };
+      return undefined;
+    },
+    restore(snapshot: BookSearchSnapshot) {
+      queryBook = snapshot.key;
+      controls.field.value = snapshot.field;
+      results = snapshot.results;
+      updateCount();
+    },
     dispose() {
       reset();
       listeners.abort();

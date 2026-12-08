@@ -88,6 +88,20 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("keeps the query and selected rank when the reader switches tabs", async () => {
+  const view = fixture();
+  view.query("Écho du port");
+  await vi.runAllTimersAsync();
+  view.next.click();
+  const saved = view.session.snapshot()!;
+  view.session.reset();
+  view.session.restore(saved);
+  expect(view.field.value).toBe("Écho du port");
+  expect(view.count.textContent).toBe("3/3");
+  expect(view.panel.open).toBe(false);
+  expect(view.search).toHaveBeenCalledOnce();
+});
+
 it("ouvre le champ, commence près du passage courant et boucle dans les deux sens", async () => {
   const view = fixture();
   expect(document.activeElement).toBe(view.field);
