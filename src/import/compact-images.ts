@@ -1,8 +1,10 @@
 import type { Element, Root } from "hast";
 import { walk } from "./tree";
 
+// Keep the minimum separate from the unbounded repeat so V8 scans long payloads
+// without hitting its regular expression stack limit.
 const largeImageUrl =
-  /data:(image\/(?:png|jpeg|webp));base64,[A-Za-z0-9+/=]{2048,}/gi;
+  /data:(image\/(?:png|jpeg|webp));base64,[A-Za-z0-9+/=]{2048}[A-Za-z0-9+/=]*/gi;
 
 interface CompactedImages {
   source: string;

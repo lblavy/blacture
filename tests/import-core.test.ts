@@ -238,6 +238,31 @@ describe("Markdown import", () => {
     expect(html).toContain(`data-resource-id="${book.resources[0]!.id}"`);
   });
 
+  it("extracts a multi-megabyte JPEG without losing the following text", async () => {
+    // Minimal JPEG headers and synthetic scan bytes exercise extraction at scale.
+    const bytes = Buffer.alloc(5_250_000, 1);
+    bytes.set([
+      0xff, 0xd8, 0xff, 0xc0, 0, 8, 8, 0, 1, 0, 1, 1, 0xff, 0xda, 0, 6, 0, 0, 0,
+      0,
+    ]);
+    bytes.set([0xff, 0xd9], bytes.length - 2);
+    const url = `data:image/jpeg;base64,${bytes.toString("base64")}`;
+
+    const book = await importMarkdown(
+      `# Extrait\n\n![Photo](${url})\n\nTexte après l’image.`,
+    );
+
+    expect(book.diagnostics).toEqual([]);
+    expect(book.resources).toHaveLength(1);
+    const resource = book.resources[0]!;
+    expect(resource.mimeType).toBe("image/jpeg");
+    expect(Buffer.compare(resource.bytes, bytes)).toBe(0);
+    expect(book.fragments[0]?.html).toContain(
+      `data-resource-id="${resource.id}"`,
+    );
+    expect(book.fragments[0]?.html).toContain("Texte après l’image.");
+  });
+
   it("removes active markup and reports missing resources or destinations", async () => {
     const book = await importMarkdown(
       `# A\n\n[Renvoi](#absent)\n\n![Photo](./photo.png)\n\n<script>Texte actif</script>\n\n<p onclick="noop()" data-resource-id="forged" style="background: url('/a')">Texte sain</p>`,

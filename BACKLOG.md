@@ -33,6 +33,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B45 | Import Markdown avec une image intégrée volumineuse | Terminé | XS | Faible | Faible | Régression et rendu hors ligne vérifiés sur le ZIP 0.7.14 |
 | B33 | Onglets de lecture entre ouvrages | Terminé | L | Élevée | Moyen | 0.7.8 déployée et alignement validé sur Windows |
 | B32 | Estimation du temps de lecture | Terminé | S | Faible | Faible | Vitesse recalibrée en 0.7.5, validée à l’usage |
 | B31 | Hiérarchie des titres dans le lecteur | Terminé | XS | Faible | Faible | Titres agrandis, validés à l’usage |
@@ -182,6 +183,16 @@ Consigner un correctif dans le ticket qui couvre son comportement, avec sa véri
 **Mise en œuvre et preuves** L’interface confirme les imports réussis, signale les pertes de contenu ou de navigation, indique la première ligne source connue et propose une correction. Les cas bloquants gardent un message dédié. Les tests synthétiques, le scénario Chrome et la revue indépendante couvrent les trois résultats. La même source produit un paquet d’édition identique à B11 sur les fixtures comparés. Les nouveaux repères et pertes sont calculés pour l’interface à l’import.
 
 **Contrôles communs B12–B14** Le 1er décembre 2026, `npm run build`, TypeScript, ESLint, Prettier, 603 tests Vitest sur 47 suites, `git diff --check` et le scan Gitleaks du diff et des nouveaux fichiers ont réussi. V8 mesure 95,76 % de lignes et 88,50 % de branches. La dernière exécution séquentielle de Chrome passe 42 scénarios sur 42 en 74,1 s. Un scénario de reprise a expiré lors de l’exécution parallèle avec Vitest et a réussi en isolation, puis dans la série complète. Windows bloque le lancement de `jscpd.exe` 5.4.3. La mesure complémentaire avec le moteur Node.js officiel de jscpd 4.3.0 et le seuil du dépôt donne 0 % sur TypeScript, CSS et HTML. Elle rejette un témoin volontairement dupliqué à 46,88 %. L’archive locale de checkpoint B12–B13 a été construite sur B11 avec les seules modifications applicatives de ces deux tickets, et ses 13 fichiers ont été vérifiés. [jscpd v4](https://github.com/kucherenko/jscpd/blob/master/README-v4.md)
+
+## B45 — Import Markdown avec une image intégrée volumineuse (F02, Q01)
+
+**Statut** Terminé le 9 décembre 2026. Effort XS, complexité faible et risque faible.
+
+**Incident et correction.** Sur la 0.7.13, un Markdown UTF-8 contenant un JPEG intégré d’environ 5,44 Mo déclenche l’erreur générique d’analyse. V8 dépasse sa limite de pile lors du repérage de la charge base64. Le motif conserve le seuil de 2 048 caractères et sépare ce minimum de la répétition qui lit le reste. La régression synthétique échoue avant correction et vérifie ensuite l’image à l’octet près, sa référence et le texte suivant.
+
+**Contrôles.** Le fichier d’origine est traité en lecture seule par l’importeur, avec 170 sections, un JPEG préservé à l’octet près et aucun diagnostic. Sur Chrome Windows, la QA reproduit l’erreur sur le ZIP 0.7.13 puis confirme sur le ZIP 0.7.14 la publication du Markdown synthétique de 7,25 Mo en 2,05 s, la lecture et le décodage de l’image après relance hors ligne. Les 12 scénarios de la suite Chrome d’import passent. La revue indépendante ne relève aucun défaut bloquant. La PWA installée et Android réel restent à contrôler au prochain checkpoint si nécessaire.
+
+**Vérification locale.** Typage, ESLint, Prettier, build Vite et 805 tests Vitest réussis. Couverture de 95,02 % des lignes et de 86,67 % des branches sur l’arbre de travail. Le binaire Windows jscpd ne démarre pas. Le repli jscpd 4.3.0 mesure zéro clone aux seuils du dépôt. Le candidat reprend le checkpoint 0.7.13 avec ce correctif. Les 13 fichiers du ZIP local `work/release-0.7.14/blacture-0.7.14.zip` sont vérifiés par empreinte et passent Gitleaks.
 
 ## B14 — Prévenir le verrouillage du compte Windows pendant les tests Chrome
 
