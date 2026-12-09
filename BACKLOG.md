@@ -32,6 +32,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B46 | Alerte npm sur minimatch | Terminé | XS | Faible | Faible | Dépendance de développement corrigée, audit à zéro |
 | B25 | Signets enrichis, surlignages et passages à traiter | Terminé | L | Élevée | Moyen | 0.7.15 validée à l’usage |
 | B45 | Import Markdown avec une image intégrée volumineuse | Terminé | XS | Faible | Faible | Régression et rendu hors ligne vérifiés sur le ZIP 0.7.14 |
 | B33 | Onglets de lecture entre ouvrages | Terminé | L | Élevée | Moyen | 0.7.8 déployée et alignement validé sur Windows |
@@ -193,6 +194,14 @@ Consigner un correctif dans le ticket qui couvre son comportement, avec sa véri
 **Contrôles.** Le fichier d’origine est traité en lecture seule par l’importeur, avec 170 sections, un JPEG préservé à l’octet près et aucun diagnostic. Sur Chrome Windows, la QA reproduit l’erreur sur le ZIP 0.7.13 puis confirme sur le ZIP 0.7.14 la publication du Markdown synthétique de 7,25 Mo en 2,05 s, la lecture et le décodage de l’image après relance hors ligne. Les 12 scénarios de la suite Chrome d’import passent. La revue indépendante ne relève aucun défaut bloquant. La PWA installée et Android réel restent à contrôler au prochain checkpoint si nécessaire.
 
 **Vérification locale.** Typage, ESLint, Prettier, build Vite et 805 tests Vitest réussis. Couverture de 95,02 % des lignes et de 86,67 % des branches sur l’arbre de travail. Le binaire Windows jscpd ne démarre pas. Le repli jscpd 4.3.0 mesure zéro clone aux seuils du dépôt. Le candidat reprend le checkpoint 0.7.13 avec ce correctif. Les 13 fichiers du ZIP local `work/release-0.7.14/blacture-0.7.14.zip` sont vérifiés par empreinte et passent Gitleaks.
+
+## B46 — Corriger l’alerte npm sur minimatch (Q01)
+
+**Statut** Terminé le 9 décembre 2026. Effort XS, complexité et risque faibles.
+
+**Impact** `minimatch` 11.0.9 est une dépendance transitive d’ESLint, de SonarJS et de TypeScript ESLint. CVE-2026-141514 peut fausser les correspondances ultérieures de motifs de fichiers dans le même processus si des options non fiables atteignent son cache. L’audit limité aux dépendances de production indique zéro vulnérabilité avant correction. [Avis de sécurité](https://github.com/advisories/GHSA-3924-r96c-gp9w)
+
+**Correctif et contrôles** Le verrou npm passe de 11.0.9 à 11.0.12 pour ce seul paquet, avec une version corrigée à partir de 11.0.10. La version installée est confirmée. L’audit npm complet indique zéro vulnérabilité, et le lint, le formatage, le typage et le build réussissent. Les 11 fichiers du build local ont les mêmes empreintes avant et après correction.
 
 ## B14 — Prévenir le verrouillage du compte Windows pendant les tests Chrome
 
