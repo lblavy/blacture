@@ -13,8 +13,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B18 | Import EPUB | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
-| B25 | Surlignages et notes personnelles | À faire | — | — | — | Non planifié, périmètre à arbitrer |
-| B34 | Repères de passages à traiter | À faire | S | — | — | Candidat, signet « À traiter » avec pense-bête facultatif à cadrer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
 | B43 | Classement des ouvrages en dossiers et sous-dossiers | À faire | — | — | — | Classement dans la bibliothèque à cadrer |
 | B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Retour rapide entre passages liés à cadrer |
@@ -24,15 +22,17 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, besoin résiduel après B35 à confirmer |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
-| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, intérêt d’une note à transférer incertain, piste B34 à cadrer |
+| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, besoin restant à observer après B25 |
 
 ### Tickets clos
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B34 | Repères de passages à traiter | Fusionné | — | — | — | Périmètre repris dans B25 |
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B25 | Signets enrichis, surlignages et passages à traiter | Terminé | L | Élevée | Moyen | 0.7.15 validée à l’usage |
 | B45 | Import Markdown avec une image intégrée volumineuse | Terminé | XS | Faible | Faible | Régression et rendu hors ligne vérifiés sur le ZIP 0.7.14 |
 | B33 | Onglets de lecture entre ouvrages | Terminé | L | Élevée | Moyen | 0.7.8 déployée et alignement validé sur Windows |
 | B32 | Estimation du temps de lecture | Terminé | S | Faible | Faible | Vitesse recalibrée en 0.7.5, validée à l’usage |
@@ -838,13 +838,39 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Périmètre étudié** Ajuster le seuil de bascule quand deux rubriques partagent la zone de lecture.
 
-## B25 — Surlignages et notes personnelles (F13)
+## B25 — Signets enrichis, surlignages et passages à traiter (F13)
 
-**Statut** À faire, non planifié. Périmètre à arbitrer avant estimation.
+**Statut** Terminé le 9 décembre 2026. Effort L, complexité élevée et risque moyen pour l’ancrage des sélections et la compatibilité des données synchronisées. Le propriétaire a validé le périmètre et la fusion de B34.
 
-**Besoin à confirmer** Ajouter des surlignages et des notes à des passages et retrouver ces annotations sur ses appareils. Préciser les opérations utiles et la reprise des annotations après un changement d’édition. Les annotations personnelles ont leur propre périmètre, défini en F13.
+**Décisions validées** Un signet pointe vers une position et peut aussi contenir une sélection exacte, un surlignage, un état **À traiter** et un pense-bête. Deux actions contextuelles permettent de surligner ou de mettre la sélection à traiter, sans ouvrir de clavier. Les deux propriétés sont indépendantes et peuvent coexister sur la même entrée. L’action **Marquer comme traité** retire l’état À traiter. La note se saisit sur demande.
 
-**Recoupement avec les usages mobiles** B34 étudie le repérage avant une rédaction différée. B42 explore les conditions de rédaction pendant la lecture. Les essais pourront préciser si un surlignage ou une note attachée à un passage apporte une valeur propre à B25. La synthèse personnelle structurée dans Google Docs reste un usage distinct.
+**Panneau** Les filtres **Tous**, **Signets**, **Surlignés** et **À traiter** précèdent le signet épinglé **Continuer ma lecture**. Les autres entrées suivent l’ordre du livre dans une liste défilante. À l’ouverture, centrer l’entrée du passage exact si elle existe, ou placer **Ajouter un signet ici** à la bonne position sous Tous et Signets. Le rafraîchissement préserve le défilement dans le panneau ouvert. Les réglages de texte restent accessibles via **Aa**.
+
+**Acceptation** Créer des signets ordinaires et enrichis sur Windows et Android, retrouver la sélection exacte, combiner les états sans doublon et effacer le repère à traiter sans enlever le surlignage ni la note. Tester la lecture, les filtres, l’édition de note et la suppression hors ligne, l’échange Drive, la sauvegarde et le changement d’édition. Conserver les anciens signets et vérifier la sélection native et l’accès tactile sur Android réel lors du checkpoint.
+
+**Mise en œuvre** Les deux commandes s’affichent près du texte sélectionné, sans déplacer la lecture. Les propriétés indépendantes fusionnent entre appareils et une suppression l’emporte sur les éditions concurrentes du même signet. Un nouvel ajout volontaire repart d’un signet neuf. Le stockage borne une citation à 2 000 caractères et cinq fragments, et le pense-bête à 500 caractères. Après un remplacement, l’ancrage se rétablit pour une sélection dans un bloc stable vérifié. Les autres sélections restent consultables dans la liste avec leur citation et leur note.
+
+**Checkpoint 0.7.9** Le lot Chrome comprend 64 tests et sous-tests. Quatre parcours ciblés du ZIP valident aussi le saut à la phrase exacte, son état courant dans le panneau, l’édition de note et la reprise hors ligne, en vue bureau et en tactile à 320 px. La revue indépendante confirme les corrections de concurrence, de tri dans les blocs éditoriaux et de navigation dans les passages repliés. Le ZIP `work/release-0.7.9-verified/blacture-0.7.9.zip` contient 13 fichiers vérifiés par empreinte. Les tests Drive utilisent un service simulé. Le geste de sélection natif sur Android et l’échange réel Android ↔ Windows restent à valider au checkpoint groupé.
+
+**Contrôles du 9 décembre 2026** Build Vite, typage, ESLint, Prettier et 790 tests Vitest réussis. Couverture globale de 95,02 % des lignes et de 86,90 % des branches. Le registre de signets atteint 96,42 % des lignes. Gitleaks réussit sur les changements et le ZIP. Le binaire natif jscpd ne démarre pas sur ce poste. Le repli Node.js 4.3.0 mesure zéro clone sur l’ensemble TypeScript, CSS et HTML au seuil du dépôt.
+
+**Retour sur la 0.7.9** Le propriétaire indique que les signets semblent fonctionner sur Windows et Android. Les ajustements demandés rapprochent les actions de la sélection, enregistrent le pense-bête automatiquement, donnent une apparence distincte aux passages à traiter et signalent les signets ponctuels dans la marge. Un clic sur chacun de ces repères ouvre son entrée dans le panneau. Les commandes de ligne raccourcies doivent tenir sur une ligne à 320 px.
+
+**Candidat 0.7.10** Les commandes de sélection suivent le texte visible et disparaissent quand il sort de l’écran. Les actions **Modifier**, **Traité** et **Désurligner** tiennent sur une ligne en vue tactile à 320 px. Une note s’enregistre après 450 ms de pause ou à la sortie du champ. En cas d’échec, le brouillon reste propre à l’ouvrage et au signet et bloque le rechargement tant que le signet existe. La vérification finale vise le placement à côté du menu natif de sélection sur Android. Le ZIP `work/release-0.7.10-verified/blacture-0.7.10.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Contrôles 0.7.10** Typage, lint, formatage, build et 804 tests Vitest réussis. Couverture de 95,00 % des lignes et de 86,65 % des branches. Zéro clone avec le repli jscpd 4.3.0. Les 68 tests et sous-tests du lot Chrome réussissent, ainsi que les huit parcours de signets rejoués sur le ZIP. Les scénarios réels Windows et Android signalés comme satisfaisants concernent la 0.7.9. Le placement avec le menu natif Android reste à observer sur la 0.7.10.
+
+**Dernier ajustement 0.7.11** Le propriétaire indique que les parcours de la 0.7.10 lui paraissent satisfaisants et demande plus de place dans le panneau Signets sous Windows. En fenêtre large, il atteint 36 rem et sa liste utilise la hauteur disponible sous le bandeau, avec les filtres et la reprise épinglés. En fenêtre étroite, le panneau reste compact. La régression échoue sur la 0.7.10 avec une largeur de 384 px, puis passe sur le ZIP 0.7.11 à 1 280 × 800, après réduction à 1 000 × 480 et en vue tactile à 320 px. Le ZIP `work/release-0.7.11/blacture-0.7.11.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Disposition 0.7.12** Après validation de la maquette Notes visibles, chaque entrée regroupe le passage, la note sur fond clair et les actions. Les textes partagent le même retrait à gauche, un espace sépare la note des boutons à contour fin et la corbeille rejoint la ligne d’actions. Les vérifications de disposition échouent sur la 0.7.11 et passent sur la 0.7.12. Les neuf parcours Chrome ciblés passent sur le ZIP en vue bureau et en tactile à 320 px, ainsi que 25 tests Vitest ciblés. Le ZIP `work/release-0.7.12/blacture-0.7.12.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Séparateur 0.7.13** Le propriétaire demande une limite visuelle entre les entrées. Un filet de 1 px, aligné sur le texte, se place dans l’espace entre les signets. Le scénario Chrome de la liste longue reproduit son absence sur la 0.7.12 et vérifie huit filets pour neuf signets sur la 0.7.13. Le ZIP `work/release-0.7.13/blacture-0.7.13.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
+
+**Titre de reprise 0.7.15** Sur la capture Android, un titre long dépasse du bouton **Continuer ma lecture** et recouvre le premier signet. Le bouton conserve désormais la hauteur du texte replié et la liste défile dans l’espace restant. Le test Chrome à 320 px reproduit un débordement de 69 px sur la 0.7.14, puis vérifie que le titre tient dans le bouton et que la liste défile sur la 0.7.15. Les neuf parcours Chrome ciblés passent. Le ZIP `work/release-0.7.15/blacture-0.7.15.zip` contient 13 fichiers vérifiés par empreinte, passe Gitleaks et embarque le même worker d’import que la 0.7.14 (B45).
+
+**Clôture du 9 décembre 2026** Le propriétaire confirme que le dernier ajustement de la 0.7.15 lui convient et demande la clôture de B25. Build, typage, ESLint, Prettier et 805 tests Vitest réussis avant le commit. Couverture de 95,01 % des lignes et de 86,65 % des branches. Zéro clone avec le repli jscpd 4.3.0. La vérification Drive automatisée utilise le service simulé.
+
+**Sujets associés** B42 reste ouvert pour les difficultés de rédaction mobile qui subsisteraient à l’usage. B35 reste une piste distincte pour copier localement un passage avec son contexte.
 
 ## B26 — Téléchargement sélectif par partie (F10)
 
@@ -962,15 +988,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ### B34 — Repères de passages à traiter (EV-04)
 
-**Statut** À faire, candidat non planifié. Effort indicatif S si un ajout est justifié.
-
-**Besoin et essai préalable** La synthèse se rédige de préférence pendant la lecture. Essayer de poser des signets de B09 sur quelques passages sur téléphone et de les retrouver sur ordinateur pour écrire dans Google Docs. Évaluer si cette approche rend la lecture mobile plus fréquente et si la reprise en deux temps convient. Les signets existent hors ligne et suivent l’ouvrage via Drive lorsque la synchronisation est activée. Si ce parcours suffit, clore le ticket.
-
-**Piste à spécifier** Ajouter un signet « À traiter » en un geste, avec la possibilité d’y joindre un pense-bête. Le repère existe même si la saisie est laissée vide. Quelques mots peuvent suffire à retrouver l’idée ou l’intérêt du passage lors de la rédaction finale. Sur ordinateur, retrouver le repère, son extrait et l’éventuel pense-bête depuis l’ouvrage. Ouvrir la source, puis traiter ou retirer le repère quand la synthèse est rédigée dans Google Docs.
-
-**Questions ouvertes** Décider si « À traiter » est un état du signet existant ou un type distinct, et si un filtre dans le panneau Signets suffit. Préciser quand proposer la saisie, comment éditer le pense-bête, ce que conserve l’action de traitement, la gestion des doublons et l’ancrage à un point ou une sélection. Le traitement du repère est indépendant de l’état lu et reste exploitable hors ligne. Si le nouvel état et le pense-bête sont partagés d’un appareil à l’autre, couvrir la sauvegarde, la migration d’édition et les modifications concurrentes avec les mécanismes de B09 et B11.
-
-**Acceptation proposée** Création simple sur Android, partage autorisé vers Windows, retour au bon passage et retrait durable sans réapparition après synchronisation. Les signets ordinaires et la progression sont préservés. La synthèse se rédige et se structure dans l’outil choisi par le lecteur. La dictée et la génération de notes ne font pas partie de cette piste.
+**Statut** Fusionné dans B25 le 9 décembre 2026. L’état À traiter, le pense-bête facultatif et la reprise sur ordinateur relèvent des critères d’acceptation de B25.
 
 ### B35 — Copie d’un passage avec son contexte (EV-05)
 
@@ -1042,9 +1060,9 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 **Statut** À faire, différé. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
 
-**Retour sur l’écran partagé** Le propriétaire a essayé Blacture et Google Docs sur son téléphone Android avec le clavier ouvert. La zone visible de Blacture se réduit à quelques lignes et la lecture est inconfortable. L’essai des signets suivis d’une rédaction sur ordinateur (B34) reste une piste pour les séances qui se prêtent à la rédaction différée.
+**Retour sur l’écran partagé** Le propriétaire a essayé Blacture et Google Docs sur son téléphone Android avec le clavier ouvert. La zone visible de Blacture se réduit à quelques lignes et la lecture est inconfortable. B25 permet de repérer les passages sans clavier en vue d’une rédaction différée.
 
-**Choix ouvert** Le propriétaire craint que l’étape de transfert d’une note autonome vers Google Docs réduise son intérêt. La piste d’un signet « À traiter » complété au besoin par quelques mots est à cadrer dans B34. Elle servirait à retrouver le passage et l’idée au moment de rédiger la synthèse. Une saisie courte avec extrait visible reste à évaluer dans B42 si le repère répond seulement à une partie du besoin. Vérifier alors la reprise du brouillon, la récupération sur ordinateur et le recoupement avec B25.
+**Choix ouvert** Le propriétaire craint que l’étape de transfert d’une note autonome vers Google Docs réduise son intérêt. Évaluer à l’usage si le signet « À traiter » et son pense-bête (B25) suffisent. Une saisie plus élaborée avec extrait visible reste une piste si le besoin persiste.
 
 ## Autres pistes sans périmètre défini
 

@@ -1,11 +1,17 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  decodeBookArchive,
+  encodeBookArchive,
+} from "../src/backup/book-archive";
+import {
   decodeBookmarkSnapshot,
   encodeBookmarkSnapshot,
   maxBookmarkClock,
   mergeBookmarkRecords,
+  readBookmarkSnapshot,
   resolveBookmark,
+  resolveBookmarkSelection,
   type Bookmark,
   type BookmarkRecord,
 } from "../src/domain/bookmarks";
@@ -14,6 +20,7 @@ import {
   acknowledgeBookmarkSync,
   addBookmark,
   bindDriveAccount,
+  editBookmark,
   exportBookBackup,
   exportPreviousEdition,
   hasPendingDriveProgress,
@@ -26,6 +33,7 @@ import {
   removeLocalEdition,
   replaceEdition,
   restoreBookBackup,
+  saveBookmarkAnnotation,
   saveEdition,
 } from "../src/storage";
 
@@ -42,6 +50,12 @@ const target = {
   excerpt: "La mare reflète les arbres.",
   position: { fragmentId: first.id, blockId: first.blockIds[1]! },
 };
+const range = {
+  start: { fragmentId: first.id, blockId: first.blockIds[1]!, offset: 3 },
+  end: { fragmentId: first.id, blockId: first.blockIds[1]!, offset: 7 },
+  quote: "mare",
+};
+const selectionTarget = { ...target, selection: range };
 
 function active(records: readonly BookmarkRecord[]) {
   return records.filter((entry) => !entry.deleted);
@@ -71,6 +85,269 @@ async function resetDatabase() {
 describe("signets stockés par ouvrage", () => {
   beforeEach(resetDatabase);
 
+  it("combine les actions locales sur une même sélection et conserve le signet simple distinct", async () => {
+    const { key } = await saveEdition(garden);
+    await addBookmark(garden.workId, target);
+    await Promise.all([
+      saveBookmarkAnnotation(key, selectionTarget, { highlighted: true }),
+      saveBookmarkAnnotation(key, selectionTarget, {
+        toReview: true,
+        note: "À relire",
+      }),
+    ]);
+    const records = active(await readBookmarks(garden.workId));
+    const annotation = records.find(({ selection }) => selection)!;
+    expect(records).toHaveLength(2);
+    expect(annotation).toMatchObject({
+      selection: range,
+      highlighted: true,
+      toReview: true,
+      note: "À relire",
+    });
+    const changed = await editBookmark(garden.workId, annotation.id, {
+      highlighted: false,
+      note: "",
+    });
+    expect(changed.find(({ id }) => id === annotation.id)).toMatchObject({
+      highlighted: false,
+      toReview: true,
+      note: "",
+    });
+    expect(
+      await editBookmark(garden.workId, annotation.id, { note: "" }),
+    ).toEqual(changed);
+  });
+
+  it("conserve l’ancre et les propriétés lors d’une sauvegarde puis réutilise le même identifiant sur l’édition révisée", async () => {
+    const { key } = await saveEdition(garden);
+    const [annotation] = active(
+      await saveBookmarkAnnotation(key, selectionTarget, {
+        highlighted: true,
+        note: "Extrait",
+      }),
+    );
+    const archive = await decodeBookArchive(
+      await encodeBookArchive(await exportBookBackup(key)),
+    );
+    await removeLocalEdition(key);
+    await restoreBookBackup(archive);
+    expect(await readBookmarks(garden.workId)).toEqual([annotation]);
+
+    const next = await importGarden(
+      "Une branche bouge.\n\nLa mare reflète les arbres.",
+    );
+    const revised = await replaceEdition(key, next);
+    const manifest = (await readManifest(revised.key))!;
+    const index = await readReadingIndex(revised.key, manifest);
+    const resolved = resolveBookmarkSelection(
+      annotation!,
+      manifest.editionId,
+      index,
+    )!;
+    const records = await saveBookmarkAnnotation(
+      revised.key,
+      {
+        ...selectionTarget,
+        editionId: manifest.editionId,
+        position: {
+          fragmentId: resolved.start.fragmentId,
+          blockId: resolved.start.blockId,
+        },
+        selection: resolved,
+      },
+      { toReview: true },
+    );
+    expect(active(records)).toMatchObject([
+      {
+        id: annotation!.id,
+        highlighted: true,
+        note: "Extrait",
+        toReview: true,
+      },
+    ]);
+
+    const missing = await importGarden("La mer reflète les arbres.");
+    const updated = await replaceEdition(revised.key, missing);
+    const changed = (await readManifest(updated.key))!;
+    expect(
+      resolveBookmarkSelection(
+        active(records)[0]!,
+        changed.editionId,
+        await readReadingIndex(updated.key, changed),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("fusionne des propriétés enrichies acquises hors ligne sur des appareils distincts", async () => {
+    const { key } = await saveEdition(garden);
+    const [a] = await saveBookmarkAnnotation(key, selectionTarget, {
+      highlighted: true,
+    });
+    await resetDatabase();
+    await saveEdition(garden);
+    const [b] = await saveBookmarkAnnotation(key, selectionTarget, {
+      toReview: true,
+      note: "Un détail",
+    });
+    const [merged] = await mergeRemoteBookmarks(garden.workId, [a!]);
+    expect(merged).toMatchObject({
+      id: a!.id,
+      highlighted: true,
+      toReview: true,
+      note: "Un détail",
+    });
+    expect(mergeBookmarkRecords([a!], [b!])).toEqual([merged]);
+    expect(
+      decodeBookmarkSnapshot(
+        encodeBookmarkSnapshot(garden.workId, [merged!]),
+        garden.workId,
+      ),
+    ).toEqual([merged]);
+  });
+
+  it("ne récupère pas l’ancienne note quand un signet supprimé est recréé", async () => {
+    const { key } = await saveEdition(garden);
+    const [old] = active(
+      await saveBookmarkAnnotation(key, selectionTarget, {
+        note: "Texte volontairement supprimé",
+      }),
+    );
+    await removeBookmark(garden.workId, old!.id);
+    const [recreated] = active(
+      await saveBookmarkAnnotation(key, selectionTarget, {
+        highlighted: true,
+      }),
+    );
+    const [merged] = active(await mergeRemoteBookmarks(garden.workId, [old!]));
+    expect(merged).toEqual(recreated);
+    expect(merged?.note).toBeFalsy();
+  });
+
+  it("conserve l’annotation quand un ancien client republie la même révision sans ses champs", async () => {
+    const { key } = await saveEdition(garden);
+    const [initial] = await saveBookmarkAnnotation(key, selectionTarget, {
+      highlighted: true,
+    });
+    const [annotated] = active(
+      await editBookmark(garden.workId, initial!.id, {
+        note: "Conserver cette note.",
+      }),
+    );
+    const legacy: BookmarkRecord = {
+      ...target,
+      id: annotated!.id,
+      clock: annotated!.clock,
+      deviceId: annotated!.deviceId,
+      deleted: false,
+    };
+    expect(mergeBookmarkRecords([annotated!], [legacy])).toEqual([annotated]);
+    expect(mergeBookmarkRecords([legacy], [annotated!])).toEqual([annotated]);
+  });
+
+  it("fait primer une suppression sur plusieurs modifications concurrentes, puis autorise le réajout explicite", async () => {
+    const { key } = await saveEdition(garden);
+    const [original] = active(
+      await saveBookmarkAnnotation(key, selectionTarget, {
+        highlighted: true,
+      }),
+    );
+    await editBookmark(garden.workId, original!.id, {
+      note: "Ajout hors ligne",
+    });
+    const [edited] = active(
+      await editBookmark(garden.workId, original!.id, { toReview: true }),
+    );
+
+    await resetDatabase();
+    await saveEdition(garden);
+    await mergeRemoteBookmarks(garden.workId, [original!]);
+    const [deleted] = await removeBookmark(garden.workId, original!.id);
+    expect(edited!.clock).toBeGreaterThan(deleted!.clock);
+    expect(await mergeRemoteBookmarks(garden.workId, [edited!])).toEqual([
+      deleted,
+    ]);
+    expect(mergeBookmarkRecords([edited!], [deleted!])).toEqual([deleted]);
+    const [recreated] = active(
+      await saveBookmarkAnnotation(key, selectionTarget, { toReview: true }),
+    );
+    expect(
+      await mergeRemoteBookmarks(garden.workId, [edited!, deleted!]),
+    ).toEqual([recreated]);
+    expect(recreated?.note).toBeFalsy();
+  });
+
+  it.each([
+    { ...range, quote: "x".repeat(10_001) },
+    { ...range, quote: "  " },
+    { ...range, start: { ...range.start, offset: -1 } },
+    { ...range, start: { ...range.start, blockId: "autre" } },
+    { ...range, end: { ...range.end, offset: 1 } },
+    { ...range, end: { ...range.end, blockId: "absent" } },
+    { ...range, end: { ...range.end, offset: 1_000 } },
+    { ...range, quote: "faux" },
+  ])("rejette une plage non valide ou non disponible", async (selection) => {
+    const { key } = await saveEdition(garden);
+    await expect(
+      saveBookmarkAnnotation(
+        key,
+        { ...selectionTarget, selection },
+        { highlighted: true },
+      ),
+    ).rejects.toThrow();
+    expect(await readBookmarks(garden.workId)).toEqual([]);
+  });
+
+  it("sauvegarde une sélection qui débute dans un titre et se termine dans un autre fragment", async () => {
+    const book = await importGarden(
+      "La mare reflète les arbres.\n\n## Clairière\n\nLe jour s’ouvre.",
+    );
+    const { key } = await saveEdition(book);
+    const [opening, following] = book.fragments;
+    const selection = {
+      start: {
+        fragmentId: opening!.id,
+        blockId: opening!.blockIds[0]!,
+        offset: 0,
+      },
+      end: {
+        fragmentId: following!.id,
+        blockId: following!.blockIds[0]!,
+        offset: 9,
+      },
+      quote: "Jardin\nLa mare reflète les arbres.Clairière",
+    };
+    const crossFragment = {
+      ...target,
+      editionId: book.editionId,
+      sectionId: opening!.sectionId,
+      position: {
+        fragmentId: selection.start.fragmentId,
+        blockId: selection.start.blockId,
+      },
+      selection,
+    };
+    const [annotation] = active(
+      await saveBookmarkAnnotation(key, crossFragment, { highlighted: true }),
+    );
+    const index = await readReadingIndex(key, book);
+    expect(
+      resolveBookmarkSelection(annotation!, book.editionId, index),
+    ).toEqual(selection);
+    expect(
+      resolveBookmarkSelection(annotation!, "autre-edition", index),
+    ).toBeUndefined();
+    await expect(
+      saveBookmarkAnnotation(
+        key,
+        {
+          ...crossFragment,
+          selection: { ...selection, quote: "Un extrait différent" },
+        },
+        { toReview: true },
+      ),
+    ).rejects.toThrow(/texte du signet/u);
+  });
+
   it("ajoute une fois même en parallèle, puis conserve une suppression synchronisable", async () => {
     await saveEdition(garden);
     await Promise.all([
@@ -86,6 +363,7 @@ describe("signets stockés par ouvrage", () => {
         id: bookmark!.id,
         deviceId: bookmark!.deviceId,
         clock: 2,
+        generation: 1,
         deleted: true,
       },
     ]);
@@ -109,7 +387,7 @@ describe("signets stockés par ouvrage", () => {
     );
     await acknowledgeBookmarkSync(garden.workId, current!);
     await mergeRemoteBookmarks(garden.workId, [
-      { ...bookmark!, deviceId: "replica", clock: 3 },
+      { ...bookmark!, deviceId: "bookmark-3:replica", clock: 3, generation: 3 },
     ]);
     expect(await hasPendingDriveProgress("compte-test")).toBe(false);
     expect(active(await readBookmarks(garden.workId))).toHaveLength(1);
@@ -212,6 +490,28 @@ describe("instantanés de signets échangés avec Drive", () => {
     deviceId: "apparatus-a",
     clock: 1,
   };
+
+  it.each([
+    { generation: 0 },
+    { generation: 2 },
+    { highlighted: true },
+    { highlighted: "oui", selection: range },
+    { toReview: "oui" },
+  ])(
+    "rejette les métadonnées d’annotation incohérentes en réception",
+    (patch) => {
+      expect(() =>
+        readBookmarkSnapshot(
+          {
+            schemaVersion: 1,
+            workId: garden.workId,
+            records: [{ ...a, ...patch }],
+          },
+          garden.workId,
+        ),
+      ).toThrow(/signets/u);
+    },
+  );
   const b: BookmarkRecord = {
     deleted: true,
     id: "b".repeat(64),

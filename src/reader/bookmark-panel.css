@@ -1,0 +1,135 @@
+.reader-bookmark-scroll:has(.bookmark-row) {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.25rem;
+}
+
+#reader-bookmark-list {
+  --bookmark-row-gap: 0.65rem;
+  display: grid;
+  gap: var(--bookmark-row-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bookmark-add-row > button {
+  inline-size: 100%;
+}
+
+#reader-bookmark-list > .bookmark-add-row[hidden],
+#reader-bookmark-here[hidden] {
+  display: none;
+}
+
+#reader-bookmark-here[aria-current="location"] {
+  border-color: var(--accent);
+  background: var(--subtle);
+}
+
+.bookmark-row {
+  --bookmark-content-inset: 0.35rem;
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.25rem;
+  padding: 0.3rem 0.25rem;
+  border-radius: 0.4rem;
+}
+
+.bookmark-row ~ .bookmark-row::before {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(var(--bookmark-row-gap) / -2);
+  inset-inline: calc(0.25rem + var(--bookmark-content-inset) + 1px);
+  border-block-start: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.bookmark-row:has(> .bookmark-open[aria-current="location"]) {
+  background: var(--subtle);
+  box-shadow: inset 0.18rem 0 var(--accent);
+}
+
+.bookmark-open {
+  display: grid;
+  min-width: 0;
+  gap: 0.12rem;
+  padding: 0.15rem var(--bookmark-content-inset);
+  border-color: transparent;
+  background: transparent;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.bookmark-open :is(small, span) {
+  color: var(--muted);
+}
+
+.bookmark-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.bookmark-row-actions button {
+  min-height: 2rem;
+  padding: 0.2rem var(--bookmark-content-inset);
+  border-color: color-mix(in srgb, var(--border), var(--muted) 24%);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.bookmark-row-actions .bookmark-delete {
+  display: grid;
+  min-inline-size: 2.1rem;
+  margin-inline-start: auto;
+  place-items: center;
+  color: var(--accent);
+}
+
+.bookmark-delete svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bookmark-note {
+  margin: 0 0 0.4rem;
+  padding: 0.35rem var(--bookmark-content-inset);
+  border: 1px solid transparent;
+  border-radius: 0.3rem;
+  background: var(--paper);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.bookmark-note-retry {
+  justify-self: start;
+}
+
+.bookmark-note-editor textarea {
+  display: block;
+  width: 100%;
+  padding: 0.35rem;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--paper);
+  font: inherit;
+  resize: vertical;
+}
+
+@media (pointer: coarse) {
+  .bookmark-row-actions button {
+    min-height: 2.75rem;
+  }
+
+  .bookmark-row-actions .bookmark-delete {
+    min-inline-size: 2.75rem;
+  }
+}

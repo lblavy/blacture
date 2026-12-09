@@ -10,7 +10,7 @@ Lire confortablement des ouvrages personnels sur plusieurs appareils, y compris 
 
 - Un bouton pour importer un Markdown enrichi autonome ou restaurer une sauvegarde `.blacture`.
 - Bibliothèque locale, lecture HTML responsive, navigation hiérarchique de profondeur variable, recherche de confort typographique.
-- Progression automatique, corrections manuelles, reprise à la dernière consultation et signets personnels. Le lecteur permet aussi de rejoindre le premier passage non lu.
+- Progression automatique, corrections manuelles et reprise à la dernière consultation ou au premier passage non lu. Les signets personnels peuvent conserver un passage surligné, un repère à traiter et une note.
 - PWA installable sur Windows et Android, fonctionnement hors ligne et synchronisation facultative via le Google Drive personnel de l'utilisateur.
 - Architecture extensible pour les formats d'importation, mais aucun import EPUB/PDF ni second backend distant en V1.
 

@@ -142,23 +142,62 @@
           <details id="reader-bookmarks">
             <summary title="Signets">Signets</summary>
             <div id="reader-bookmarks-panel" class="reader-bookmarks-panel">
+              <div
+                id="reader-bookmark-filters"
+                role="group"
+                aria-label="Filtrer les signets"
+              >
+                <button
+                  type="button"
+                  data-bookmark-filter="all"
+                  aria-pressed="true"
+                >
+                  Tous
+                </button>
+                <button
+                  type="button"
+                  data-bookmark-filter="bookmarks"
+                  aria-pressed="false"
+                >
+                  Signets
+                </button>
+                <button
+                  type="button"
+                  data-bookmark-filter="highlights"
+                  aria-pressed="false"
+                >
+                  Surlignés
+                </button>
+                <button
+                  type="button"
+                  data-bookmark-filter="review"
+                  aria-pressed="false"
+                >
+                  À traiter
+                </button>
+              </div>
               <button type="button" id="reader-continue" hidden>
                 Continuer ma lecture
               </button>
               <p id="reader-bookmark-status" role="status"></p>
-              <ul id="reader-bookmark-list" aria-label="Mes signets"></ul>
-              <button
-                type="button"
-                id="reader-bookmark-here"
-                aria-labelledby="reader-bookmark-here-label"
-                aria-describedby="reader-bookmark-target"
-                disabled
-              >
-                <span id="reader-bookmark-here-label"
-                  >Ajouter un signet ici</span
-                >
-                <span id="reader-bookmark-target"></span>
-              </button>
+              <div id="reader-bookmark-scroll" class="reader-bookmark-scroll">
+                <ul id="reader-bookmark-list" aria-label="Mes signets">
+                  <li id="reader-bookmark-add-row" hidden>
+                    <button
+                      type="button"
+                      id="reader-bookmark-here"
+                      aria-labelledby="reader-bookmark-here-label"
+                      aria-describedby="reader-bookmark-target"
+                      disabled
+                    >
+                      <span id="reader-bookmark-here-label"
+                        >Ajouter un signet ici</span
+                      >
+                      <span id="reader-bookmark-target"></span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
             </div>
           </details>
           <details id="reader-search">
@@ -248,6 +287,35 @@
             </svg>
             <span class="reader-skim-label" aria-hidden="true">Feuilleter</span>
           </button>
+          <div
+            id="reader-annotation-actions"
+            class="reader-annotation-actions"
+            role="group"
+            aria-label="Annoter la sélection"
+            hidden
+          >
+            <button
+              type="button"
+              id="reader-selection-highlight"
+              aria-label="Surligner la sélection"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="m6 11 8-8 5 5-8 8-5-5Zm0 0-3 6 3 3 5-4M3 21h17" />
+              </svg>
+              Surligner
+            </button>
+            <button
+              type="button"
+              id="reader-selection-review"
+              aria-label="Mettre la sélection à traiter"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M5 21V4m0 1h13l-3 4 3 4H5" />
+              </svg>
+              À traiter
+            </button>
+          </div>
+          <p id="reader-annotation-status" role="status"></p>
         </div>
       </div>
     </header>
@@ -397,6 +465,7 @@
                 aria-label="Contenu de l’ouvrage"
                 tabindex="-1"
               ></article>
+              <div id="reader-bookmark-markers"></div>
               <nav
                 class="fragment-actions"
                 aria-label="Navigation dans l’ouvrage"

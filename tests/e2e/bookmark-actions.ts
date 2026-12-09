@@ -13,7 +13,7 @@ export async function openBookmarks(page: Page) {
 }
 
 export function bookmarkRows(page: Page) {
-  return page.locator("#reader-bookmark-list > li");
+  return page.locator("#reader-bookmark-list > li:has(.bookmark-open)");
 }
 
 export async function centerBookmarkParagraph(page: Page, excerpt: string) {

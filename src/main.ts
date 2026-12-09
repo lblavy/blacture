@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./reader/bookmark-panel.css";
 import { mountBackupPanel } from "./backup/backup-panel";
 import { startImportScreen } from "./import-screen";
 import { startInstallSupport } from "./install-support";
@@ -202,6 +203,15 @@ const reader = startReader(
       target: element("reader-bookmark-target"),
       status: element("reader-bookmark-status"),
       list: element<HTMLUListElement>("reader-bookmark-list"),
+      filters: element("reader-bookmark-filters"),
+      scroll: element("reader-bookmark-scroll"),
+    },
+    annotation: {
+      tools: element("reader-annotation-actions"),
+      highlight: element<HTMLButtonElement>("reader-selection-highlight"),
+      review: element<HTMLButtonElement>("reader-selection-review"),
+      status: element("reader-annotation-status"),
+      markers: element("reader-bookmark-markers"),
     },
     search: {
       panel: searchPanel,

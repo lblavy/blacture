@@ -97,7 +97,15 @@ Sur un profil Drive activé, si une autorisation est nécessaire alors que des m
 
 ## 5. Fonctions complémentaires et limites
 
-**F13 — Signets et annotations personnelles.** Les signets personnels validés pour B09 sont créés à partir d’un passage visible. Le panneau **Signets** met en surbrillance le signet du passage courant. **Ajouter un signet ici** apparaît sous la liste lorsque le passage n’a pas encore de signet. Chaque ligne ouvre le passage et sa croix supprime le signet, y compris hors ligne. Les signets suivent l’ouvrage via Drive lorsque la synchronisation est activée. Ils sont inclus dans les sauvegardes et leur emplacement est préservé au remplacement de l’édition lorsqu’il peut être retrouvé de façon fiable. La priorité et le périmètre des surlignages et des notes personnelles restent à arbitrer. La préservation des notes éditoriales importées relève de F02/F04.
+**F13 — Signets et annotations personnelles.** Un signet pointe vers un passage. Il peut aussi conserver une sélection de texte exacte, un surlignage, un état **À traiter** et un pense-bête facultatif. Les commandes **Surligner** et **À traiter** apparaissent près de la sélection, dans les limites de l’écran, et s’appliquent en un geste à la même entrée. La note s’ouvre sur demande et s’enregistre après une courte pause de saisie ou quand le lecteur quitte l’éditeur. **Traité** retire l’état À traiter et conserve les autres propriétés. Le suivi de lecture est indépendant de ces actions.
+
+Un signet ponctuel apparaît dans la marge à sa position. Le passage à traiter porte un fond vert distinct du surlignage jaune. Si les deux états coexistent, le passage garde le fond jaune avec un soulignement pointillé. Toucher le texte repéré ou l’icône ouvre **Signets** et centre l’entrée correspondante. Les liens du texte gardent leur action.
+
+Le panneau **Signets** affiche les filtres **Tous**, **Signets**, **Surlignés** et **À traiter**, puis **Continuer ma lecture** épinglé. Sous ces outils, les signets suivent l’ordre du livre. Le panneau s’élargit dans une fenêtre large et la liste utilise la hauteur disponible sous le bandeau. À l’ouverture, le panneau révèle le signet courant ou **Ajouter un signet ici** à l’emplacement correspondant lorsque le filtre le permet. Chaque entrée regroupe le passage, sa note sur un fond clair et les actions en dessous. La corbeille supprime le signet. En fenêtre étroite, le panneau garde un format compact et les actions de ligne utilisent des libellés courts. Les opérations restent disponibles hors ligne.
+
+Un filet fin, aligné sur le texte, sépare les signets dans la liste.
+
+Les signets suivent l’ouvrage via Drive lorsque la synchronisation est activée. Ils sont inclus dans les sauvegardes. Lors d’un remplacement, retrouver la position et la sélection si elles correspondent de façon fiable. Conserver le pense-bête et le texte cité en mémoire du passage. La préservation des notes éditoriales importées relève de F02/F04.
 
 Le bouton **Ajouter un signet ici** affiche le titre et l’extrait du passage visé.
 

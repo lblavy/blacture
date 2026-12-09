@@ -113,14 +113,7 @@ test("Chrome touch keeps independently named bookmarks and removes one offline a
     exact: true,
   });
   await addHere.getByText(second, { exact: false }).waitFor({ timeout: 2000 });
-  assert.ok(
-    await addHere.evaluate((button) => {
-      const list = document.querySelector("#reader-bookmark-list")!;
-      return (
-        list.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING
-      );
-    }),
-  );
+  assert.equal(await addHere.getAttribute("aria-current"), "location");
   await addBookmarkHere(page, second);
   const toggle = bookmarkPanel(page).locator(":scope > summary");
   const bounds = await toggle.boundingBox();

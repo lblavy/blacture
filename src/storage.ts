@@ -1,13 +1,23 @@
+import { restoreBookmarkRange } from "./bookmark-range";
 import {
+  bookmarkAnnotationChanged,
   bookmarkExcerptLength,
+  bookmarkGeneration,
   bookmarkLocation,
+  bookmarkRevisionDeviceId,
+  bookmarkSelectionFragments,
   bookmarkTitleLength,
   canMoveBookmark,
   encodeBookmarkSnapshot,
   maxBookmarkClock,
   mergeBookmarkRecords,
+  readBookmarkEdit,
   readBookmarkTarget,
+  resolveBookmarkSelection,
+  updateBookmarkAnnotation,
+  type BookmarkEdit,
   type BookmarkRecord,
+  type BookmarkSelection,
   type BookmarkTarget,
 } from "./domain/bookmarks";
 import {
@@ -2463,7 +2473,15 @@ function mergeImportedBookmarks(
         store,
         (deviceId, generation) => {
           const stamped = merged.map((record) =>
-            remapped.has(record.id) ? { ...record, deviceId } : record,
+            remapped.has(record.id)
+              ? {
+                  ...record,
+                  deviceId: bookmarkRevisionDeviceId(
+                    deviceId,
+                    bookmarkGeneration(record),
+                  ),
+                }
+              : record,
           );
           saveLocalBookmarks(store, book.workId, stamped, generation);
           done(true);
@@ -2519,6 +2537,7 @@ function importedBookmark(
     ...record,
     editionId: target.editionId,
     clock: nextBookmarkClock(record, newest),
+    generation: bookmarkGeneration(record),
   };
 }
 
@@ -2537,11 +2556,34 @@ function nextBookmarkClock(
   throw new Error("Horloge de ce signet épuisée.");
 }
 
+function stampLocalBookmark(
+  update: LocalBookmarkUpdate,
+  previous: BookmarkRecord | undefined,
+  deviceId: string,
+  edit: BookmarkEdit | undefined,
+): BookmarkRecord {
+  const clock = nextBookmarkClock(update, previous);
+  const generation =
+    previous && !previous.deleted ? bookmarkGeneration(previous) : clock;
+  const revision = {
+    deviceId: bookmarkRevisionDeviceId(deviceId, generation),
+    clock,
+  };
+  const record = {
+    ...update,
+    ...revision,
+    generation,
+  };
+  if (record.deleted) return record;
+  return edit ? updateBookmarkAnnotation(record, edit, revision) : record;
+}
+
 function changeLocalBookmark(
   workId: string,
-  update: LocalBookmarkUpdate,
+  prepare: (records: BookmarkRecord[]) => LocalBookmarkUpdate | undefined,
   signal?: AbortSignal,
   editionKey?: string,
+  edit?: BookmarkEdit,
 ) {
   return transact<BookmarkRecord[]>(
     editionKey ? ["preferences", "manifests"] : ["preferences"],
@@ -2549,23 +2591,27 @@ function changeLocalBookmark(
     (tx, capture, fail) => {
       function changeBookmark() {
         withBookmarks(tx, workId, ({ records }, store) => {
-          const previous = records.find(({ id }) => id === update.id);
-          if ((previous?.deleted ?? true) === update.deleted) {
-            capture(records);
-            return;
+          try {
+            const update = prepare(records);
+            if (!update) {
+              capture(records);
+              return;
+            }
+            const previous = records.find(({ id }) => id === update.id);
+            withBookmarkGeneration(
+              store,
+              (deviceId, generation) => {
+                const changed = mergeBookmarkRecords(records, [
+                  stampLocalBookmark(update, previous, deviceId, edit),
+                ]);
+                saveLocalBookmarks(store, workId, changed, generation);
+                capture(changed);
+              },
+              fail,
+            );
+          } catch (error) {
+            fail(error);
           }
-          withBookmarkGeneration(
-            store,
-            (deviceId, generation) => {
-              const clock = nextBookmarkClock(update, previous);
-              const changed = mergeBookmarkRecords(records, [
-                { ...update, deviceId, clock },
-              ]);
-              saveLocalBookmarks(store, workId, changed, generation);
-              capture(changed);
-            },
-            fail,
-          );
         });
       }
       if (!editionKey) {
@@ -2583,16 +2629,21 @@ function changeLocalBookmark(
   );
 }
 
+function cleanBookmarkTarget(target: BookmarkTarget) {
+  return readBookmarkTarget({
+    ...target,
+    title: target.title.trim().slice(0, bookmarkTitleLength),
+    excerpt: target.excerpt.trim().slice(0, bookmarkExcerptLength),
+  });
+}
+
 export async function addBookmark(
   workId: string,
   target: BookmarkTarget,
   signal?: AbortSignal,
 ) {
-  const clean = readBookmarkTarget({
-    ...target,
-    title: target.title.trim().slice(0, bookmarkTitleLength),
-    excerpt: target.excerpt.trim().slice(0, bookmarkExcerptLength),
-  });
+  const clean = cleanBookmarkTarget(target);
+  if (clean.selection) throw new Error("Cette action requiert une annotation.");
   const key = JSON.stringify([workId, clean.editionId]);
   const manifest = await readManifest(key, signal);
   if (!manifest) throw new Error("Édition indisponible sur cet appareil.");
@@ -2600,21 +2651,159 @@ export async function addBookmark(
   if (!bookmarkLocation(clean, index))
     throw new Error("Passage du signet introuvable.");
   const portable = canMoveBookmark(clean, index);
-  const identity = portable
-    ? [workId, clean.sectionId, clean.position.blockId]
-    : [
-        workId,
-        clean.editionId,
-        clean.sectionId,
-        clean.position.fragmentId,
-        clean.position.blockId,
-      ];
-  const id = await sha256(new TextEncoder().encode(JSON.stringify(identity)));
+  const id = await bookmarkAnnotationId(workId, clean, portable);
   return changeLocalBookmark(
     workId,
-    { id, ...clean, deleted: false, ...(portable ? { portable: true } : {}) },
+    (records) =>
+      records.some((record) => record.id === id && !record.deleted)
+        ? undefined
+        : {
+            id,
+            ...clean,
+            deleted: false,
+            ...(portable ? { portable: true } : {}),
+          },
     signal,
     key,
+  );
+}
+
+function sameSelection(
+  left: BookmarkSelection | undefined,
+  right: BookmarkSelection,
+) {
+  return Boolean(left && JSON.stringify(left) === JSON.stringify(right));
+}
+
+async function validateSelection(
+  key: string,
+  selection: BookmarkSelection,
+  fragmentIds: readonly string[],
+  signal?: AbortSignal,
+) {
+  const fragments = await readBookItems<ImportedFragment>(
+    "fragments",
+    key,
+    fragmentIds,
+    signal,
+  );
+  if (fragments.length !== fragmentIds.length)
+    throw new Error("Passage du signet introuvable.");
+  const contents = document.createElement("div");
+  for (const fragment of fragments) {
+    const wrapper = document.createElement("div");
+    const template = document.createElement("template");
+    // Keep imported DOM inert, including resources, while checking the exact quote.
+    template.innerHTML = fragment.html;
+    wrapper.dataset.readerFragment = fragment.id;
+    wrapper.append(template.content);
+    contents.append(wrapper);
+  }
+  if (!restoreBookmarkRange(contents, selection))
+    throw new Error("Le texte du signet a changé.");
+}
+
+export async function saveBookmarkAnnotation(
+  key: string,
+  target: BookmarkTarget,
+  edit: BookmarkEdit,
+  signal?: AbortSignal,
+): Promise<BookmarkRecord[]> {
+  const clean = cleanBookmarkTarget(target);
+  const changes = readBookmarkEdit(edit);
+  const manifest = await readManifest(key, signal);
+  if (!manifest || manifest.editionId !== clean.editionId)
+    throw new Error("Édition indisponible sur cet appareil.");
+  const index = await readReadingIndex(key, manifest, signal);
+  const selection = clean.selection;
+  const fragmentIds = bookmarkSelectionFragments(clean, index);
+  if (selection ? !fragmentIds : !bookmarkLocation(clean, index))
+    throw new Error("Passage du signet introuvable.");
+  if (changes.highlighted && !selection)
+    throw new Error("Sélectionnez un passage à surligner.");
+  if (selection && fragmentIds)
+    await validateSelection(key, selection, fragmentIds, signal);
+  const portable = canMoveBookmark(clean, index);
+  const id = await bookmarkAnnotationId(manifest.workId, clean, portable);
+  return changeLocalBookmark(
+    manifest.workId,
+    (records) => {
+      const previous = records.find(
+        (record) =>
+          !record.deleted &&
+          (record.id === id ||
+            (selection &&
+              sameSelection(
+                resolveBookmarkSelection(record, manifest.editionId, index),
+                selection,
+              ))),
+      );
+      if (previous?.deleted || !bookmarkAnnotationChanged(previous, changes))
+        return;
+      return {
+        ...previous,
+        ...clean,
+        id: previous?.id ?? id,
+        deleted: false,
+        ...(portable ? { portable: true } : {}),
+      };
+    },
+    signal,
+    key,
+    changes,
+  );
+}
+
+async function bookmarkAnnotationId(
+  workId: string,
+  target: BookmarkTarget,
+  portable: boolean,
+) {
+  const { editionId, sectionId, position, selection } = target;
+  const scope = portable
+    ? [workId, sectionId]
+    : [workId, editionId, sectionId, position.fragmentId];
+  const end =
+    portable && selection
+      ? [selection.end.blockId, selection.end.offset]
+      : selection?.end;
+  const location = selection
+    ? [
+        "selection",
+        selection.start.blockId,
+        selection.start.offset,
+        end,
+        selection.quote,
+      ]
+    : [position.blockId];
+  return sha256(
+    new TextEncoder().encode(JSON.stringify([...scope, ...location])),
+  );
+}
+
+export async function editBookmark(
+  workId: string,
+  id: string,
+  edit: BookmarkEdit,
+): Promise<BookmarkRecord[]> {
+  const changes = readBookmarkEdit(edit);
+  return changeLocalBookmark(
+    workId,
+    (records) => {
+      const previous = records.find((record) => record.id === id);
+      if (
+        !previous ||
+        previous.deleted ||
+        !bookmarkAnnotationChanged(previous, changes)
+      )
+        return;
+      if (changes.highlighted && !previous.selection)
+        throw new Error("Sélectionnez un passage à surligner.");
+      return previous;
+    },
+    undefined,
+    undefined,
+    changes,
   );
 }
 
@@ -2623,7 +2812,14 @@ export function removeBookmark(
   id: string,
   signal?: AbortSignal,
 ) {
-  return changeLocalBookmark(workId, { id, deleted: true }, signal);
+  return changeLocalBookmark(
+    workId,
+    (records) =>
+      records.some((record) => record.id === id && !record.deleted)
+        ? { id, deleted: true }
+        : undefined,
+    signal,
+  );
 }
 
 export async function mergeRemoteBookmarks(

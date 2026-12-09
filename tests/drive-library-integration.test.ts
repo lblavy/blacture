@@ -14,7 +14,6 @@ import { importMarkdown } from "../src/import";
 import { writeExplicitImport } from "../src/import/readd-book";
 import type { ImportedBook } from "../src/import/types";
 import {
-  addBookmark,
   changeReadingTabs,
   deleteBookEverywhere,
   exportBookBackup,
@@ -36,6 +35,7 @@ import {
   removeLocalEdition,
   replaceEdition,
   restoreBookBackup,
+  saveBookmarkAnnotation,
   saveEdition,
   updateProgress,
 } from "../src/storage";
@@ -852,7 +852,7 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
     ]);
   });
 
-  it("réplique les signets et leur suppression sans republier l’ouvrage", async () => {
+  it("réplique un surlignage annoté et sa suppression sans republier l’ouvrage", async () => {
     const source = new IDBFactory();
     const target = new IDBFactory();
     const fixture = fixtureDrive();
@@ -866,13 +866,23 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
     )!;
     const fragmentId = section.fragmentIds[0]!;
     await publisher.synchronizeAll(publishing);
-    const [bookmark] = await addBookmark(manifest.workId, {
-      editionId: manifest.editionId,
-      sectionId: section.id,
-      title: section.title,
-      excerpt: "Chercher les étoiles à l’est.",
-      position: { fragmentId, blockId: index.fragments[fragmentId]![0]!.id },
-    });
+    const blockId = index.fragments[fragmentId]![0]!.id;
+    const [bookmark] = await saveBookmarkAnnotation(
+      book.key,
+      {
+        editionId: manifest.editionId,
+        sectionId: section.id,
+        title: section.title,
+        excerpt: "Chercher les étoiles à l’est.",
+        position: { fragmentId, blockId },
+        selection: {
+          start: { fragmentId, blockId, offset: 13 },
+          end: { fragmentId, blockId, offset: 20 },
+          quote: "étoiles",
+        },
+      },
+      { highlighted: true, toReview: true, note: "Vérifier la carte" },
+    );
     expect(
       (await readBookmarkSyncState(manifest.workId)).pendingClock,
     ).toBeDefined();

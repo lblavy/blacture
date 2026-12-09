@@ -95,14 +95,18 @@ export function focusPosition(
   return true;
 }
 
-function revealPosition(target: HTMLElement) {
+export function openContainingDetails(node: Node) {
   for (
-    let parent = target.parentElement?.closest("details");
+    let parent = node.parentElement?.closest("details");
     parent;
     parent = parent.parentElement?.closest("details")
   ) {
     parent.open = true;
   }
+}
+
+function revealPosition(target: HTMLElement) {
+  openContainingDetails(target);
   // An anchor without href can report tabIndex 0 although focus() ignores it.
   if (!target.matches("[tabindex], a[href], summary")) target.tabIndex = -1;
   target.focus({ preventScroll: true });

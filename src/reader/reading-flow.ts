@@ -399,6 +399,22 @@ export function createReadingFlow(
     return current === session && before !== edge(session, direction);
   }
 
+  async function includeFollowing(id: string) {
+    const session = current;
+    if (!session?.ready || get(id) || session.loadingDirection) return;
+    const target = session.order.indexOf(id);
+    if (target <= edge(session, 1).index) return;
+    const allowed = Math.min(target, edge(session, 1).index + limit - 1);
+    session.loadingDirection = 1;
+    try {
+      while (current === session && edge(session, 1).index < allowed) {
+        if (!(await extend(session, 1))) break;
+      }
+    } finally {
+      session.loadingDirection = undefined;
+    }
+  }
+
   return {
     open,
     clear,
@@ -406,6 +422,7 @@ export function createReadingFlow(
     get,
     recordPosition,
     fillRestoredViewport,
+    includeFollowing,
     hasExplicitPosition: () => current?.explicitPosition === true,
   };
 }

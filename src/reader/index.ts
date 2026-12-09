@@ -1,3 +1,4 @@
+import type { BookmarkSelection } from "../domain/bookmarks";
 import type { ReadingIndex, ReadingPosition } from "../domain/progress";
 import type { ReadingTabPosition } from "../domain/reading-tabs";
 import { setStatusMessage } from "../status-message";
@@ -9,10 +10,15 @@ import {
 } from "../storage";
 import { createOutline } from "./outline";
 import {
+  mountBookmarkAnnotations,
+  type BookmarkAnnotationControls,
+} from "./bookmark-annotations";
+import {
   mountBookmarkPanel,
   type BookmarkPanelControls,
 } from "./bookmark-panel";
 import { visibleBookmarkTarget } from "./bookmark-position";
+import { selectedBookmarkTarget } from "./bookmark-selection";
 import type { BookSearchMatch } from "./book-search";
 import {
   mountBookSearchPanel,
@@ -66,6 +72,7 @@ interface ReaderControls {
   status: HTMLElement;
   progress: ProgressControls;
   bookmarks: BookmarkPanelControls;
+  annotation?: BookmarkAnnotationControls;
   search: BookSearchControls;
   skim: HTMLButtonElement;
   onTabLibrary?: () => void;
@@ -171,8 +178,25 @@ export function startReader(
       progress.bookmarkReading(key, manifest, signal),
     current: ({ key }, index) => bookmarkTarget(key, index),
     jump: jumpFromBookmark,
-    ...(journalChanged ? { changed: journalChanged } : {}),
+    changed() {
+      void annotations?.panelChanged();
+      journalChanged?.();
+    },
   });
+  const annotations =
+    controls.annotation &&
+    mountBookmarkAnnotations(controls.annotation, {
+      contents: controls.contents,
+      header,
+      book: () => book,
+      target: selectionTarget,
+      showMark: (id) => void bookmarks.showMark(id),
+      changed() {
+        void bookmarks.refresh();
+        void annotations?.refresh();
+        journalChanged?.();
+      },
+    });
   const search = mountBookSearchPanel(controls.search, {
     source: () =>
       book && {
@@ -187,6 +211,8 @@ export function startReader(
   function bookmarkTarget(key: string, index: ReadingIndex) {
     const navigation = book;
     if (!navigation || navigation.key !== key || !displayed) return;
+    const selection = annotations?.current();
+    if (selection) return selectionTarget(selection);
     return visibleBookmarkTarget(
       {
         contents: controls.contents,
@@ -202,6 +228,16 @@ export function startReader(
         return { id: section, title: navigation.titles.get(section) ?? "" };
       },
     );
+  }
+
+  function selectionTarget(selection: BookmarkSelection) {
+    const navigation = book;
+    const id = navigation?.lookup.get(selection.start.fragmentId)?.section;
+    if (!navigation || !id || controls.panel.inert) return;
+    return selectedBookmarkTarget(selection, navigation.manifest.editionId, {
+      id,
+      title: navigation.titles.get(id) ?? "",
+    });
   }
 
   function disableNavigation() {
@@ -237,6 +273,7 @@ export function startReader(
     progress.close();
     setSkimming(undefined);
     bookmarks.close();
+    annotations?.clear();
     displayed = undefined;
     book = undefined;
     trail = [];
@@ -251,9 +288,11 @@ export function startReader(
   }
 
   function showLoading(route: ReaderRoute, tab?: ReaderTabView) {
+    annotations?.clearSelection();
     if (book?.key !== route.book) {
       setSkimming(undefined);
       bookmarks.close();
+      annotations?.clear();
       book = undefined;
       controls.heading.textContent = "Lecture";
       outline.show([]);
@@ -322,6 +361,7 @@ export function startReader(
       reachedPosition(route, focused),
     );
     void bookmarks.refresh();
+    annotations?.open();
     if (!focused && !tabPosition)
       setStatusMessage(
         controls.status,
@@ -607,15 +647,33 @@ export function startReader(
     return true;
   }
 
-  function jumpFromBookmark(key: string, position: ReadingPosition) {
-    const route = readingRoute(key, position);
-    const view = flow.get(position.fragmentId);
+  function focusBookmarkPosition(route: ReaderRoute, fragmentId: string) {
+    const view = flow.get(fragmentId);
     if (view && location.hash === readerHash(route) && trail.length === 0) {
       focusPosition(view, passageHeading(view) ?? view, route);
       flow.recordPosition();
       return;
     }
-    void navigate(route);
+    return navigate(route);
+  }
+
+  async function jumpFromBookmark(
+    key: string,
+    position: ReadingPosition,
+    selection?: BookmarkSelection,
+  ) {
+    annotations?.clearSelection();
+    await focusBookmarkPosition(
+      readingRoute(key, position),
+      position.fragmentId,
+    );
+    if (!selection || !annotations || book?.key !== key) return;
+    const activeRequest = request;
+    await flow.includeFollowing(selection.end.fragmentId);
+    if (request === activeRequest && annotations.reveal(selection)) {
+      flow.recordPosition(position.fragmentId);
+      controls.onTabPosition?.(key);
+    }
   }
 
   async function open(entry: CatalogEntry) {
@@ -846,7 +904,7 @@ export function startReader(
       }
     }
     if (book) await progress.refresh();
-    await bookmarks.refresh();
+    await Promise.all([bookmarks.refresh(), annotations?.refresh()]);
     return false;
   }
 
@@ -908,6 +966,7 @@ export function startReader(
         settleProgress(),
         preferencesSettled(),
         bookmarks.settled(),
+        annotations?.settled(),
       ]);
       for (const result of results) {
         if (result.status === "rejected") {
@@ -922,6 +981,7 @@ export function startReader(
       request?.abort();
       pendingResume?.abort();
       bookmarks.dispose();
+      annotations?.dispose();
       search.dispose();
       flow.dispose();
       progress.dispose();
