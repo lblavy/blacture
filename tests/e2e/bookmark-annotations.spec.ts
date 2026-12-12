@@ -466,11 +466,16 @@ test("Chrome uses the available room for a long bookmark list in a wide window",
   const panel = await openBookmarks(page);
   const body = panel.locator(".reader-bookmarks-panel");
   await bookmarkRows(page).last().waitFor();
-  const separators = await bookmarkRows(page).evaluateAll((rows) =>
-    rows.map((row) => {
-      const style = getComputedStyle(row, "::before");
-      return style.content !== "none" && style.borderBlockStartWidth === "1px";
-    }),
+  const separators = await page.evaluate(() =>
+    Array.from(
+      document.querySelectorAll("#reader-bookmark-list > .bookmark-row"),
+      (row) => {
+        const style = getComputedStyle(row, "::before");
+        return (
+          style.content !== "none" && style.borderBlockStartWidth === "1px"
+        );
+      },
+    ),
   );
   assert.deepEqual(separators, [false, ...Array<boolean>(8).fill(true)]);
   const wide = (await body.boundingBox())!;

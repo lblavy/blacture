@@ -10,6 +10,7 @@ import {
   readDriveProgressCursor,
   readDriveSelections,
   readDriveTicket,
+  readLibraryFolders,
   readManifest,
   readProgressJournal,
   readRestoredProgressJournals,
@@ -22,6 +23,7 @@ import {
 } from "../storage";
 import { createDriveBookmarkSync } from "./drive-bookmarks";
 import { createDriveLibraryStateSync } from "./drive-library-state";
+import { createDriveLibraryFoldersSync } from "./drive-library-folders";
 import { createDriveProgressReceiver } from "./drive-progress";
 import { createDriveReadingTabsSync } from "./drive-reading-tabs";
 import {
@@ -153,6 +155,7 @@ function resourceFiles(files: readonly DriveFile[]) {
 export function createDriveLibrary(drive: Transport = createDriveTransport()) {
   const syncBookmarks = createDriveBookmarkSync(drive, transferStore);
   const syncLibraryChanges = createDriveLibraryStateSync(drive, transferStore);
+  const syncFolders = createDriveLibraryFoldersSync(drive, transferStore);
   const syncReadingTabs = createDriveReadingTabsSync(drive, transferStore);
   const { pullProgress, readRemoteProgress } =
     createDriveProgressReceiver(drive);
@@ -753,9 +756,16 @@ export function createDriveLibrary(drive: Transport = createDriveTransport()) {
     const result: DriveSyncResult = { changed: false, conflicts: 0 };
     const catalogue = await readCatalogue(auth);
     const { files } = catalogue;
-    const deleted = await syncLibraryChanges(connection, files, () =>
+    const legacyDeleted = await syncLibraryChanges(connection, files, () =>
       markLocalChanged(result, options),
     );
+    await independently(auth, result, () =>
+      syncFolders(connection, files, () => markLocalChanged(result, options)),
+    );
+    const deleted = new Set([
+      ...legacyDeleted,
+      ...(await readLibraryFolders()).hidden,
+    ]);
     await independently(auth, result, () =>
       syncReadingTabs(connection, files, () =>
         markLocalChanged(result, options),

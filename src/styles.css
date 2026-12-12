@@ -332,6 +332,42 @@ body:has(#reader:not([hidden])) .library-heading {
   gap: 0.45rem;
 }
 
+#folder-create,
+#catalog .catalog-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.folder-icon {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 1.05rem;
+  height: 0.72rem;
+  margin-block-start: 0.18rem;
+  border: 1.5px solid currentColor;
+  border-radius: 0.15rem;
+  color: var(--accent);
+}
+
+.folder-icon::before {
+  position: absolute;
+  inset: -0.22rem auto auto -1.5px;
+  width: 0.5rem;
+  height: 0.2rem;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 0.14rem 0.14rem 0 0;
+  content: "";
+}
+
+@media (max-width: 33rem) {
+  .folder-create-label {
+    display: none;
+  }
+}
+
 #library-settings {
   min-width: 2.75rem;
   font-size: 1.25rem;
@@ -554,6 +590,53 @@ body:has(#reader:not([hidden])) .library-heading {
   color: #ffbfb4;
 }
 
+#folder-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-block-end: 0.55rem;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+#folder-path > button {
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.folder-path-separator {
+  margin-inline-end: 0.4rem;
+  color: var(--muted);
+}
+
+#catalog > .catalog-folder-empty {
+  padding: 0.6rem 0.55rem;
+  color: var(--muted);
+}
+
+#folder-dialog h2 {
+  overflow-wrap: anywhere;
+}
+
+#folder-dialog label {
+  display: block;
+  margin-block: 0.65rem;
+}
+
+#folder-dialog input,
+#folder-dialog select {
+  display: block;
+  width: 100%;
+  margin-block-start: 0.25rem;
+}
+
+#folder-dialog [value="delete"] {
+  color: var(--accent);
+}
+
 .book-backup-feedback {
   display: flex;
   align-items: center;
@@ -638,7 +721,7 @@ body:has(#reader:not([hidden])) .library-heading {
   display: none;
 }
 
-:is(#settings-dialog, #import-choice-dialog) {
+:is(#settings-dialog, #import-choice-dialog, #folder-dialog) {
   width: min(calc(100% - 2rem), 42rem);
   max-height: min(90dvh, 48rem);
   padding: 0 clamp(1rem, 4vw, 2rem) 1.5rem;
@@ -648,16 +731,16 @@ body:has(#reader:not([hidden])) .library-heading {
   background: var(--warm-white);
 }
 
-:is(#settings-dialog, #import-choice-dialog)::backdrop {
+:is(#settings-dialog, #import-choice-dialog, #folder-dialog)::backdrop {
   background: #262a2559;
 }
 
-#import-choice-dialog {
+:is(#import-choice-dialog, #folder-dialog) {
   width: min(calc(100% - 2rem), 32rem);
   padding-block-start: 1rem;
 }
 
-#import-choice-dialog h2 {
+:is(#import-choice-dialog, #folder-dialog) h2 {
   margin: 0;
   font-size: 1.3rem;
 }
@@ -672,7 +755,7 @@ body:has(#reader:not([hidden])) .library-heading {
   width: 100%;
 }
 
-#import-choice-dialog .actions {
+:is(#import-choice-dialog, #folder-dialog) .actions {
   justify-content: flex-end;
 }
 
@@ -753,7 +836,7 @@ body:has(#reader:not([hidden])) .library-heading {
   display: none;
 }
 
-:is(.library, #settings-dialog, #import-choice-dialog)
+:is(.library, #settings-dialog, #import-choice-dialog, #folder-dialog)
   :is(button, select, input[type="file"]) {
   min-width: 0;
   max-width: 100%;

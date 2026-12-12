@@ -1,4 +1,9 @@
 import type { ReadingMode } from "./domain/progress";
+import {
+  mountFolderShelf,
+  type FolderControls,
+  type FolderShelfView,
+} from "./folder-shelf";
 import { chooseEdition } from "./import/edition-selection";
 import { readingFeedback } from "./import/feedback";
 import {
@@ -36,6 +41,7 @@ interface ImportControls {
   catalog: HTMLElement;
   empty: HTMLElement;
   latestReading: HTMLElement;
+  folders?: FolderControls;
 }
 
 interface LibraryActions {
@@ -43,6 +49,7 @@ interface LibraryActions {
   setBookMode: (entry: CatalogEntry, mode: ReadingMode) => Promise<void>;
   changed?: (hasBooks: boolean) => void;
   imported?: () => void;
+  organized?: () => void;
   backup?: {
     readonly busy: boolean;
     exportEdition: (entry: CatalogEntry, previous?: boolean) => void;
@@ -145,6 +152,10 @@ export function startImportScreen(
   let updating = false;
   let importFailed = false;
   let pickerOpen = false;
+  let catalogRead = 0;
+  const folders =
+    controls.folders &&
+    mountFolderShelf(controls.folders, refresh, actions.organized ?? refresh);
 
   function importUnavailable() {
     return Boolean(active) || updating || actions.backup?.busy === true;
@@ -263,6 +274,10 @@ export function startImportScreen(
         details.open = false;
     });
     addReadingActions();
+    if (folders)
+      addAction("move", "Déplacer dans un dossier", () =>
+        folders.moveBook(entry),
+      );
     addBackupActions();
     details.append(summary, menu);
     return details;
@@ -387,28 +402,48 @@ export function startImportScreen(
 
   async function refreshCatalog(replaced?: { from: string; to: string }) {
     const start = performance.now();
-    const entries = await services.listBooks();
+    const request = ++catalogRead;
+    const [entries, organization] = await Promise.all([
+      services.listBooks(),
+      folders?.read(),
+    ]);
+    if (request !== catalogRead) return;
     const openBookKey = bookSurfaces
       .map((surface) =>
         surface.querySelector<HTMLElement>(".catalog-actions[open] > summary"),
       )
       .find((toggle) => toggle !== null)?.dataset.bookKey;
     const previous = bookFocus();
-    const recent = latestConsultedBook(entries);
-    catalog.replaceChildren(
-      ...entries.filter(({ key }) => key !== recent?.key).map(bookItem),
-    );
-    renderLatestReading(recent);
+    const shelf = organization
+      ? folders?.render(organization, entries)
+      : undefined;
+    renderCatalog(entries, shelf);
     updateControls();
-    empty.hidden = entries.length > 0;
     if (openBookKey) openBookMenu(openBookKey);
-    if (previous) {
-      const key =
-        replaced?.from === previous.bookKey ? replaced.to : previous.bookKey;
-      restoreBookFocus(key, previous.bookAction, previous.fromMenu);
-    }
+    if (previous) restoreCatalogFocus(previous, replaced);
     performance.measure("catalog-open", { start });
     actions.changed?.(entries.length > 0);
+  }
+
+  function restoreCatalogFocus(
+    previous: NonNullable<ReturnType<typeof bookFocus>>,
+    replaced?: { from: string; to: string },
+  ) {
+    const key =
+      replaced?.from === previous.bookKey ? replaced.to : previous.bookKey;
+    restoreBookFocus(key, previous.bookAction, previous.fromMenu);
+  }
+
+  function renderCatalog(entries: CatalogEntry[], shelf?: FolderShelfView) {
+    const recent =
+      shelf?.atRoot === false ? undefined : latestConsultedBook(entries);
+    const visible = (shelf?.books ?? entries).filter(
+      ({ key }) => key !== recent?.key,
+    );
+    const rows = shelf?.rows ?? [];
+    catalog.replaceChildren(...rows, ...visible.map(bookItem));
+    renderLatestReading(recent);
+    empty.hidden = entries.length > 0 || rows.length > 0;
   }
 
   function updateControls() {
@@ -583,12 +618,13 @@ export function startImportScreen(
       pickerOpen = false;
       if (choiceDialog.open) active?.abort();
       updateControls();
-      await Promise.all([importing, progressChange]);
+      await Promise.all([importing, progressChange, folders?.prepareUpdate()]);
       if (waitingForImport && importFailed)
         throw new Error("L’import en cours a échoué.");
     },
     resumeAfterUpdate() {
       updating = false;
+      folders?.resumeAfterUpdate();
       updateControls();
     },
   };

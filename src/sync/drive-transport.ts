@@ -1,3 +1,4 @@
+import { maxProgressObjectBytes } from "../domain/progress-sync";
 import { sha256 } from "../import/identity";
 
 const drive = "https://www.googleapis.com/drive/v3";
@@ -15,7 +16,7 @@ const editionHeaderBytes = 16 * 1024;
 const maxFileBytes: Record<DriveFile["kind"], number> = {
   edition: 128 * 1024 * 1024,
   resource: 16 * 1024 * 1024,
-  progress: 768_000,
+  progress: maxProgressObjectBytes,
 };
 
 export interface DriveAuthorization {

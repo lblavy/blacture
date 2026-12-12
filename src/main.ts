@@ -117,12 +117,22 @@ const catalog = startImportScreen(
     catalog: element("catalog"),
     empty: element("catalog-empty"),
     latestReading: element("latest-reading"),
+    folders: {
+      create: element<HTMLButtonElement>("folder-create"),
+      path: element("folder-path"),
+      dialog: element<HTMLDialogElement>("folder-dialog"),
+    },
   },
   {
     open: (entry) => tabs?.open(entry) ?? reader.open(entry),
     setBookMode: (entry, mode) => reader.setBookMode(entry, mode),
     backup,
     imported: announceLibraryChange,
+    organized: () => {
+      refreshLibraryViews();
+      drive?.progressChanged();
+      announceLibraryChange();
+    },
     changed: (hasBooks) => {
       void drive?.refreshLocal();
       void tabs?.refresh();

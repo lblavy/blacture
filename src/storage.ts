@@ -31,6 +31,14 @@ import {
   type LibraryChange,
 } from "./domain/library-state";
 import {
+  folderEventFor,
+  mergeFolderEvents,
+  projectLibraryFolders,
+  type FolderEvent,
+  type FolderIntent,
+  type LibraryFolders,
+} from "./domain/library-folders";
+import {
   EMPTY_PROGRESS,
   readingSamplesWithReset,
   summarizeProgress,
@@ -42,6 +50,7 @@ import {
 } from "./domain/progress";
 import {
   maxProgressEditionDistance,
+  maxProgressObjectBytes,
   mergeProgressEvents,
   type ProgressEvent,
 } from "./domain/progress-sync";
@@ -128,6 +137,7 @@ const driveEnabledPreference = "drive-sync-enabled";
 const removedDriveCopiesPreference = "drive-removed-copies";
 const consultationOrderPreference = "local-consultation-order";
 const sharedLibraryPreference = "shared-library";
+const libraryFoldersPreference = "library-folders";
 const libraryDriveDigestsKey = "shared-library-verified-digests-v1";
 const bookmarkDevicePreference = "bookmark-device";
 const editionLocalStores = [
@@ -272,15 +282,22 @@ export async function saveEdition(
     (tx, capture, fail) => {
       const catalog = tx.objectStore("catalog");
       const state = libraryChangeRequest(tx);
+      const folders = libraryFoldersRequest(tx);
       const existing = catalog.getAll();
       withRemovedDriveCopies(tx, (removed, preferences) => {
-        if (hasWorkDeletion(state.result, book.workId)) {
+        if (
+          hasWorkDeletion(state.result, book.workId) ||
+          folders.result?.projection.hidden.has(book.workId)
+        ) {
           fail(new WorkDeletedError());
           return;
         }
         const entries: CatalogEntry[] = existing.result;
-        const saved = entries.find((candidate) =>
-          matchesBook(candidate, book, automaticDriveDownload),
+        const saved = entries.find(
+          (candidate) =>
+            !folders.result?.projection.hidden.has(
+              workIdentity(candidate.key),
+            ) && matchesBook(candidate, book, automaticDriveDownload),
         );
         forgetRemovedCopy(removed, preferences, book.workId);
         capture(saved ?? entry);
@@ -325,6 +342,7 @@ function read<T>(
 export function listBooks(): Promise<CatalogEntry[]> {
   return transact(["catalog", "preferences"], "readonly", (tx, capture) => {
     const state = libraryChangeRequest(tx);
+    const folders = libraryFoldersRequest(tx);
     const catalog = tx.objectStore("catalog").getAll();
     catalog.onsuccess = () => {
       const works = new Map(
@@ -332,13 +350,190 @@ export function listBooks(): Promise<CatalogEntry[]> {
       );
       capture(
         (catalog.result as CatalogEntry[]).flatMap((entry) => {
-          const record = works.get(workIdentity(entry.key));
-          if (record?.kind === "delete") return [];
+          const workId = workIdentity(entry.key);
+          const record = works.get(workId);
+          if (
+            record?.kind === "delete" ||
+            folders.result?.projection.hidden.has(workId)
+          )
+            return [];
           return [record ? { ...entry, consultedAt: record.at } : entry];
         }),
       );
     };
   });
+}
+
+interface FolderStorage {
+  events: FolderEvent[];
+  pending: string[];
+  projection: LibraryFolders;
+  verified: string[];
+}
+
+function workRemoved(
+  workId: string,
+  library: LibraryState | undefined,
+  folders: FolderStorage | undefined,
+) {
+  return (
+    hasWorkDeletion(library, workId) || folders?.projection.hidden.has(workId)
+  );
+}
+
+function libraryFoldersRequest(tx: IDBTransaction) {
+  return tx
+    .objectStore("preferences")
+    .get(libraryFoldersPreference) as IDBRequest<FolderStorage | undefined>;
+}
+
+function emptyFolderStorage(): FolderStorage {
+  return {
+    events: [],
+    pending: [],
+    projection: projectLibraryFolders([]),
+    verified: [],
+  };
+}
+
+function visibleLibraryFolders(shelf: LibraryFolders, library: LibraryState) {
+  const placements = new Map(shelf.placements);
+  for (const change of library.records)
+    if (change.kind === "delete") placements.delete(change.workId);
+  return { ...shelf, placements };
+}
+
+export function readLibraryFolders(): Promise<LibraryFolders> {
+  return transact(["preferences"], "readonly", (tx, capture) => {
+    const folders = libraryFoldersRequest(tx);
+    const library = libraryChangeRequest(tx);
+    library.onsuccess = () => {
+      const state = folders.result ?? emptyFolderStorage();
+      capture(
+        visibleLibraryFolders(state.projection, readLibraryState(library)),
+      );
+    };
+  });
+}
+
+export async function readFolderSync(
+  signal?: AbortSignal,
+): Promise<FolderStorage> {
+  return (
+    (await read(
+      "preferences",
+      (store) =>
+        store.get(libraryFoldersPreference) as IDBRequest<
+          FolderStorage | undefined
+        >,
+      signal,
+    )) ?? emptyFolderStorage()
+  );
+}
+
+export function changeLibraryFolders(intent: FolderIntent): Promise<void> {
+  return transact(
+    ["preferences", "catalog"],
+    "readwrite",
+    (tx, _capture, fail) => {
+      const request = libraryFoldersRequest(tx);
+      const library = libraryChangeRequest(tx);
+      const books = tx.objectStore("catalog").getAllKeys();
+      books.onsuccess = () => {
+        try {
+          const state = request.result ?? emptyFolderStorage();
+          if (
+            intent.kind === "place" &&
+            (state.projection.hidden.has(intent.workId) ||
+              !(books.result as string[]).some(
+                (key) => workIdentity(key) === intent.workId,
+              ))
+          )
+            throw new Error("Cet ouvrage n’est plus dans la bibliothèque.");
+          const shelf =
+            intent.kind === "remove-folder"
+              ? visibleLibraryFolders(
+                  state.projection,
+                  readLibraryState(library),
+                )
+              : state.projection;
+          appendFolderEvent(tx, state, shelf, intent);
+        } catch (error) {
+          fail(error);
+        }
+      };
+    },
+  );
+}
+
+function appendFolderEvent(
+  tx: IDBTransaction,
+  state: FolderStorage,
+  shelf: LibraryFolders,
+  intent: FolderIntent,
+) {
+  const event = folderEventFor(shelf, intent, {
+    at: Math.max(Date.now(), (state.events.at(-1)?.at ?? 0) + 1),
+    id: crypto.randomUUID(),
+  });
+  if (
+    new TextEncoder().encode(JSON.stringify([event])).byteLength >
+    maxProgressObjectBytes
+  )
+    throw new Error(
+      "Le dossier contient trop d’éléments pour cette opération.",
+    );
+  const events = [...state.events, event];
+  tx.objectStore("preferences").put(
+    {
+      ...state,
+      events,
+      pending: [...state.pending, event.id],
+      projection: projectLibraryFolders(events),
+    } satisfies FolderStorage,
+    libraryFoldersPreference,
+  );
+}
+
+export function mergeFolderSync(
+  incoming: readonly FolderEvent[],
+  digests: readonly string[],
+  acknowledged: ReadonlySet<string>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  return transact(
+    ["preferences"],
+    "readwrite",
+    (tx, capture) => {
+      const request = libraryFoldersRequest(tx);
+      request.onsuccess = () => {
+        const state = request.result ?? emptyFolderStorage();
+        const events = mergeFolderEvents(state.events, incoming);
+        const changed = events.length !== state.events.length;
+        const pending = state.pending.filter((id) => !acknowledged.has(id));
+        const verified = [...new Set([...state.verified, ...digests])];
+        capture(changed);
+        if (
+          !changed &&
+          pending.length === state.pending.length &&
+          verified.length === state.verified.length
+        )
+          return;
+        tx.objectStore("preferences").put(
+          {
+            events,
+            pending,
+            verified,
+            projection: changed
+              ? projectLibraryFolders(events)
+              : state.projection,
+          } satisfies FolderStorage,
+          libraryFoldersPreference,
+        );
+      };
+    },
+    signal,
+  );
 }
 
 function workIdentity(key: string) {
@@ -809,6 +1004,7 @@ export function deleteBookEverywhere(
     (tx, capture, fail) => {
       const state = libraryChangeRequest(tx);
       const binding = tx.objectStore("preferences").get(driveBindingPreference);
+      const folders = libraryFoldersRequest(tx);
       const keys = tx.objectStore("catalog").getAllKeys() as IDBRequest<
         string[]
       >;
@@ -823,7 +1019,22 @@ export function deleteBookEverywhere(
         const library = readLibraryState(state);
         if (shared)
           recordLibraryChange(tx, library, { kind: "delete", workId });
-        else forgetLibraryConsultation(tx, library, workId);
+        else {
+          forgetLibraryConsultation(tx, library, workId);
+          const shelf = folders.result;
+          if (shelf?.projection.placements.get(workId)) {
+            try {
+              appendFolderEvent(tx, shelf, shelf.projection, {
+                kind: "place",
+                workId,
+                parent: null,
+              });
+            } catch (error) {
+              fail(error);
+              return;
+            }
+          }
+        }
         removeWork(tx, keys.result, new Set([workId]));
       };
     },
@@ -1785,14 +1996,18 @@ export async function restoreBookBackup(
     (tx, _capture, fail) => {
       const catalog = tx.objectStore("catalog");
       const library = libraryChangeRequest(tx);
+      const folders = libraryFoldersRequest(tx);
       const existing = catalog.getAll();
       existing.onsuccess = () => {
         try {
-          if (hasWorkDeletion(library.result, book.workId))
+          if (workRemoved(book.workId, library.result, folders.result))
             throw new WorkDeletedError();
           if (
-            (existing.result as CatalogEntry[]).some((candidate) =>
-              matchesBook(candidate, book, true),
+            (existing.result as CatalogEntry[]).some(
+              (candidate) =>
+                !folders.result?.projection.hidden.has(
+                  workIdentity(candidate.key),
+                ) && matchesBook(candidate, book, true),
             )
           )
             throw new BackupAlreadyPresentError();
@@ -1856,11 +2071,13 @@ export function readManifest(
     "readonly",
     (tx, capture) => {
       const state = libraryChangeRequest(tx);
+      const folders = libraryFoldersRequest(tx);
       const request = tx.objectStore("manifests").get(key);
       request.onsuccess = () => {
         const manifest: Manifest | undefined = request.result;
         capture(
-          manifest && !hasWorkDeletion(state.result, manifest.workId)
+          manifest &&
+            !workRemoved(manifest.workId, state.result, folders.result)
             ? manifest
             : undefined,
         );
@@ -2220,10 +2437,16 @@ export function hasPendingDriveProgress(accountId: string): Promise<boolean> {
         tabs.onsuccess = () => {
           if (tabs.result?.pending.length) capture(true);
         };
+        const folders = libraryFoldersRequest(tx);
+        folders.onsuccess = () => {
+          if (folders.result?.pending.length) capture(true);
+        };
         const editions = tx.objectStore("catalog").getAllKeys();
         editions.onsuccess = () => {
           const found = () => capture(true);
           for (const key of editions.result as string[]) {
+            if (folders.result?.projection.hidden.has(workIdentity(key)))
+              continue;
             checkPendingBookmarks(tx, key, found);
             checkPendingEditionProgress(tx, accountId, key, found);
           }

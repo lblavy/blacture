@@ -15,6 +15,7 @@ import {
 } from "./progress";
 
 export const maxProgressEditionDistance = 2 ** 31 - 1;
+export const maxProgressObjectBytes = 768_000;
 
 interface EventIdentity {
   readonly deviceId: string;

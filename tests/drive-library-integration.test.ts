@@ -14,18 +14,23 @@ import { importMarkdown } from "../src/import";
 import { writeExplicitImport } from "../src/import/readd-book";
 import type { ImportedBook } from "../src/import/types";
 import {
+  changeLibraryFolders,
   changeReadingTabs,
   deleteBookEverywhere,
   exportBookBackup,
   exportEdition,
   exportPreviousEdition,
+  hasPendingDriveProgress,
   listBooks,
+  mergeFolderSync,
   readBookmarks,
   readBookmarkSyncState,
   readDriveBinding,
   readDriveProgressCursor,
   readDriveSelections,
+  readFolderSync,
   readLibraryChanges,
+  readLibraryFolders,
   readManifest,
   readProgress,
   readProgressJournal,
@@ -84,6 +89,9 @@ const uploadPath = "/upload/drive/v3/files";
 const resourcePath = "/drive/v3/files";
 const libraryScope = createHash("sha256")
   .update(JSON.stringify(["library-state", 1]))
+  .digest("hex");
+const folderScope = createHash("sha256")
+  .update(JSON.stringify(["library-folders", 1]))
   .digest("hex");
 
 function rerendered(book: ImportedBook): ImportedBook {
@@ -538,6 +546,19 @@ async function consultBook(key: string) {
   );
 }
 
+async function expectFoldersAfterConflict(
+  keep: boolean,
+  source: string,
+  nested: string,
+  restorePath: boolean,
+) {
+  const projection = await readLibraryFolders();
+  expect(projection.folders.size).toBe(restorePath ? 2 : 0);
+  if (restorePath) expect(projection.folders.get(nested)?.parent).toBe(source);
+  expect(projection.hidden.size).toBe(keep ? 1 : 2);
+  return projection;
+}
+
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
   useReplica(new IDBFactory());
@@ -546,6 +567,273 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () => {
+  it("includes a remotely placed book in the confirmation before downloading it", async () => {
+    const folder = { id: "shelf", name: "Dossier" };
+    const placement = {
+      kind: "place",
+      id: "placed",
+      at: 1,
+      workId: "remote",
+      path: [folder],
+    } as const;
+    await mergeFolderSync([placement], [], new Set());
+    expect(await listBooks()).toHaveLength(0);
+    expect((await readLibraryFolders()).placements.get("remote")).toBe(
+      folder.id,
+    );
+    await expect(
+      changeLibraryFolders({
+        kind: "remove-folder",
+        folderId: folder.id,
+        mode: "delete",
+        expectedContents: JSON.stringify([[folder.id], []]),
+      }),
+    ).rejects.toThrow("Le contenu du dossier a changé");
+    expect((await readLibraryFolders()).hidden.size).toBe(0);
+  });
+
+  it("keeps folder contents intact when the recursive removal exceeds the Drive transport limit", async () => {
+    const folder = { id: "shelf", name: "Dossier" };
+    const placements = Array.from({ length: 380 }, (_, index) => ({
+      kind: "place" as const,
+      id: `placement-${index}`,
+      at: index + 1,
+      workId: String(index).padEnd(2048, "a"),
+      path: [folder],
+    }));
+    await mergeFolderSync(placements, [], new Set());
+    await expect(
+      changeLibraryFolders({
+        kind: "remove-folder",
+        folderId: folder.id,
+        mode: "delete",
+      }),
+    ).rejects.toThrow("Le dossier contient trop d’éléments");
+    const state = await readFolderSync();
+    expect(state.pending).toHaveLength(0);
+    expect(state.projection.placements.size).toBe(placements.length);
+    expect(state.projection.hidden.size).toBe(0);
+  });
+
+  it("places a locally deleted and reimported book at the root", async () => {
+    const book = await importMarkdown(manuscript);
+    const { key } = await saveEdition(book);
+    await changeLibraryFolders({
+      kind: "create",
+      parent: null,
+      name: "Dossier",
+    });
+    const folder = [...(await readLibraryFolders()).folders.keys()][0]!;
+    await changeLibraryFolders({
+      kind: "place",
+      workId: book.workId,
+      parent: folder,
+    });
+    expect(await deleteBookEverywhere(key)).toBe(false);
+    await writeExplicitImport(book, saveEdition, new AbortController().signal);
+    expect(await listBooks()).toHaveLength(1);
+    expect(
+      (await readLibraryFolders()).placements.get(book.workId) ?? null,
+    ).toBeNull();
+  });
+
+  it("reconnaît le lot de classement après une perte d’acquittement", async () => {
+    const fixture = fixtureDrive();
+    const library = fixture.createLibrary();
+    const connection = await library.connect(tokens.primary);
+    await changeLibraryFolders({
+      kind: "create",
+      parent: null,
+      name: "Dossier",
+    });
+    fixture.faults.loseProgressAcknowledgment = true;
+    expect((await library.synchronizeAll(connection)).failure).toBeDefined();
+    expect(await hasPendingDriveProgress(primaryAccount)).toBe(true);
+    expect((await library.synchronizeAll(connection)).failure).toBeUndefined();
+    expect(await hasPendingDriveProgress(primaryAccount)).toBe(false);
+    expect(fixture.counters.publications).toEqual(["progress"]);
+    expect((await readFolderSync()).events).toHaveLength(1);
+  });
+
+  it("écarte un lot de classement invalide et continue les échanges valides", async () => {
+    const fixture = fixtureDrive();
+    const library = fixture.createLibrary();
+    const connection = await library.connect(tokens.primary);
+    fixture.addObject("progress", "{", folderScope);
+    fixture.addObject(
+      "progress",
+      JSON.stringify([{ kind: "place", workId: "" }]),
+      folderScope,
+    );
+    const folder = { id: "shared", name: "Partagé" };
+    const valid = {
+      kind: "folder",
+      id: "create",
+      at: Date.now(),
+      path: [folder],
+    };
+    fixture.addObject("progress", JSON.stringify([valid, valid]), folderScope);
+    fixture.addObject("progress", JSON.stringify([valid]), folderScope);
+    await changeLibraryFolders({ kind: "create", parent: null, name: "Local" });
+
+    const result = await library.synchronizeAll(connection);
+    expect(result.failure).toMatchObject({
+      message: expect.stringMatching(/dossiers/),
+    });
+    expect((await readLibraryFolders()).folders.get(folder.id)).toEqual({
+      ...folder,
+      parent: null,
+    });
+    expect(await hasPendingDriveProgress(primaryAccount)).toBe(false);
+    expect(fixture.counters.publications).toContain("progress");
+  });
+
+  it.each([
+    [
+      "déplacement plus récent, suppression publiée en premier",
+      true,
+      true,
+      false,
+    ],
+    [
+      "déplacement plus récent, déplacement publié en premier",
+      false,
+      true,
+      false,
+    ],
+    [
+      "suppression plus récente, suppression publiée en premier",
+      true,
+      false,
+      false,
+    ],
+    [
+      "suppression plus récente, déplacement publié en premier",
+      false,
+      false,
+      false,
+    ],
+    ["destination supprimée, suppression publiée en premier", true, true, true],
+    ["destination supprimée, déplacement publié en premier", false, true, true],
+  ])(
+    "résout un conflit de classement avec %s",
+    async (_label, deleteFirst, keep, restorePath) => {
+      const windows = new IDBFactory();
+      const android = new IDBFactory();
+      const fixture = fixtureDrive();
+      const library = fixture.createLibrary();
+      useReplica(windows);
+      const connection = await library.connect(tokens.primary);
+      const book = await importMarkdown(manuscript);
+      const { key } = await saveEdition(book);
+      const other = await importMarkdown(
+        "# Autre ouvrage\n\nTexte fictif à supprimer.",
+      );
+      await saveEdition(other);
+      const { position } = await readChapter(key, "Chapitre 30", 123);
+      const progress = await readProgress(key);
+      await saveBookmarkAnnotation(
+        key,
+        {
+          editionId: book.editionId,
+          sectionId: book.sections.find(({ title }) => title === "Chapitre 30")!
+            .id,
+          title: "Chapitre 30",
+          excerpt: "Chercher les étoiles à l’est.",
+          position,
+        },
+        { note: "Conserver cette note." },
+      );
+      const bookmarks = await readBookmarks(book.workId);
+      expect(bookmarks).toHaveLength(1);
+      await changeLibraryFolders({
+        kind: "create",
+        parent: null,
+        name: "Dossier",
+      });
+      const source = [...(await readLibraryFolders()).folders.keys()][0]!;
+      await changeLibraryFolders({
+        kind: "create",
+        parent: source,
+        name: "Sous-dossier",
+      });
+      const nested = [...(await readLibraryFolders()).folders.values()].find(
+        ({ parent }) => parent === source,
+      )!.id;
+      await changeLibraryFolders({
+        kind: "place",
+        workId: book.workId,
+        parent: source,
+      });
+      await changeLibraryFolders({
+        kind: "place",
+        workId: other.workId,
+        parent: nested,
+      });
+      expect(
+        (await library.synchronizeAll(connection)).failure,
+      ).toBeUndefined();
+      useReplica(android);
+      expect(
+        (await library.synchronizeAll(connection)).failure,
+      ).toBeUndefined();
+      expect((await readLibraryFolders()).placements.get(book.workId)).toBe(
+        source,
+      );
+
+      const at = Date.now() + 1000;
+      const clock = vi.spyOn(Date, "now").mockReturnValue(at + Number(!keep));
+      try {
+        useReplica(windows);
+        await changeLibraryFolders({
+          kind: "remove-folder",
+          folderId: source,
+          mode: "delete",
+        });
+        expect(await listBooks()).toHaveLength(0);
+        clock.mockReturnValue(at + Number(keep));
+        useReplica(android);
+        await changeLibraryFolders({
+          kind: "place",
+          workId: book.workId,
+          parent: restorePath ? nested : null,
+        });
+      } finally {
+        clock.mockRestore();
+      }
+
+      for (const replica of deleteFirst
+        ? [windows, android, windows]
+        : [android, windows, android]) {
+        useReplica(replica);
+        expect(
+          (await library.synchronizeAll(connection)).failure,
+        ).toBeUndefined();
+      }
+      for (const replica of [windows, android]) {
+        useReplica(replica);
+        expect(await listBooks()).toMatchObject(keep ? [{ key }] : []);
+        const projection = await expectFoldersAfterConflict(
+          keep,
+          source,
+          nested,
+          restorePath,
+        );
+        expect(projection.placements.get(book.workId)).toBe(
+          restorePath ? nested : null,
+        );
+        if (keep) {
+          expect(await readProgress(key)).toEqual(progress);
+          expect(await readBookmarks(book.workId)).toEqual(bookmarks);
+          const [resource] = (await exportEdition(key)).resources;
+          expect(Array.from(resource!.bytes)).toEqual(
+            Array.from(book.resources[0]!.bytes),
+          );
+        }
+      }
+    },
+  );
+
   it("partage les onglets et leurs positions en fusionnant deux ouvertures hors ligne", async () => {
     const first = new IDBFactory();
     const second = new IDBFactory();
@@ -617,10 +905,13 @@ describe("transferts Drive avec deux répliques IndexedDB et HTTP simulé", () =
     await reader.synchronizeAll(account);
     useReplica(first);
     expect((await reader.synchronizeAll(account)).changed).toBe(true);
-    expect(await readReadingTabs()).toEqual([
-      { ...opened, position: { ...position, offsetPx: 40 } },
-      expect.objectContaining({ workId: "two" }),
-    ]);
+    expect(await readReadingTabs()).toEqual(
+      both.map((tab) =>
+        tab.workId === opened.workId
+          ? { ...opened, position: { ...position, offsetPx: 40 } }
+          : tab,
+      ),
+    );
   });
 
   it("isole un lot d’onglets invalide et continue la synchronisation de la bibliothèque", async () => {

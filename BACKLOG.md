@@ -14,7 +14,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
-| B43 | Classement des ouvrages en dossiers et sous-dossiers | À faire | — | — | — | Classement dans la bibliothèque à cadrer |
 | B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Retour rapide entre passages liés à cadrer |
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Différé, besoin transversal récurrent à confirmer |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
@@ -32,6 +31,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B43 | Classement des ouvrages en dossiers et sous-dossiers | Terminé | L | Élevée | Élevé | Usage validé en 0.7.16, cas limites corrigés en 0.7.17 |
 | B46 | Alerte npm sur minimatch | Terminé | XS | Faible | Faible | Dépendance de développement corrigée, audit à zéro |
 | B25 | Signets enrichis, surlignages et passages à traiter | Terminé | L | Élevée | Moyen | 0.7.15 validée à l’usage |
 | B45 | Import Markdown avec une image intégrée volumineuse | Terminé | XS | Faible | Faible | Régression et rendu hors ligne vérifiés sur le ZIP 0.7.14 |
@@ -1011,11 +1011,23 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ### B43 — Classement des ouvrages en dossiers et sous-dossiers (F01)
 
-**Statut** À faire, non planifié. Périmètre et estimation à préciser lors du cadrage.
+**Statut** Terminé. Effort L, complexité élevée et risque élevé pour la convergence entre appareils et la récupération des ouvrages.
 
 **Besoin** Organiser les ouvrages de la bibliothèque Blacture dans des dossiers et sous-dossiers pour les retrouver plus facilement à mesure que le catalogue grandit.
 
-**À cadrer** Définir la navigation dans les dossiers sur Windows et Android, la création, le renommage et le déplacement des dossiers et des ouvrages, ainsi que l’emplacement des nouveaux imports. Préciser le devenir des ouvrages si un dossier est supprimé et la manière de retrouver le même classement sur les appareils synchronisés, y compris après un changement hors ligne. Conserver la progression et les signets d’un ouvrage quand il change de dossier.
+**Décisions validées le 9 décembre 2026** La racine accueille les ouvrages par défaut et chaque ouvrage peut être rangé dans un seul dossier. Le classement est commun aux appareils synchronisés. Créer, ouvrir, renommer et déplacer des dossiers, ainsi que déplacer les ouvrages, fonctionne hors ligne. L’import ajoute à la racine et un remplacement conserve le classement. **Dernière consultation** reste accessible à l’accueil.
+
+**Suppression d’un dossier** Proposer **Supprimer le dossier et ses ouvrages** récursivement, **Transférer les ouvrages à la racine** en supprimant l’arborescence, ou **Annuler**. Présenter le nombre d’ouvrages concernés. Entre un déplacement et une suppression concurrents, la dernière action l’emporte, indépendamment de l’ordre de reconnexion. Un déplacement ultérieur conserve le livre à destination avec sa progression et ses signets. Il recrée le dossier de destination et les parents nécessaires s’ils ont été supprimés.
+
+**Acceptation** Tester le conflit entre déplacement et suppression dans les deux ordres de reconnexion, avec conservation du contenu, de la progression et des signets si le déplacement gagne, et disparition si la suppression est plus récente. Vérifier la réapparition des dossiers nécessaires, le transfert récursif vers la racine et la navigation en fenêtre étroite.
+
+**Réalisation** Le fil d’Ariane et les menus de la bibliothèque gèrent le classement hors ligne. Les opérations circulent dans des lots dédiés avec les autres métadonnées Blacture. La suppression récursive retire les ouvrages de la bibliothèque et conserve les données nécessaires pour honorer un déplacement ultérieur enregistré hors ligne.
+
+**Contrôles du 9 décembre 2026** 825 tests Vitest réussis, avec 92,81 % des lignes et 85,42 % des branches couvertes. Six scénarios sur deux bases IndexedDB avec Drive simulé vérifient les deux ordres de reconnexion pour un déplacement plus récent, une suppression plus récente et la restauration d’un dossier de destination. Les vérifications couvrent aussi la progression, les signets, le contenu, la reprise d’envoi et l’isolement d’un lot invalide. Les 71 tests et sous-tests Chrome réussissent, dont les parcours de classement hors ligne à 320 et 1 120 px. Les assertions d’ordre des onglets et de séparateurs de signets ont été stabilisées pour vérifier respectivement le rang réellement obtenu à l’ouverture et le DOM courant. Typage, lint, formatage, duplication et contrôle local des secrets réussis.
+
+**Validation du 12 décembre 2026** Le propriétaire confirme à l’usage le classement du candidat 0.7.16. Le retour ne précise pas les appareils utilisés. La synchronisation du classement dans les deux sens est vérifiée avec Drive simulé.
+
+**Corrections de clôture en 0.7.17** La confirmation de suppression inclut les ouvrages synchronisés dont le contenu reste à télécharger. Un ouvrage supprimé localement revient à la racine lors d’un nouvel import. Le déplacement d’un dossier respecte la profondeur maximale de ses descendants. La taille des opérations et des lots respecte la limite du transport Drive. Les régressions ciblées et la revue indépendante confirment les corrections. Le build de production et les deux parcours Chrome hors ligne, à 320 et 1 120 px, passent sur la révision finale.
 
 ### B44 — Historique de navigation dans un ouvrage (F05, EV-02 et EV-03)
 

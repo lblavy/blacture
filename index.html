@@ -77,16 +77,26 @@
       <div class="site-context">
         <div class="library-heading">
           <h2 id="library-title" tabindex="-1">Bibliothèque</h2>
-          <form id="import-form" class="library-actions">
-            <input
-              hidden
-              aria-label="Fichier à importer"
-              type="file"
-              id="markdown-file"
-              accept=".md,.markdown,.blacture,text/markdown,application/octet-stream"
-            />
-            <button type="button" id="import-submit">Importer</button>
-          </form>
+          <div class="library-actions">
+            <form id="import-form">
+              <input
+                hidden
+                aria-label="Fichier à importer"
+                type="file"
+                id="markdown-file"
+                accept=".md,.markdown,.blacture,text/markdown,application/octet-stream"
+              />
+              <button type="button" id="import-submit">Importer</button>
+            </form>
+            <button
+              type="button"
+              id="folder-create"
+              aria-label="Nouveau dossier"
+            >
+              <span class="folder-icon" aria-hidden="true"></span>
+              <span class="folder-create-label">Nouveau dossier</span>
+            </button>
+          </div>
         </div>
         <div id="reader-toolbar" class="reader-toolbar">
           <button
@@ -349,10 +359,38 @@
           <button id="book-backup-cancel" type="button" hidden>Annuler</button>
         </div>
         <div class="catalog-list">
+          <nav
+            id="folder-path"
+            aria-label="Dossier de la bibliothèque"
+            tabindex="-1"
+            hidden
+          ></nav>
           <h3 id="catalog-title">Mes ouvrages</h3>
           <ul id="catalog" aria-labelledby="catalog-title"></ul>
         </div>
       </section>
+      <dialog id="folder-dialog" aria-labelledby="folder-title">
+        <form method="dialog">
+          <h2 id="folder-title"></h2>
+          <label>Nom du dossier <input type="text" /></label>
+          <label
+            >Dossier de destination
+            <select></select
+          ></label>
+          <p id="folder-impact" hidden></p>
+          <p id="folder-error" role="status"></p>
+          <div class="actions">
+            <button type="button" value="cancel" autofocus>Annuler</button>
+            <button type="submit" value="confirm">Enregistrer</button>
+            <button type="submit" value="root" hidden>
+              Transférer à la racine
+            </button>
+            <button type="submit" value="delete" hidden>
+              Supprimer le dossier et ses ouvrages
+            </button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="import-choice-dialog" aria-labelledby="import-choice-heading">
         <form method="dialog">
           <h2 id="import-choice-heading">Importer une autre édition</h2>
