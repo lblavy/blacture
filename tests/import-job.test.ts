@@ -102,7 +102,7 @@ it.each(["worker", "message", "processing"] as const)(
   },
 );
 
-it("explains that the selected file must be Markdown", async () => {
+it("lists all supported formats after rejecting a standalone HTML file", async () => {
   const { worker, create } = workerDouble();
   const completion = runImport(
     new File([], "exemple.html"),
@@ -113,5 +113,24 @@ it("explains that the selected file must be Markdown", async () => {
   worker.onmessage(
     new MessageEvent("message", { data: { type: "unsupported-file" } }),
   );
-  await expect(completion).rejects.toThrow(".md ou .markdown");
+  await expect(completion).rejects.toThrow("EPUB, MOBI ou PDF");
+});
+
+it("displays an actionable error returned by a format converter", async () => {
+  const { worker, create } = workerDouble();
+  const completion = runImport(
+    new File([], "exemple.pdf"),
+    new AbortController().signal,
+    vi.fn(),
+    create,
+  );
+  worker.onmessage(
+    new MessageEvent("message", {
+      data: {
+        type: "error",
+        message: "Choisis un PDF avec du texte sélectionnable.",
+      },
+    }),
+  );
+  await expect(completion).rejects.toThrow("texte sélectionnable");
 });

@@ -13,6 +13,8 @@
 | Synchronisation | Google Drive seul, facultatif. Client Web Google Identity Services, OAuth External, `drive.file` |
 | Exploitation | Aucun serveur applicatif, aucun coût supplémentaire. Outils de développement et gates en local |
 
+**Extension de l’import après le socle Markdown.** EPUB, MOBI et PDF sont convertis dans le worker d’import. Le HTML de conversion rejoint la même validation éditoriale, la préparation des ressources et le même modèle de lecture que Markdown. L’empreinte des octets sources identifie l’édition de ces formats. Les moteurs sont chargés selon le fichier sélectionné. Les modules d’import et le worker PDF sont inclus dans le cache hors ligne de la PWA. La bibliothèque, la sauvegarde et le transport Drive continuent à manipuler le modèle commun.
+
 La carte de reprise de la bibliothèque utilise la consultation la plus récente enregistrée pour l’identité stable de l’ouvrage. Ouvrir à nouveau le même passage depuis la bibliothèque enregistre une consultation. Les profils B09 conservent leur ordre local affiché jusqu’à leur première nouvelle consultation ou la réception de celle d’un autre appareil. La reprise dans l’ouvrage lit sa position de lecture synchronisée.
 
 B01 et B01a ont validé l’installation, le hors-ligne et la persistance du témoin dans les deux environnements réels, ainsi que l’échange d’un témoin synthétique avec Drive. L’importeur, le lecteur et la synchronisation des ouvrages et de la progression relèvent des jalons suivants. Les preuves et l’historique des alternatives figurent dans le [backlog](BACKLOG.md).

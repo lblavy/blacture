@@ -5,6 +5,7 @@ import {
   type FolderShelfView,
 } from "./folder-shelf";
 import { chooseEdition } from "./import/edition-selection";
+import { publicationFormat } from "./format-import/publication";
 import { readingFeedback } from "./import/feedback";
 import {
   importCompleteMessage,
@@ -95,6 +96,15 @@ function importErrorMessage(error: unknown) {
   if (error instanceof DOMException && error.name === "QuotaExceededError")
     return "Espace de stockage insuffisant pour importer cet ouvrage.";
   return error instanceof Error ? error.message : "Import impossible.";
+}
+
+function importOutcomeMessage(
+  message: string | undefined,
+  hasConversionWarnings: boolean,
+) {
+  if (message === importCompleteMessage && hasConversionWarnings)
+    return "Import terminé avec avertissements.";
+  return message ?? "Import annulé.";
 }
 
 function latestConsultedBook(entries: readonly CatalogEntry[]) {
@@ -487,12 +497,16 @@ export function startImportScreen(
         throw new Error("Cette sauvegarde est invalide ou incomplète.");
       }
     }
+    const format = publicationFormat(source.name);
     const { importFeedback, ...book } = await services.runImport(
       source,
       signal,
       (stage, percent) => {
         if (signal.aborted) return;
-        const label = stageText[stage];
+        const label =
+          stage === "parse" && format && format !== "Markdown"
+            ? `Conversion du ${format}…`
+            : stageText[stage];
         if (status.textContent !== label) performance.mark(`import-${stage}`);
         showProgress(label, percent);
       },
@@ -505,13 +519,14 @@ export function startImportScreen(
 
   async function persistFile(source: File, signal: AbortSignal) {
     const start = performance.now();
+    const format = publicationFormat(source.name);
     const { candidate, importFeedback } = await readImport(source, signal);
     const { book } = candidate;
     performance.measure("import-analysis", { start });
     const {
       errors: [blocking, ...otherErrors],
       warnings,
-    } = readingFeedback(book.diagnostics, importFeedback);
+    } = readingFeedback(book.diagnostics, importFeedback, format);
     if (blocking) {
       importFailed = true;
       showDiagnostics(diagnostics, otherErrors);
@@ -537,17 +552,25 @@ export function startImportScreen(
     );
     if (writeStart !== undefined)
       performance.measure("import-write", { start: writeStart });
-    await finishImport(outcome, warnings);
+    await finishImport(
+      outcome,
+      warnings,
+      format !== undefined && format !== "Markdown",
+    );
     performance.measure("import-total", { start });
   }
 
   async function finishImport(
     outcome: PublicationOutcome | undefined,
     warnings: readonly string[],
+    converted: boolean,
   ) {
     form.reset();
     progressDisplay.hidden = true;
-    setStatusMessage(status, outcome?.message ?? "Import annulé.");
+    setStatusMessage(
+      status,
+      importOutcomeMessage(outcome?.message, converted && warnings.length > 0),
+    );
     if (outcome?.changed) showDiagnostics(diagnostics, warnings);
     if (outcome?.open) await actions.open(outcome.open);
     if (!outcome?.changed) return;

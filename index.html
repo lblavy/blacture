@@ -84,7 +84,7 @@
                 aria-label="Fichier à importer"
                 type="file"
                 id="markdown-file"
-                accept=".md,.markdown,.blacture,text/markdown,application/octet-stream"
+                accept=".md,.markdown,.epub,.mobi,.pdf,.blacture,text/markdown,application/epub+zip,application/x-mobipocket-ebook,application/pdf,application/octet-stream"
               />
               <button type="button" id="import-submit">Importer</button>
             </form>
@@ -352,7 +352,9 @@
         ></section>
         <div id="catalog-empty" hidden>
           <p>Aucun ouvrage dans la bibliothèque.</p>
-          <p>Importez un Markdown ou une sauvegarde Blacture.</p>
+          <p>
+            Importez un Markdown, EPUB, MOBI, PDF ou une sauvegarde Blacture.
+          </p>
         </div>
         <div class="book-backup-feedback">
           <p id="book-backup-status" role="status"></p>

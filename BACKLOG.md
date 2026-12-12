@@ -10,8 +10,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B18 | Import EPUB | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
-| B19 | Import PDF | À faire | — | — | — | Hors V1, non planifié, besoin à confirmer |
 | B22 | Choix du thème | À faire | M | Moyenne | Moyen | Non planifié, périmètre à arbitrer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
 | B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Retour rapide entre passages liés à cadrer |
@@ -31,6 +29,9 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B18 | Import EPUB | Terminé | M | Moyenne | Moyen | EPUB 2 et 3 à texte adaptable, 0.8.0 validée à l’usage |
+| B47 | Import MOBI | Terminé | M | Moyenne | Moyen | MOBI classique, 0.8.0 validée à l’usage |
+| B19 | Import PDF | Terminé | L | Élevée | Élevé | PDF texte illustré, 0.8.0 validée à l’usage, OCR différé |
 | B43 | Classement des ouvrages en dossiers et sous-dossiers | Terminé | L | Élevée | Élevé | Usage validé en 0.7.16, cas limites corrigés en 0.7.17 |
 | B46 | Alerte npm sur minimatch | Terminé | XS | Faible | Faible | Dépendance de développement corrigée, audit à zéro |
 | B25 | Signets enrichis, surlignages et passages à traiter | Terminé | L | Élevée | Moyen | 0.7.15 validée à l’usage |
@@ -135,17 +136,41 @@ Consigner un correctif dans le ticket qui couvre son comportement, avec sa véri
 
 **Clôture du 6 décembre 2026** Le propriétaire confirme que l’usage est satisfaisant au checkpoint groupé. Les contrôles automatisés couvrent la reprise après feuilletage et l’indépendance de la pause de recherche. Le ZIP `work/release-0.6.9/blacture-0.6.9.zip` contient 13 fichiers vérifiés par empreinte et passe Gitleaks.
 
-## B18 — Import EPUB
+## B18 — Import EPUB (F02)
 
-**Statut** À faire. Hors V1 et non planifié. Effort, complexité et risque à estimer si le besoin est confirmé.
+**Statut** Terminé en 0.8.0. Effort M, complexité moyenne et risque moyen.
 
-**Besoin à confirmer** Ajouter des ouvrages EPUB à la bibliothèque depuis le sélecteur d’import. Préciser les variantes EPUB à prendre en charge et le niveau de fidélité attendu pour les chapitres, le sommaire et les illustrations.
+**Périmètre réalisé** EPUB 2 et 3 à texte adaptable, sans DRM. Lire les chapitres dans l’ordre du livre, intégrer le sommaire et récupérer les liens internes et les images dans le modèle commun. Les limites de taille sont vérifiées avant analyse du contenu, y compris si plusieurs entrées du livre réutilisent le même chapitre. Les fichiers à mise en page fixe reçoivent un message dédié.
 
-## B19 — Import PDF
+**Acceptation** Comparer le sommaire, l’ordre des chapitres, des passages mis en forme et des images avec l’EPUB local des *Sept Maîtres taoïstes*. Tester les cas de succès et d’échec avec des fichiers synthétiques versionnés. Vérifier le lecteur en vue étroite et regrouper les essais sur téléphone des nouveaux formats.
 
-**Statut** À faire. Hors V1 et non planifié. Effort, complexité et risque à estimer si le besoin est confirmé.
+**Contrôles** L’exemple réel a donné 36 rubriques et 31 images sans erreur éditoriale. Les régressions synthétiques vérifient notamment qu’un paragraphe reste une unité de lecture indépendante et que les ancres de chapitre restent accessibles après suppression des enveloppes de présentation.
 
-**Besoin à confirmer** Ajouter des documents PDF à la bibliothèque depuis le sélecteur d’import. Préciser si l’objectif est de lire les pages telles quelles ou d’extraire le texte pour le lecteur, et si les documents numérisés font partie du besoin.
+## B47 — Import MOBI (F02)
+
+**Statut** Terminé en 0.8.0. Effort M, complexité moyenne et risque moyen.
+
+**Périmètre réalisé** MOBI classique sans DRM, UTF-8 ou Windows-1252, compression PalmDOC ou absence de compression. Le convertisseur réutilise le parcours d’import et le lecteur de B18. Les variantes KF8 seules et la compression HUFF/CDIC donnent un message explicite. Évaluer un support supplémentaire si ces fichiers se présentent dans les ouvrages utilisés.
+
+**Acceptation** Sommaire, texte, mise en forme et images vérifiés sur l’exemple réel. Sur des données synthétiques, couvrir un import lisible, une erreur explicite pour un fichier invalide et l’absence d’ouvrage résiduel après l’échec.
+
+**Contrôles** L’exemple réel a donné 35 rubriques, 30 images et 36 renvois résolus. Le nettoyage commun a simplifié des attributs de présentation et signalé un autre lien non géré.
+
+## B19 — Import PDF (F02)
+
+**Statut** Terminé en 0.8.0. Effort L, complexité élevée et risque élevé pour la restitution de la structure.
+
+**Décision validée** Convertir les PDF contenant du texte et des images en ouvrages adaptables dans le lecteur commun. Préserver la hiérarchie, l’ordre de lecture, la mise en forme utile et les illustrations. Les dimensions et les coupures de page du document source peuvent changer. Reporter l’OCR. Viser une qualité adaptée aux ouvrages du propriétaire sur Windows et Android.
+
+**Acceptation** Comparer avec le PDF local des *Sept Maîtres taoïstes* sur plusieurs chapitres et passages illustrés. Vérifier le sommaire, les titres et la place des illustrations, puis la fluidité de lecture, les réglages de texte et la reprise sur téléphone. Sur fichiers synthétiques, couvrir la conversion d’un PDF texte avec image, et un message exploitable en cas de fichier illisible, protégé ou sans texte exploitable. Un échec bloquant laisse la bibliothèque intacte. Limiter le premier lot aux structures nécessaires à ces usages.
+
+**Contrôles et limites** L’exemple réel de 226 pages a donné 36 rubriques et 31 images. Les régressions vérifient la reprise de l’ordre du texte, les renvois vers une page blanche, le refus d’un fichier sans texte et le plafond de traitement des illustrations. Les tableaux complexes et les dessins vectoriels restent à examiner si un ouvrage les rend nécessaires.
+
+**Contrôles communs de la 0.8.0** `npm run quality` réussit avec 892 tests Vitest, 93,13 % des lignes et 85,61 % des branches couvertes, sans duplication détectée. Les 75 parcours et sous-tests Chrome réussissent en deux passages sur le build avec Drive configuré, dont les tests de persistance rejoués après avoir isolé les notifications de stockage dans leurs assertions. Les revues indépendantes ont vérifié le bornage mémoire, la granularité des blocs EPUB, l’ordre du texte PDF et les renvois. L’audit npm renvoie zéro vulnérabilité connue et Gitleaks ne signale aucun secret. Le ZIP local contient 18 fichiers vérifiés par empreinte.
+
+**Checkpoint groupé B18/B47/B19** Les trois fichiers réels ont été importés puis rouverts hors ligne dans Chrome à 360 px sur PC, sur le build de production. Les temps d’import ponctuels étaient d’environ 0,25 s pour EPUB, 0,31 s pour MOBI et 2,5 s pour PDF.
+
+**Clôture du 12 décembre 2026** Le propriétaire confirme que l’import fonctionne à l’usage sur la 0.8.0. Le retour ne détaille pas les appareils ni les parcours effectués.
 
 ## B13 — Défilement continu entre les rubriques (F04, F05)
 
@@ -1087,7 +1112,7 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 ## Autres pistes sans périmètre défini
 
-- Import de formats supplémentaires au-delà des pistes EPUB et PDF, uniquement si le besoin est confirmé.
+- Import de formats supplémentaires au-delà du Markdown, de l’EPUB, du MOBI et du PDF, uniquement si le besoin est confirmé.
 - Distribution Google Play, mises à jour automatiques, CI distante ; hors périmètre actuel.
 
 ## Suivi des décisions et des preuves

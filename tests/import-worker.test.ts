@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ImportMessage } from "../src/import-job";
 import { encodeEditionPackage } from "../src/sync/edition-package";
+import { createEpubFixture } from "./fixtures/epub-format";
+import { createMobiFixture } from "./fixtures/mobi-format";
+import { fixturePdf } from "./fixtures/pdf-format";
 
 type WorkerScope = { onmessage: (event: { data: File }) => Promise<void> };
 
@@ -71,6 +74,50 @@ it("responds with a safe error for invalid UTF-8", async () => {
   );
   expect(messages.at(-1)).toEqual({ type: "error" });
   expect(messages).not.toContainEqual({ type: "progress", stage: "parse" });
+});
+
+it("rejects an oversized PDF before allocating its input buffer", async () => {
+  const file = new File([], "grand.pdf");
+  Object.defineProperty(file, "size", { value: 128 * 1024 * 1024 + 1 });
+  const messages = await processFile(file);
+  expect(messages).toEqual([
+    { type: "error", message: expect.stringContaining("128 Mio") },
+  ]);
+});
+
+it.each([
+  ["EPUB", createEpubFixture, "Les chemins du verger", "Premier passage"],
+  ["MOBI", createMobiFixture, "Un récit synthétique", "Élan du récit."],
+  ["PDF", fixturePdf, "Chroniques du jardin", "Lune tranquille."],
+] as const)(
+  "assembles a %s in the import worker",
+  async (extension, fixture, title, passage) => {
+    const bytes = fixture();
+    const expectedEdition = createHash("sha256").update(bytes).digest("hex");
+    const messages = await processFile(
+      new File([bytes], `publication.${extension}`),
+    );
+    expect(messages).toContainEqual({ type: "progress", stage: "parse" });
+    const result = messages.at(-1);
+    if (result?.type !== "result") throw new Error("Édition indisponible");
+    expect(result.book.title).toBe(title);
+    expect(result.book.editionId).toBe(expectedEdition);
+    expect(result.book.fragments.map(({ html }) => html).join("")).toContain(
+      passage,
+    );
+    expect(result.book.resources).toHaveLength(1);
+    expect(result.feedback?.lines ?? {}).toEqual({});
+  },
+);
+
+it("keeps the PDF converter’s explanation when the file contains only a scan", async () => {
+  const messages = await processFile(
+    new File([fixturePdf({ text: false })], "scan.pdf"),
+  );
+  expect(messages.at(-1)).toEqual({
+    type: "error",
+    message: expect.stringContaining("texte sélectionnable"),
+  });
 });
 
 it("reports source lines with the import result without putting them in the book", async () => {

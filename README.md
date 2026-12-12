@@ -12,7 +12,7 @@ Lire confortablement des ouvrages personnels sur plusieurs appareils, y compris 
 - Bibliothèque locale, lecture HTML responsive, navigation hiérarchique de profondeur variable, recherche de confort typographique.
 - Progression automatique, corrections manuelles et reprise à la dernière consultation ou au premier passage non lu. Les signets personnels peuvent conserver un passage surligné, un repère à traiter et une note.
 - PWA installable sur Windows et Android, fonctionnement hors ligne et synchronisation facultative via le Google Drive personnel de l'utilisateur.
-- Architecture extensible pour les formats d'importation, mais aucun import EPUB/PDF ni second backend distant en V1.
+- Modèle de lecture commun. L’EPUB, le MOBI et le PDF texte illustré sont prévus après le socle Markdown, en conservant Google Drive comme seul stockage distant facultatif.
 
 Les trois ouvrages du Dao De Jing sont un corpus de validation, pas un modèle imposé au lecteur. Le plus gros Markdown fait environ 80 Mo, avec images incorporées ; son PDF de référence fait 251 Mo pour 7 864 pages. Les sources éditoriales ne doivent jamais être modifiées par le lecteur. La chaîne de publication PDF reste indépendante.
 

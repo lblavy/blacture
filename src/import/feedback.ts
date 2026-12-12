@@ -1,7 +1,19 @@
+import type { PublicationFormat } from "../format-import/publication";
 import type { ImportFeedback } from "../import-job";
 import type { ImportDiagnostic } from "./types";
 
 const messages = new Map([
+  [
+    "simplified-structure",
+    { single: "Une partie de la structure du document a été simplifiée." },
+  ],
+  [
+    "incomplete-content",
+    {
+      single:
+        "La conversion n’a pas pu restituer tout le contenu. Compare le résultat avec le fichier d’origine.",
+    },
+  ],
   [
     "duplicate-anchor",
     {
@@ -73,6 +85,7 @@ const messages = new Map([
 function describeDiagnostic(
   diagnostic: ImportDiagnostic,
   lines?: ImportFeedback["lines"],
+  format?: PublicationFormat,
 ) {
   const { code, severity, count } = diagnostic;
   const description = messages.get(code);
@@ -87,7 +100,17 @@ function describeDiagnostic(
   const line = lines?.[code];
   const location =
     line === undefined ? undefined : diagnosticLocation(line, count);
-  return [message, location, description.action].filter(Boolean).join(" ");
+  const action = diagnosticAction(description.action, format);
+  return [message, location, action].filter(Boolean).join(" ");
+}
+
+function diagnosticAction(
+  action: string | undefined,
+  format?: PublicationFormat,
+) {
+  if (format && format !== "Markdown" && action?.includes("Markdown"))
+    return "Vérifie le fichier d’origine ou essaie une autre édition.";
+  return action;
 }
 
 function diagnosticLocation(line: number, count: number) {
@@ -99,11 +122,12 @@ function diagnosticLocation(line: number, count: number) {
 export function readingFeedback(
   diagnostics: readonly ImportDiagnostic[],
   feedback?: ImportFeedback,
+  format?: PublicationFormat,
 ) {
   const errors: string[] = [];
   const warnings: string[] = [];
   for (const diagnostic of withReadingLosses(diagnostics, feedback?.losses)) {
-    const message = describeDiagnostic(diagnostic, feedback?.lines);
+    const message = describeDiagnostic(diagnostic, feedback?.lines, format);
     if (message)
       (diagnostic.severity === "error" ? errors : warnings).push(message);
   }

@@ -71,6 +71,7 @@ export default defineConfig({
     conditions: ["module", "worker", "browser", "development|production"],
   },
   plugins: [applicationVersion, bindPrecache()],
+  worker: { format: "es" },
   build: {
     rolldownOptions: {
       input: {

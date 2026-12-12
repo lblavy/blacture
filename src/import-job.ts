@@ -1,3 +1,4 @@
+import { publicationFormat } from "./format-import/publication";
 import type { ImportedBook, ImportStage } from "./import";
 import type { ReadingLoss } from "./import/types";
 
@@ -11,7 +12,8 @@ export type ImportMessage =
   | { type: "progress"; stage: ImportStage }
   | { type: "progress"; stage: "read"; percent?: number }
   | { type: "result"; book: ImportedBook; feedback?: ImportFeedback }
-  | { type: "error" | "unsupported-file" };
+  | { type: "error"; message?: string }
+  | { type: "unsupported-file" };
 
 function createWorker() {
   return new Worker(new URL("./import-worker.ts", import.meta.url), {
@@ -27,8 +29,11 @@ export async function runImport(
 ): Promise<ImportedBook & { importFeedback?: ImportFeedback }> {
   signal.throwIfAborted();
   const worker = makeWorker();
+  const format = publicationFormat(file.name) ?? "fichier";
   const importError = new Error(
-    "Impossible de lire le Markdown UTF-8 ou de terminer son analyse.",
+    format === "Markdown"
+      ? "Impossible de lire le Markdown UTF-8 ou de terminer son analyse."
+      : `Impossible d’importer ce ${format}. Vérifie que le fichier s’ouvre dans son lecteur d’origine, puis réessaie.`,
   );
   let abort: (() => void) | undefined;
   try {
@@ -54,11 +59,13 @@ export async function runImport(
             );
             break;
           case "error":
-            reject(importError);
+            reject(data.message ? new Error(data.message) : importError);
             break;
           case "unsupported-file":
             reject(
-              new Error("Sélectionne un fichier Markdown (.md ou .markdown)."),
+              new Error(
+                "Sélectionne un fichier Markdown, EPUB, MOBI ou PDF, ou une sauvegarde Blacture (.blacture).",
+              ),
             );
             break;
         }

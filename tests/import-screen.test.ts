@@ -754,6 +754,42 @@ it("explains loss of embedded content without publishing technical warnings", as
     "Un contenu intégré ne peut pas être affiché.",
   );
 });
+
+it("keeps a converted book available with an explicit warning when an illustration is missing", async () => {
+  const { controls, services, submit, actions } = fixture();
+  const book = {
+    ...incoming,
+    diagnostics: [
+      { code: "incomplete-content", severity: "warning", count: 1 },
+      { code: "unresolved-anchor", severity: "warning", count: 1 },
+    ],
+  } satisfies ImportedBook;
+  let conversionLabel: string | null = null;
+  services.runImport.mockImplementationOnce(
+    async (_source, _signal, report) => {
+      report("parse");
+      conversionLabel = controls.status.textContent;
+      return book;
+    },
+  );
+  startImportScreen(controls, actions, services);
+  submit(new File([], "illustré.pdf"));
+
+  await vi.waitFor(() => expect(controls.submit.disabled).toBe(false));
+  expect(conversionLabel).toBe("Conversion du PDF…");
+  expect(controls.status.textContent).toBe(
+    "Import terminé avec avertissements.",
+  );
+  expect(controls.diagnostics.textContent).toContain("tout le contenu");
+  expect(controls.diagnostics.textContent).toContain(
+    "Vérifie le fichier d’origine",
+  );
+  expect(controls.diagnostics.textContent).not.toContain("Markdown");
+  expect(services.saveEdition).toHaveBeenCalledWith(
+    book,
+    expect.any(AbortSignal),
+  );
+});
 it.each([undefined, "library-settings"])(
   "restores the import trigger when focus was lost and respects focus on %s",
   async (destination) => {

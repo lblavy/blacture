@@ -99,6 +99,22 @@ async function assertRequests(page: Page, count: number) {
   );
 }
 
+async function assertNoStorageNotice(page: Page) {
+  const notices = page.locator("#notifications");
+  const entries = notices.locator("#notification-list > li");
+  // A Drive-enabled build can keep showing an unrelated notification.
+  await entries
+    .filter({
+      has: page.getByRole("heading", {
+        name: "Stockage local",
+        exact: true,
+        includeHidden: true,
+      }),
+    })
+    .waitFor({ state: "detached" });
+  assert.equal(await notices.isVisible(), (await entries.count()) > 0);
+}
+
 test("Chrome requests persistence only after publishing the first imported book", async (t) => {
   const page = await visit(t, "grant");
   await checkStatus(page, /non activé|premier import/iu);
@@ -123,7 +139,7 @@ test("Chrome requests persistence on launching with a library already on this or
   await importBook(page, "Carnet présent avant la mise à jour");
   await checkStatus(page, /ne propose pas|indisponible/iu);
   await assertRequests(page, 0);
-  assert.equal(await page.locator("#notifications").isVisible(), false);
+  await assertNoStorageNotice(page);
 
   await page.evaluate(() =>
     sessionStorage.setItem("qa-persistence-mode", "grant"),
@@ -140,7 +156,7 @@ test("Chrome confirms already persistent storage without requesting again", asyn
   await importBook(page, "Carnet déjà protégé");
   await checkStatus(page, active);
   await assertRequests(page, 0);
-  assert.equal(await page.locator("#notifications").isVisible(), false);
+  await assertNoStorageNotice(page);
 });
 
 test("Chrome reports a grant as unconfirmed while the stored state remains false", async (t) => {
@@ -183,5 +199,5 @@ test("Chrome remembers a refusal after reload and retries from Notifications whi
   await retry.click();
   await checkStatus(page, active);
   await assertRequests(page, 2);
-  await notices.waitFor({ state: "hidden" });
+  await assertNoStorageNotice(page);
 });

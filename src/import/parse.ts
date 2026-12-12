@@ -231,6 +231,23 @@ export function parseMarkdown(
   return parser.runSync(parser.parse(source)) as Root;
 }
 
+export function parsePublicationHtml(
+  html: string,
+  report: ReportDiagnostic,
+  restore: (tree: Root) => void,
+  reportLoss?: ReportReadingLoss,
+): Root {
+  return unified()
+    .use(rehypeRaw)
+    .use(restoreCompactedText, restore)
+    .use(prepareEditorialHtml, report, reportLoss)
+    .use(rehypeSanitize, articleSchema)
+    .runSync({
+      type: "root",
+      children: [{ type: "raw", value: html }],
+    }) as Root;
+}
+
 function restoreCompactedText(restore: (tree: Root) => void) {
   return restore;
 }
