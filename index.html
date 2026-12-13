@@ -6,12 +6,26 @@
     <meta name="theme-color" content="#f6f1e6" />
     <title>Blacture</title>
     <link rel="manifest" href="./manifest.webmanifest" />
-    <link rel="icon" href="./icon-192.png" />
+    <link
+      rel="icon"
+      href="./blacture-reader-32.png"
+      sizes="32x32"
+      type="image/png"
+    />
   </head>
   <body>
     <header id="site-header" class="site-header">
       <div class="site-tab-bar">
-        <h1><span class="brand-mark" aria-hidden="true"></span>Blacture</h1>
+        <h1>
+          <img
+            class="brand-mark"
+            src="./appearance/sage-circle.webp"
+            alt=""
+            width="26"
+            height="26"
+          />
+          Blacture
+        </h1>
         <nav class="reading-tabs" aria-label="Onglets de lecture">
           <ul class="reading-tab-list" id="reading-tab-list"></ul>
         </nav>
@@ -331,45 +345,56 @@
     </header>
     <main>
       <section id="library" class="library" aria-labelledby="library-title">
-        <div class="import-feedback">
-          <p id="import-status" role="status"></p>
-          <div id="import-progress-display" hidden>
-            <progress
-              id="import-progress"
-              max="100"
-              aria-labelledby="import-status"
-            ></progress>
-            <span id="import-percent" aria-hidden="true"></span>
+        <div class="library-content">
+          <div class="import-feedback">
+            <p id="import-status" role="status"></p>
+            <div id="import-progress-display" hidden>
+              <progress
+                id="import-progress"
+                max="100"
+                aria-labelledby="import-status"
+              ></progress>
+              <span id="import-percent" aria-hidden="true"></span>
+            </div>
+            <button type="button" id="import-cancel" hidden>Annuler</button>
+            <ul id="import-diagnostics" hidden></ul>
           </div>
-          <button type="button" id="import-cancel" hidden>Annuler</button>
-          <ul id="import-diagnostics" hidden></ul>
-        </div>
-        <section
-          id="latest-reading"
-          class="recent-reading"
-          aria-labelledby="latest-reading-heading"
-          hidden
-        ></section>
-        <div id="catalog-empty" hidden>
-          <p>Aucun ouvrage dans la bibliothèque.</p>
-          <p>
-            Importez un Markdown, EPUB, MOBI, PDF ou une sauvegarde Blacture.
-          </p>
-        </div>
-        <div class="book-backup-feedback">
-          <p id="book-backup-status" role="status"></p>
-          <button id="book-backup-cancel" type="button" hidden>Annuler</button>
-        </div>
-        <div class="catalog-list">
-          <nav
-            id="folder-path"
-            aria-label="Dossier de la bibliothèque"
-            tabindex="-1"
+          <section
+            id="latest-reading"
+            class="recent-reading"
+            aria-labelledby="latest-reading-heading"
             hidden
-          ></nav>
-          <h3 id="catalog-title">Mes ouvrages</h3>
-          <ul id="catalog" aria-labelledby="catalog-title"></ul>
+          ></section>
+          <div id="catalog-empty" hidden>
+            <img
+              src="./appearance/sage-empty.webp"
+              alt=""
+              width="116"
+              height="116"
+            />
+            <p>Aucun ouvrage dans la bibliothèque.</p>
+            <p>
+              Importez un Markdown, EPUB, MOBI, PDF ou une sauvegarde Blacture.
+            </p>
+          </div>
+          <div class="book-backup-feedback">
+            <p id="book-backup-status" role="status"></p>
+            <button id="book-backup-cancel" type="button" hidden>
+              Annuler
+            </button>
+          </div>
+          <div class="catalog-list">
+            <nav
+              id="folder-path"
+              aria-label="Dossier de la bibliothèque"
+              tabindex="-1"
+              hidden
+            ></nav>
+            <h3 id="catalog-title">Mes ouvrages</h3>
+            <ul id="catalog" aria-labelledby="catalog-title"></ul>
+          </div>
         </div>
+        <div id="library-scenery" aria-hidden="true"></div>
       </section>
       <dialog id="folder-dialog" aria-labelledby="folder-title">
         <form method="dialog">
@@ -417,7 +442,16 @@
         closedby="any"
       >
         <header class="settings-heading">
-          <h2 id="settings-title">Paramètres</h2>
+          <h2 id="settings-title">
+            <img
+              class="brand-mark"
+              src="./appearance/sage-circle.webp"
+              alt=""
+              width="26"
+              height="26"
+            />
+            Paramètres
+          </h2>
           <form method="dialog">
             <button type="submit" aria-label="Fermer les paramètres">
               Fermer
@@ -425,6 +459,54 @@
           </form>
         </header>
         <div class="library-tools">
+          <details id="appearance-panel" class="storage-settings">
+            <summary>Apparence</summary>
+            <div class="appearance-options">
+              <label for="appearance-style">Style</label>
+              <select id="appearance-style">
+                <option value="classic">Blacture classique</option>
+                <option value="mediblation">Esprit Mediblation</option>
+              </select>
+              <label for="appearance-mode">Mode</label>
+              <select
+                id="appearance-mode"
+                aria-describedby="appearance-schedule"
+              >
+                <option value="auto">Automatique</option>
+                <option value="day">Jour</option>
+                <option value="night">Nuit</option>
+              </select>
+              <p id="appearance-schedule">
+                En automatique, le mode Nuit s’applique de 19 h à 8 h, heure
+                locale.
+              </p>
+              <label for="appearance-decor">Décor de la bibliothèque</label>
+              <select id="appearance-decor">
+                <option value="garden">Jardin</option>
+                <option value="library">Bibliothèque</option>
+                <option value="plain">Uni</option>
+              </select>
+              <div id="appearance-reading-background-option" hidden>
+                <label for="appearance-reading-background"
+                  >Fond de lecture</label
+                >
+                <select id="appearance-reading-background">
+                  <option value="wash">Bibliothèque voilée</option>
+                  <option value="edges">Décor en marge</option>
+                  <option value="paper">Papier seul</option>
+                </select>
+              </div>
+              <div id="appearance-text-veil-option" hidden>
+                <label for="appearance-text-veil"
+                  >Transparence sous le texte</label
+                >
+                <select id="appearance-text-veil">
+                  <option value="transparent">Activée</option>
+                  <option value="opaque">Désactivée</option>
+                </select>
+              </div>
+            </div>
+          </details>
           <details id="drive-panel" class="storage-settings" hidden>
             <summary>Google Drive</summary>
             <p>
@@ -519,6 +601,7 @@
               </nav>
             </div>
           </div>
+          <div class="reader-scenery" aria-hidden="true"></div>
         </div>
       </section>
     </main>

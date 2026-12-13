@@ -64,13 +64,31 @@ const applicationVersion: Plugin = {
     html.replace("__BLACTURE_VERSION__", version.replace(/\.0$/u, "")),
 };
 
+const requireDriveForRelease: Plugin = {
+  name: "blacture-require-drive-for-release",
+  apply: "build",
+  configResolved({ mode, env }) {
+    if (mode !== "release") return;
+    if (!env.PROD)
+      throw new Error("Le build de déploiement requiert NODE_ENV=production.");
+    if (
+      !/^[\w-]+\.apps\.googleusercontent\.com$/u.test(
+        env.VITE_DRIVE_CLIENT_ID ?? "",
+      )
+    )
+      throw new Error(
+        "Le build de déploiement requiert VITE_DRIVE_CLIENT_ID (client OAuth Web public). Configurez-le dans .env.release.local.",
+      );
+  },
+};
+
 export default defineConfig({
   base: "./",
   // The Markdown entity decoder provides a DOM-free export for Web Workers.
   resolve: {
     conditions: ["module", "worker", "browser", "development|production"],
   },
-  plugins: [applicationVersion, bindPrecache()],
+  plugins: [requireDriveForRelease, applicationVersion, bindPrecache()],
   worker: { format: "es" },
   build: {
     rolldownOptions: {

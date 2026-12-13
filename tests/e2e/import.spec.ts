@@ -196,6 +196,9 @@ test("Chrome fits catalog actions in one desktop row and keeps the book menu and
     const status = item
       .querySelector(".catalog-progress")!
       .getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    const column = item.closest(".library-content")!.getBoundingClientRect();
+    const library = item.closest(".library")!.getBoundingClientRect();
     const center = menu.top + menu.height / 2;
     return {
       actionsFollowTitle: menu.left >= title.right - 1,
@@ -208,10 +211,10 @@ test("Chrome fits catalog actions in one desktop row and keeps the book menu and
         center >= Math.min(title.top, status.top) &&
         center <= Math.max(title.bottom, status.bottom),
       marginsReduced:
-        item.getBoundingClientRect().left <= 24 &&
-        document.documentElement.clientWidth -
-          item.getBoundingClientRect().right <=
-          24,
+        library.left <= 24 &&
+        document.documentElement.clientWidth - library.right <= 24 &&
+        Math.abs(row.left - column.left) <= 1 &&
+        Math.abs(row.right - column.right) <= 1,
     };
   });
   const recentProgressBesideTitle = await recent.evaluate((card) => {

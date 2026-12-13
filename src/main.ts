@@ -1,5 +1,6 @@
 import "./styles.css";
 import "./reader/bookmark-panel.css";
+import { mountAppearance } from "./appearance";
 import { mountBackupPanel } from "./backup/backup-panel";
 import { startImportScreen } from "./import-screen";
 import { startInstallSupport } from "./install-support";
@@ -25,6 +26,16 @@ function element<T extends HTMLElement = HTMLElement>(id: string): T {
   if (!node) throw new Error(`Élément absent : ${id}`);
   return node as T;
 }
+
+mountAppearance({
+  style: element<HTMLSelectElement>("appearance-style"),
+  mode: element<HTMLSelectElement>("appearance-mode"),
+  decor: element<HTMLSelectElement>("appearance-decor"),
+  background: element<HTMLSelectElement>("appearance-reading-background"),
+  backgroundOption: element("appearance-reading-background-option"),
+  "text-veil": element<HTMLSelectElement>("appearance-text-veil"),
+  textVeilOption: element("appearance-text-veil-option"),
+});
 
 const settingsDialog = element<HTMLDialogElement>("settings-dialog");
 let settingsOpened = false;
