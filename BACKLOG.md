@@ -10,15 +10,15 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Candidat, préparation locale avant partage explicite |
-| B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Retour rapide entre passages liés à cadrer |
-| B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Différé, besoin transversal récurrent à confirmer |
+| B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Premier cadrage, navigation et consultation de plusieurs passages |
+| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Deuxième temps, besoin restant à observer après B25 |
+| B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
+| B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Faible priorité pour le moment |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
 | B38 | Comparaison entre ouvrages | À faire | — | — | — | Différé, fréquence et intérêt des comparaisons à confirmer |
 | B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, besoin résiduel après B35 à confirmer |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
-| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Différé, besoin restant à observer après B25 |
 
 ### Tickets clos
 
@@ -1079,7 +1079,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ### B35 — Copie d’un passage avec son contexte (EV-05)
 
-**Statut** À faire, candidat non planifié. Effort indicatif XS à S.
+**Statut** À faire, faiblement prioritaire à ce stade. Effort indicatif XS à S.
 
 **Besoin et périmètre envisagé** Réduire les manipulations lorsque le lecteur veut poser une question à GPT ou mettre un passage en perspective. Copier localement la sélection avec le titre de l’ouvrage et le chemin de section, et ajouter l’auteur uniquement s’il est disponible de façon fiable. Le modèle d’import actuel expose un titre et des sections, sans champs structurés d’auteur ni de page. Un court contexte supplémentaire est à évaluer, sur choix explicite. Le lecteur compose sa question et colle lui-même le texte. Les interfaces de partage et l’ouverture de ChatGPT restent des variantes de cadrage.
 
@@ -1109,7 +1109,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ### B44 — Historique de navigation dans un ouvrage (F05, EV-02 et EV-03)
 
-**Statut** À faire, non planifié. Périmètre et estimation à préciser lors du cadrage.
+**Statut** À faire. Premier sujet à cadrer, avec deux usages à explorer dans un même ouvrage, le retour entre passages et la consultation de plusieurs passages. Périmètre et estimation à préciser.
 
 **Besoin** Suivre des liens entre chapitres d’un ouvrage de référence puis revenir précisément aux passages visités. Dans le futur Markdown du Yi Jing, les hexagrammes seront des chapitres du sommaire reliés par des liens éditoriaux. Ce parcours doit rester générique.
 
@@ -1121,7 +1121,7 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 ### B36 — Recherche textuelle dans la bibliothèque (EV-06)
 
-**Statut** À faire, différé. Réévaluer si la bibliothèque grandit ou si des recherches entre ouvrages se répètent. Aujourd’hui B20 recherche dans le texte d’un ouvrage et B21 filtre le sommaire ouvert.
+**Statut** À faire, à examiner dans un troisième temps, après B44 et B42. Réévaluer si la bibliothèque grandit ou si des recherches entre ouvrages se répètent. Aujourd’hui B20 recherche dans le texte d’un ouvrage et B21 filtre le sommaire ouvert.
 
 **Piste** Requête textuelle sur tout ou partie du catalogue, avec ouvrage, rubrique, extrait, accès direct et retour au passage quitté (B33). Éprouver des requêtes d’usage et la réutilisation du balayage local par lots de B20 sur de gros ouvrages. Privilégier un accès hors ligne. Le besoin d’un index, de filtres, d’un classement avancé ou d’une recherche dans les notes reste à établir.
 
@@ -1157,7 +1157,7 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 ### B42 — Ergonomie de la prise de notes sur mobile (EV-12)
 
-**Statut** À faire, différé. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
+**Statut** À faire, à examiner dans un deuxième temps, après B44. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
 
 **Retour sur l’écran partagé** Le propriétaire a essayé Blacture et Google Docs sur son téléphone Android avec le clavier ouvert. La zone visible de Blacture se réduit à quelques lignes et la lecture est inconfortable. B25 permet de repérer les passages sans clavier en vue d’une rédaction différée.
 
