@@ -1,8 +1,5 @@
 import type { ReadingTabPosition } from "../domain/reading-tabs";
-
-function viewportTop(header: HTMLElement) {
-  return Math.max(0, header.getBoundingClientRect().bottom);
-}
+import { readingViewport, scrollReadingBy } from "./viewport";
 
 function firstVisible(elements: NodeListOf<HTMLElement>, top: number) {
   return Array.from(elements).find((element) => {
@@ -28,16 +25,14 @@ export function captureTabPosition(
   fallbackFragment: string,
   preferCurrent = false,
 ): ReadingTabPosition {
-  const top = viewportTop(header);
+  const { top, bottom } = readingViewport(contents, header);
   const fragments = contents.querySelectorAll<HTMLElement>(
     "[data-reader-fragment]",
   );
   const current = Array.from(fragments).find((element) => {
     if (element.dataset.readerFragment !== fallbackFragment) return false;
     const bounds = element.getBoundingClientRect();
-    return (
-      preferCurrent || (bounds.bottom > top && bounds.top < window.innerHeight)
-    );
+    return preferCurrent || (bounds.bottom > top && bounds.top < bottom);
   });
   const fragment = current ?? firstVisible(fragments, top);
   const block =
@@ -72,9 +67,9 @@ export function restoreTabPosition(
     position.offsetPx < 0 || Math.abs(bounds.height - position.blockHeight) <= 1
       ? position.offsetPx
       : bounds.height * position.offsetRatio;
-  window.scrollBy({
-    top: bounds.top + offset - viewportTop(header),
-    behavior: "instant",
-  });
+  scrollReadingBy(
+    view,
+    bounds.top + offset - readingViewport(view, header).top,
+  );
   return true;
 }

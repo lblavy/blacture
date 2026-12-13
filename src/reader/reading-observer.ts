@@ -6,6 +6,11 @@ import {
   type ReadingBounds as Bounds,
   type TraversalSample,
 } from "./reading-traversal";
+import {
+  listenReadingScroll,
+  readingScrollPane,
+  readingViewport,
+} from "./viewport";
 
 export type { TraversalSample } from "./reading-traversal";
 
@@ -191,17 +196,16 @@ export function watchReading(
   }
 
   function viewport() {
-    return {
-      top: Math.max(0, header.getBoundingClientRect().bottom),
-      bottom: window.innerHeight,
-      left: 0,
-      right: window.innerWidth,
-    };
+    return readingViewport(contents, header);
   }
 
   function eligible() {
     return (
-      canRead(toolbar) && !overlays.some(({ open, hidden }) => open && !hidden)
+      canRead(toolbar) &&
+      !readingScrollPane(contents)?.hasAttribute(
+        "data-reader-scroll-inactive",
+      ) &&
+      !overlays.some(({ open, hidden }) => open && !hidden)
     );
   }
 
@@ -268,10 +272,7 @@ export function watchReading(
       passive: true,
     });
   }
-  window.addEventListener("scroll", reset, {
-    signal: listeners.signal,
-    passive: true,
-  });
+  listenReadingScroll(contents, reset, listeners.signal);
   window.addEventListener("pagehide", suspendContext, {
     signal: listeners.signal,
   });

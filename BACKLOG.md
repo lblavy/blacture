@@ -10,7 +10,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B44 | Historique de navigation dans un ouvrage | À faire | — | — | — | Premier cadrage, navigation et consultation de plusieurs passages |
 | B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Deuxième temps, besoin restant à observer après B25 |
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Faible priorité pour le moment |
@@ -28,6 +27,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B44 | Historique et comparaison dans un ouvrage | Terminé | L | Élevée | Moyen | Parcours validés sur Windows et Android, finitions du bandeau et du voile en 0.8.11 |
 | B48 | Sauvegarde et restauration de toute la bibliothèque | Terminé | L | Élevée | Élevé | Archive réelle restaurée en isolation, ordre des paramètres ajusté en 0.8.9 |
 | B22 | Apparence et identité visuelle | Terminé | M | Moyenne | Moyen | Rendu 0.8.7 validé, nouvelle icône confirmée sur Android |
 | B18 | Import EPUB | Terminé | M | Moyenne | Moyen | EPUB 2 et 3 à texte adaptable, 0.8.0 validée à l’usage |
@@ -1107,13 +1107,21 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Corrections de clôture en 0.7.17** La confirmation de suppression inclut les ouvrages synchronisés dont le contenu reste à télécharger. Un ouvrage supprimé localement revient à la racine lors d’un nouvel import. Le déplacement d’un dossier respecte la profondeur maximale de ses descendants. La taille des opérations et des lots respecte la limite du transport Drive. Les régressions ciblées et la revue indépendante confirment les corrections. Le build de production et les deux parcours Chrome hors ligne, à 320 et 1 120 px, passent sur la révision finale.
 
-### B44 — Historique de navigation dans un ouvrage (F05, EV-02 et EV-03)
+### B44 — Historique et comparaison dans un ouvrage (F05, EV-02 et EV-03)
 
-**Statut** À faire. Premier sujet à cadrer, avec deux usages à explorer dans un même ouvrage, le retour entre passages et la consultation de plusieurs passages. Périmètre et estimation à préciser.
+**Statut** Terminé le 13 décembre 2026. Effort L, complexité élevée et risque moyen pour les positions, le défilement et le suivi de lecture.
 
 **Besoin** Suivre des liens entre chapitres d’un ouvrage de référence puis revenir précisément aux passages visités. Dans le futur Markdown du Yi Jing, les hexagrammes seront des chapitres du sommaire reliés par des liens éditoriaux. Ce parcours doit rester générique.
 
-**Piste à cadrer** Comparer le retour de renvoi actuel à des flèches d’historique qui parcourent les sauts explicites dans les deux sens. Définir les actions qui entrent dans l’historique, la précision du retour et le lien avec **Feuilleter** et les reprises. Évaluer si garder plusieurs vues d’un même ouvrage apporte un gain supplémentaire, et quelle vue pilote alors sa dernière consultation. Ce cadrage peut précéder la disponibilité du Yi Jing avec un ouvrage synthétique.
+**Périmètre validé** Deux flèches parcourent les sauts explicites et retrouvent la position quittée. Le menu de disposition s’ouvre sur **Normal** par défaut et permet de consulter une seconde position du même ouvrage en **Bascule**, **Côte à côte** ou **Haut / bas**. Le volet actif se distingue par son contour et pilote le sommaire. L’icône du sommaire reste dans le bandeau sur toutes les largeurs. En vue large les deux titres sont à côté du menu de disposition. En vue étroite les commandes de comparaison se placent sous le bandeau. Les outils de lecture gardent leur place et le voile couvre les deux volets.
+
+**Choix de la première version** L’historique de lecture reste local à l’onglet. La consultation dure tant que la comparaison reste ouverte pour l’ouvrage affiché. Elle défile indépendamment et garde sa position lors d’une bascule ou d’un changement de disposition. **Reprendre ici** devient la position de lecture. La typographie s’applique aux deux volets. La recherche, les signets et le bouton **Feuilleter** utilisent le volet Lecture.
+
+**Acceptation** Revenir à la ligne quittée après une chaîne de renvois, basculer entre deux passages puis changer de disposition en gardant les deux positions, faire suivre le sommaire au volet activé et préserver la reprise principale pendant la consultation. Vérifier les mêmes parcours hors ligne et sur une vue étroite.
+
+**Contrôles de la 0.8.10.** Build de distribution, typage, ESLint, Prettier et 957 tests Vitest réussis. Couverture de 93,06 % des lignes et de 85,63 % des branches. Les 28 scénarios Chrome ciblés passent sur le ZIP extrait, dont l’historique précis, le sommaire du volet actif et la promotion d’un passage au milieu du volet de consultation hors ligne à 390 px. La contre-revue vérifie le changement de disposition simultané à un retour historique. Les 31 fichiers de `work/release-0.8.10-final/blacture-0.8.10.zip` sont vérifiés par SHA-256 et passent Gitleaks. Le checkpoint propriétaire couvre la place du bandeau et le sommaire replié en côte à côte sur Windows, puis la bascule et la reprise sur Android réel.
+
+**Validation de clôture.** Le propriétaire confirme le fonctionnement de la 0.8.10 sur Windows et Android. La 0.8.11 corrige les finitions signalées. Les 24 scénarios Chrome ciblés passent sur le ZIP extrait, notamment le voile identique pour les deux dispositions divisées et la stabilité des outils du bandeau en vues de 1 120 et 390 px. Les 957 tests Vitest passent de nouveau, avec 93,06 % de couverture des lignes et 85,61 % des branches. Typage, lint, formatage, duplication, audit npm et Gitleaks réussissent. Les 31 fichiers de `work/release-0.8.11/blacture-0.8.11.zip` correspondent au build de distribution par SHA-256. Les finitions de la 0.8.11 sont vérifiées dans Chrome avec simulation tactile en vue étroite.
 
 ## Évolutions différées à réévaluer
 

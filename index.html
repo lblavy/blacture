@@ -115,6 +115,50 @@
         <div id="reader-toolbar" class="reader-toolbar">
           <button
             type="button"
+            id="reader-outline-toggle"
+            class="reader-icon-control"
+            aria-label="Sommaire"
+            title="Sommaire"
+            aria-controls="reader-toc-panel"
+            aria-expanded="false"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <div
+            class="reader-history-controls"
+            role="group"
+            aria-label="Historique de navigation"
+          >
+            <button
+              type="button"
+              id="reader-history-back"
+              class="reader-icon-control"
+              aria-label="Revenir dans l’historique"
+              title="Retour dans l’historique"
+              disabled
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m13 5-7 7 7 7M6 12h13" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="reader-history-forward"
+              class="reader-icon-control"
+              aria-label="Avancer dans l’historique"
+              title="Avancer dans l’historique"
+              disabled
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m11 5 7 7-7 7M18 12H5" />
+              </svg>
+            </button>
+          </div>
+          <button
+            type="button"
             id="reader-return"
             aria-label="Retour au passage"
             hidden
@@ -124,6 +168,142 @@
             >
             <span class="reader-back-narrow" aria-hidden="true">↶</span>
           </button>
+          <details id="reader-comparison-layout" data-layout="normal">
+            <summary
+              aria-label="Disposition de comparaison"
+              title="Disposition de comparaison"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <g data-layout-icon="normal">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                </g>
+                <g data-layout-icon="single">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M7 10h10m-3-3 3 3-3 3m3 2H7m3-3-3 3 3 3" />
+                </g>
+                <g data-layout-icon="side">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M12 4v16" />
+                </g>
+                <g data-layout-icon="stack">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M3 12h18" />
+                </g>
+              </svg>
+              <svg
+                class="reader-layout-chevron"
+                viewBox="0 0 12 12"
+                aria-hidden="true"
+              >
+                <path d="m2 4 4 4 4-4" />
+              </svg>
+            </summary>
+            <div
+              class="reader-comparison-layout-options"
+              role="group"
+              aria-label="Choisir la disposition"
+            >
+              <button
+                type="button"
+                class="reader-icon-control"
+                data-comparison-option="normal"
+                aria-label="Normal"
+                title="Normal"
+                aria-pressed="true"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="reader-icon-control"
+                data-comparison-option="single"
+                aria-label="Bascule"
+                title="Bascule"
+                aria-pressed="false"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M7 10h10m-3-3 3 3-3 3m3 2H7m3-3-3 3 3 3" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="reader-icon-control"
+                data-comparison-option="side"
+                aria-label="Côte à côte"
+                title="Côte à côte"
+                aria-pressed="false"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M12 4v16" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="reader-icon-control"
+                data-comparison-option="stack"
+                aria-label="Haut / bas"
+                title="Haut / bas"
+                aria-pressed="false"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="16" rx="2" />
+                  <path d="M3 12h18" />
+                </svg>
+              </button>
+            </div>
+          </details>
+          <div
+            id="reader-comparison-controls"
+            class="reader-comparison-controls"
+            hidden
+          >
+            <div
+              class="reader-comparison-tabs"
+              role="group"
+              aria-label="Passages comparés"
+            >
+              <button
+                type="button"
+                id="reader-comparison-primary-tab"
+                aria-pressed="true"
+              >
+                Lecture
+              </button>
+              <button
+                type="button"
+                id="reader-comparison-secondary-tab"
+                aria-pressed="false"
+              >
+                Consultation
+              </button>
+            </div>
+            <button
+              type="button"
+              id="reader-comparison-switch"
+              class="reader-icon-control"
+              aria-label="Basculer entre les passages"
+              title="Basculer entre les passages"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 8h15m-4-4 4 4-4 4m5 4H5m4-4-4 4 4 4" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              id="reader-comparison-resume"
+              class="reader-icon-control"
+              aria-label="Reprendre ici"
+              title="Reprendre ici"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 5v14l11-7zM20 5v14" />
+              </svg>
+            </button>
+          </div>
           <details id="reader-settings" class="reader-settings">
             <summary aria-label="Réglages" data-reader-icon="Aa">Texte</summary>
             <div id="reader-settings-panel" class="reader-settings-panel">
@@ -593,29 +773,50 @@
             title="Faire glisser pour régler la largeur du sommaire"
             tabindex="0"
           ></div>
-          <div id="reader-column" class="reader-column">
-            <div id="reader-sheet" class="reader-sheet">
-              <h2 id="reader-title" tabindex="-1"></h2>
-              <p id="reader-status" role="status"></p>
-              <p id="reader-progress-error" role="status"></p>
-              <article
-                id="fragment-preview"
-                aria-label="Contenu de l’ouvrage"
-                tabindex="-1"
-              ></article>
-              <div id="reader-bookmark-markers"></div>
-              <nav
-                class="fragment-actions"
-                aria-label="Navigation dans l’ouvrage"
-              >
-                <button type="button" id="reader-previous" disabled>
-                  Passage précédent
-                </button>
-                <button type="button" id="reader-next" disabled>
-                  Passage suivant
-                </button>
-              </nav>
+          <div id="reader-comparison-panes" class="reader-comparison-panes">
+            <div id="reader-column" class="reader-column">
+              <div id="reader-sheet" class="reader-sheet">
+                <h2 id="reader-title" tabindex="-1"></h2>
+                <p id="reader-status" role="status"></p>
+                <p id="reader-progress-error" role="status"></p>
+                <article
+                  id="fragment-preview"
+                  aria-label="Contenu de l’ouvrage"
+                  tabindex="-1"
+                ></article>
+                <div id="reader-bookmark-markers"></div>
+                <nav
+                  class="fragment-actions"
+                  aria-label="Navigation dans l’ouvrage"
+                >
+                  <button type="button" id="reader-previous" disabled>
+                    Passage précédent
+                  </button>
+                  <button type="button" id="reader-next" disabled>
+                    Passage suivant
+                  </button>
+                </nav>
+              </div>
             </div>
+            <section
+              id="reader-comparison-secondary"
+              class="reader-column reader-consultation"
+              aria-label="Passage consulté"
+              data-reader-scroll-pane
+              data-reader-consultation
+              hidden
+            >
+              <div class="reader-consultation-sheet">
+                <header class="reader-consultation-header">
+                  <h2 id="reader-comparison-title">Consultation</h2>
+                </header>
+                <p id="reader-comparison-status" role="status"></p>
+                <article
+                  id="reader-comparison-content"
+                  aria-label="Contenu du passage consulté"
+                ></article>
+              </div>
+            </section>
           </div>
           <div class="reader-scenery" aria-hidden="true"></div>
         </div>

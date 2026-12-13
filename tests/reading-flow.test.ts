@@ -126,6 +126,45 @@ it("charge la prose seule puis lit le voisin au bord et signale le passage visib
   }
 });
 
+it("charge les voisins selon le défilement et la hauteur du volet, indépendamment de la fenêtre", async () => {
+  const pane = document.createElement("div");
+  pane.setAttribute("data-reader-scroll-pane", "");
+  const other = document.createElement("div");
+  pane.append(container);
+  document.body.append(pane, other);
+  vi.stubGlobal("innerHeight", 900);
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 400, 650),
+  );
+  const height = vi.spyOn(pane, "clientHeight", "get").mockReturnValue(320);
+  vi.spyOn(pane, "clientWidth", "get").mockReturnValue(400);
+  const onVisible = vi.fn();
+  const flow = createReadingFlow(container, toolbar, onVisible);
+  try {
+    await flow.open("livre", "A", ids, setReferences);
+    expect(rendered()).toEqual(["A"]);
+    offset = pane.scrollTop = 55;
+    other.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("scroll"));
+    await new Promise<void>((complete) =>
+      requestAnimationFrame(() => complete()),
+    );
+    expect(onVisible).not.toHaveBeenCalled();
+
+    pane.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(onVisible).toHaveBeenLastCalledWith("A"));
+    expect(rendered()).toEqual(["A"]);
+    height.mockReturnValue(650);
+    flow.reflow();
+    await vi.waitFor(() => expect(rendered()).toEqual(["A", "B"]));
+    expect(window.scrollBy).not.toHaveBeenCalled();
+  } finally {
+    flow.dispose();
+    pane.remove();
+    other.remove();
+  }
+});
+
 it("complète une lecture trop courte pour défiler sans charger tout l’ouvrage", async () => {
   vi.stubGlobal("innerHeight", 1500);
   vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(

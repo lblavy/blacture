@@ -11,6 +11,7 @@ import {
   type FontSize,
   type ReaderAppearance,
 } from "../storage";
+import { readingViewport, scrollReadingBy } from "./viewport";
 
 type AppearanceKey = keyof ReaderAppearance;
 
@@ -46,16 +47,16 @@ function captureAnchor(
   contents: HTMLElement,
   toolbar?: HTMLElement,
 ): ReadingAnchor | undefined {
-  const viewportTop = Math.max(0, toolbar?.getBoundingClientRect().bottom ?? 0);
-  if (window.innerHeight <= viewportTop) return undefined;
+  const viewport = readingViewport(contents, toolbar);
+  if (viewport.bottom <= viewport.top) return undefined;
 
   for (const element of contents.querySelectorAll<HTMLElement>(
     "[data-block-id]",
   )) {
     const { top, bottom, height } = element.getBoundingClientRect();
-    if (height <= 0 || bottom <= viewportTop || top >= window.innerHeight)
+    if (height <= 0 || bottom <= viewport.top || top >= viewport.bottom)
       continue;
-    const fraction = Math.max(0, viewportTop - top) / height;
+    const fraction = Math.max(0, viewport.top - top) / height;
     return { element, fraction, viewportY: top + fraction * height };
   }
   return undefined;
@@ -64,7 +65,7 @@ function captureAnchor(
 function restoreAnchor({ element, fraction, viewportY }: ReadingAnchor) {
   const { top, height } = element.getBoundingClientRect();
   const distance = top + fraction * height - viewportY;
-  if (distance) window.scrollBy({ top: distance, behavior: "instant" });
+  if (distance) scrollReadingBy(element, distance);
 }
 
 function observeAvailableWidth(

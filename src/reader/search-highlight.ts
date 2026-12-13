@@ -1,4 +1,5 @@
 import { findBookSearchRange, type BookSearchMatch } from "./book-search";
+import { readingViewport, scrollReadingBy } from "./viewport";
 
 const highlightName = "reader-search-match";
 
@@ -6,7 +7,11 @@ export function clearSearchHighlight() {
   globalThis.CSS?.highlights?.delete(highlightName);
 }
 
-function scrollSearchRange(range: Range, header: HTMLElement) {
+function scrollSearchRange(
+  range: Range,
+  view: HTMLElement,
+  header: HTMLElement,
+) {
   const rect = range.getClientRects()[0];
   if (!rect) return;
   const table =
@@ -16,9 +21,12 @@ function scrollSearchRange(range: Range, header: HTMLElement) {
     if (rect.left < limits.left || rect.right > limits.right)
       table.scrollLeft += rect.left - limits.left;
   }
-  const viewportBottom = window.visualViewport?.height ?? window.innerHeight;
-  const center = (header.getBoundingClientRect().bottom + viewportBottom) / 2;
-  window.scrollBy({ top: rect.top - center, behavior: "instant" });
+  const { top, bottom } = readingViewport(
+    view,
+    header,
+    window.visualViewport?.height,
+  );
+  scrollReadingBy(view, rect.top - (top + bottom) / 2);
 }
 
 export function revealSearchMatch(
@@ -31,6 +39,6 @@ export function revealSearchMatch(
   if (!range) return false;
   if (typeof Highlight !== "undefined")
     globalThis.CSS?.highlights?.set(highlightName, new Highlight(range));
-  scrollSearchRange(range, header);
+  scrollSearchRange(range, view, header);
   return true;
 }

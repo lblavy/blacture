@@ -29,6 +29,11 @@ import {
   mountReadingPreferences,
   type ReadingPreferenceControls,
 } from "./preferences";
+import {
+  createPassageHistory,
+  type PassageHistoryPoint,
+  type PassageHistorySnapshot,
+} from "./passage-history";
 import { readerLayoutChanged } from "./reading-observer";
 import { createReadingFlow } from "./reading-flow";
 import {
@@ -55,6 +60,7 @@ import {
 } from "./route";
 import { clearSearchHighlight, revealSearchMatch } from "./search-highlight";
 import { captureTabPosition, restoreTabPosition } from "./tab-position";
+import { readingScrollPane } from "./viewport";
 
 interface ReaderControls {
   library: HTMLElement;
@@ -75,17 +81,22 @@ interface ReaderControls {
   annotation?: BookmarkAnnotationControls;
   search: BookSearchControls;
   skim: HTMLButtonElement;
+  history?: { back: HTMLButtonElement; forward: HTMLButtonElement };
   onTabLibrary?: () => void;
   onTabRoute?: (editionKey: string | undefined) => void;
   onTabPosition?: (editionKey: string) => void;
   onTabSkimming?: () => void;
+  onComparisonReaderChanged?: (key: string | undefined) => void;
+  onComparisonPrimaryPosition?: () => void;
 }
 
 export interface ReaderTabView {
   position: ReadingTabPosition;
+  anchor?: { fragmentId: string; id: string };
   trail?: ReturnPoint[];
   skimming?: boolean;
   search?: BookSearchSnapshot;
+  history?: PassageHistorySnapshot;
 }
 
 interface BookNavigation {
@@ -100,6 +111,18 @@ interface DisplayedPosition {
   book: BookNavigation;
   fragment: string;
   index: number;
+}
+
+interface ComparisonOutlineTarget {
+  fragmentId: string;
+  jump: (fragmentId: string) => void;
+}
+
+interface ComparisonHistoryTarget {
+  canBack: boolean;
+  canForward: boolean;
+  back: () => void;
+  forward: () => void;
 }
 
 function buildNavigation(key: string, manifest: Manifest): BookNavigation {
@@ -144,6 +167,7 @@ export function startReader(
     showScrolledPosition,
   );
   const listeners = new AbortController();
+  const passageHistory = createPassageHistory();
   let book: BookNavigation | undefined;
   let displayed: DisplayedPosition | undefined;
   let request: AbortController | undefined;
@@ -155,6 +179,12 @@ export function startReader(
   let skimmingBook: string | undefined;
   let rendering: Promise<void> = Promise.resolve();
   let publishedTabRoute: string | undefined;
+  let comparisonBook: string | undefined;
+  let comparisonOutline: ComparisonOutlineTarget | undefined;
+  let comparisonHistory: ComparisonHistoryTarget | undefined;
+  let lastPrimaryPosition: ReadingTabPosition | undefined;
+  let searchOrigin: PassageHistoryPoint | undefined;
+  let searchArrived = false;
 
   function publishTabRoute(key: string | undefined) {
     if (key === publishedTabRoute) return;
@@ -245,6 +275,50 @@ export function startReader(
     controls.next.disabled = true;
     controls.skim.disabled = true;
     controls.returnToReference.hidden = trail.length === 0;
+    refreshHistoryControls(false);
+  }
+
+  function refreshHistoryControls(ready = !!displayed) {
+    const buttons = controls.history;
+    if (!buttons) return;
+    buttons.back.disabled =
+      !ready || !(comparisonHistory?.canBack ?? passageHistory.canMove(-1));
+    buttons.forward.disabled =
+      !ready || !(comparisonHistory?.canForward ?? passageHistory.canMove(1));
+  }
+
+  function selectOutline() {
+    if (!displayed) return;
+    const fragment = comparisonOutline?.fragmentId ?? displayed.fragment;
+    const section = displayed.book.lookup.get(fragment)?.section;
+    if (section) outline.select(section);
+  }
+
+  function setComparisonOutline(target?: ComparisonOutlineTarget) {
+    comparisonOutline = target;
+    selectOutline();
+  }
+
+  function setComparisonHistory(target?: ComparisonHistoryTarget) {
+    comparisonHistory = target;
+    refreshHistoryControls();
+  }
+
+  function prepareComparison(key: string | undefined) {
+    if (key === comparisonBook) return;
+    comparisonBook = key;
+    comparisonOutline = undefined;
+    comparisonHistory = undefined;
+    controls.onComparisonReaderChanged?.(key);
+  }
+
+  function prepareReadingContext(route?: ReaderRoute, tab?: ReaderTabView) {
+    const key = route?.book;
+    prepareComparison(key);
+    if (key === book?.key) return;
+    passageHistory.restore(tab?.history);
+    lastPrimaryPosition = undefined;
+    clearSearchOrigin();
   }
 
   function restoreLibraryFocus() {
@@ -393,7 +467,7 @@ export function startReader(
     controls.previous.disabled = position.index === 0;
     controls.next.disabled = position.index === navigation.order.length - 1;
     controls.skim.disabled = false;
-    outline.select(position.section);
+    selectOutline();
     progress.show({
       key: navigation.key,
       manifest: navigation.manifest,
@@ -401,6 +475,8 @@ export function startReader(
       ...(fromScroll ? { fromScroll } : {}),
     });
     if (!fromScroll) controls.onTabPosition?.(navigation.key);
+    refreshHistoryControls();
+    controls.onComparisonPrimaryPosition?.();
   }
 
   function showScrolledPosition(fragment: string) {
@@ -428,6 +504,7 @@ export function startReader(
   ) {
     request?.abort();
     progress.pause();
+    prepareReadingContext(route, tab);
     if (!route) {
       resetReader();
       publishTabRoute(undefined);
@@ -630,6 +707,92 @@ export function startReader(
     return displayed?.book.key === key && displayed.fragment === fragment;
   }
 
+  function historyPoint(): PassageHistoryPoint | undefined {
+    const snapshot = comparisonSnapshot();
+    if (!snapshot) return;
+    const anchor = anchorForPosition(snapshot.position);
+    return {
+      position: snapshot.position,
+      trail: [...trail],
+      ...(anchor ? { anchor } : {}),
+    };
+  }
+
+  function anchorForPosition(position: ReadingTabPosition) {
+    const route = parseReaderRoute(location.hash);
+    if (
+      route?.book === position.editionKey &&
+      route.fragment === position.fragmentId
+    )
+      return route.anchor;
+    return undefined;
+  }
+
+  function recordPassage(origin: PassageHistoryPoint | undefined) {
+    const destination = historyPoint();
+    if (origin && destination) passageHistory.record(origin, destination);
+    refreshHistoryControls();
+  }
+
+  function clearSearchOrigin() {
+    searchOrigin = undefined;
+    searchArrived = false;
+  }
+
+  function commitSearchPassage() {
+    const origin = searchArrived ? searchOrigin : undefined;
+    clearSearchOrigin();
+    if (origin) recordPassage(origin);
+  }
+
+  async function recordPassageJump(
+    route: ReaderRoute,
+    show: () => void | Promise<void>,
+  ) {
+    commitSearchPassage();
+    const origin = historyPoint();
+    const task = show();
+    const activeRequest = request;
+    await task;
+    if (
+      request === activeRequest &&
+      route.fragment &&
+      isDisplayed(route.book, route.fragment)
+    )
+      recordPassage(origin);
+  }
+
+  function navigatePassage(route: ReaderRoute, points = trail) {
+    return recordPassageJump(route, () => navigate(route, points));
+  }
+
+  function movePassageHistory(direction: -1 | 1) {
+    if (controls.panel.inert) return;
+    if (comparisonHistory) {
+      if (direction === -1) comparisonHistory.back();
+      else comparisonHistory.forward();
+      return;
+    }
+    commitSearchPassage();
+    const current = historyPoint();
+    if (!current) return;
+    const destination = passageHistory.move(direction, current);
+    if (!destination) return;
+    void restoreTabView({
+      position: destination.position,
+      trail: destination.trail,
+      skimming: skimmingBook === destination.position.editionKey,
+      ...(destination.anchor
+        ? {
+            anchor: {
+              fragmentId: destination.position.fragmentId,
+              id: destination.anchor,
+            },
+          }
+        : {}),
+    });
+  }
+
   async function jumpFromSearch(
     key: string,
     query: string,
@@ -637,6 +800,7 @@ export function startReader(
     signal: AbortSignal,
   ) {
     if (book?.key !== key || controls.panel.inert) return false;
+    searchOrigin ??= historyPoint();
     const { fragmentId: fragment } = match;
     if (!isDisplayed(key, fragment))
       await navigate({ book: key, fragment }, trail, true);
@@ -644,6 +808,7 @@ export function startReader(
     const view = flow.get(fragment);
     if (!view || !revealSearchMatch(view, query, match, header)) return false;
     flow.recordPosition(fragment);
+    searchArrived = true;
     return true;
   }
 
@@ -657,21 +822,28 @@ export function startReader(
     return navigate(route);
   }
 
-  async function jumpFromBookmark(
+  function jumpFromBookmark(
     key: string,
     position: ReadingPosition,
     selection?: BookmarkSelection,
   ) {
+    const route = readingRoute(key, position);
+    return recordPassageJump(route, () => revealBookmark(route, selection));
+  }
+
+  async function revealBookmark(
+    route: ReaderRoute,
+    selection?: BookmarkSelection,
+  ) {
+    const { book: key, fragment: fragmentId } = route;
+    if (!fragmentId) return;
     annotations?.clearSelection();
-    await focusBookmarkPosition(
-      readingRoute(key, position),
-      position.fragmentId,
-    );
+    await focusBookmarkPosition(route, fragmentId);
     if (!selection || !annotations || book?.key !== key) return;
     const activeRequest = request;
     await flow.includeFollowing(selection.end.fragmentId);
     if (request === activeRequest && annotations.reveal(selection)) {
-      flow.recordPosition(position.fragmentId);
+      flow.recordPosition(fragmentId);
       controls.onTabPosition?.(key);
     }
   }
@@ -695,22 +867,63 @@ export function startReader(
     }
   }
 
-  function captureTab(): ReaderTabView | undefined {
+  function comparisonSnapshot() {
     if (!displayed || controls.panel.hidden) return;
     const { book: navigation, fragment } = displayed;
-    const searchState = search.snapshot();
+    const pane = readingScrollPane(controls.contents);
+    if (
+      pane?.clientHeight === 0 &&
+      pane.hasAttribute("data-reader-scroll-inactive") &&
+      lastPrimaryPosition?.editionKey === navigation.key
+    )
+      return { manifest: navigation.manifest, position: lastPrimaryPosition };
+    const position = captureTabPosition(
+      controls.contents,
+      header,
+      navigation.key,
+      fragment,
+      flow.hasExplicitPosition(),
+    );
+    lastPrimaryPosition = position;
     return {
-      position: captureTabPosition(
-        controls.contents,
-        header,
-        navigation.key,
-        fragment,
-        flow.hasExplicitPosition(),
-      ),
-      trail: [...trail],
-      skimming: skimmingBook === navigation.key,
-      ...(searchState ? { search: searchState } : {}),
+      manifest: navigation.manifest,
+      position,
     };
+  }
+
+  function captureTab(): ReaderTabView | undefined {
+    const snapshot = comparisonSnapshot();
+    if (!snapshot) return;
+    const searchState = search.snapshot();
+    const historyState = passageHistory.snapshot();
+    const anchor = anchorForPosition(snapshot.position);
+    return {
+      position: snapshot.position,
+      trail: [...trail],
+      skimming: skimmingBook === snapshot.position.editionKey,
+      ...(searchState ? { search: searchState } : {}),
+      ...(historyState ? { history: historyState } : {}),
+      ...(anchor
+        ? { anchor: { fragmentId: snapshot.position.fragmentId, id: anchor } }
+        : {}),
+    };
+  }
+
+  async function restoreComparisonPrimary(position: ReadingTabPosition) {
+    if (displayed?.book.key !== position.editionKey) return;
+    const view = flow.get(position.fragmentId);
+    if (!view) return;
+    const signal = request?.signal ?? listeners.signal;
+    await restoreTabScroll(view, position, signal);
+    if (signal.aborted) return;
+    flow.recordPosition(position.fragmentId);
+    flow.reflow();
+  }
+
+  function adoptComparisonPosition(position: ReadingTabPosition) {
+    const route = tabRoute(position);
+    if (displayed?.book.key !== route.book) return Promise.resolve();
+    return recordPassageJump(route, () => restoreTabView({ position }));
   }
 
   async function showTab(entry: CatalogEntry, saved?: ReaderTabView) {
@@ -730,6 +943,7 @@ export function startReader(
       )
         return open(entry);
       if (opener instanceof HTMLElement) focusBeforeReading = opener;
+      passageHistory.restore(saved.history);
       return restoreTabView(saved);
     } finally {
       if (pendingResume === controller) pendingResume = undefined;
@@ -742,12 +956,10 @@ export function startReader(
   }
 
   function restoreTabView(saved: ReaderTabView) {
-    const { editionKey, fragmentId, blockId } = saved.position;
-    const route: ReaderRoute = {
-      book: editionKey,
-      fragment: fragmentId,
-      ...(blockId ? { block: blockId } : {}),
-    };
+    const { editionKey, fragmentId } = saved.position;
+    const anchor =
+      saved.anchor?.fragmentId === fragmentId ? saved.anchor.id : undefined;
+    const route = tabRoute(saved.position, anchor);
     const state = readerHistoryState(
       route,
       saved.trail ?? [],
@@ -759,13 +971,14 @@ export function startReader(
   }
 
   function goToFragment(fragment: string) {
-    if (book) void navigate({ book: book.key, fragment }, trail);
+    if (comparisonOutline) comparisonOutline.jump(fragment);
+    else if (book) void navigatePassage({ book: book.key, fragment });
   }
 
   function step(offset: number) {
     if (!displayed) return;
     const fragment = displayed.book.order[displayed.index + offset];
-    if (fragment) goToFragment(fragment);
+    if (fragment) void navigate({ book: displayed.book.key, fragment }, trail);
   }
 
   function followReference(link: HTMLAnchorElement) {
@@ -791,7 +1004,7 @@ export function startReader(
     const point = referenceOrigin(link);
     if (!point) return;
     const nextTrail = [...trail, point];
-    void navigate(
+    void navigatePassage(
       {
         book: navigation.key,
         fragment: target.fragmentId,
@@ -805,7 +1018,7 @@ export function startReader(
     const target = trail.at(-1);
     const route = parseReaderRoute(location.hash);
     if (target && route) {
-      void navigate(
+      void navigatePassage(
         { book: route.book, fragment: target.fragment, anchor: target.anchor },
         trail.slice(0, -1),
       );
@@ -859,6 +1072,27 @@ export function startReader(
   controls.returnToReference.addEventListener("click", returnToPassage, {
     signal: listeners.signal,
   });
+  controls.history?.back.addEventListener(
+    "click",
+    () => movePassageHistory(-1),
+    {
+      signal: listeners.signal,
+    },
+  );
+  controls.history?.forward.addEventListener(
+    "click",
+    () => movePassageHistory(1),
+    {
+      signal: listeners.signal,
+    },
+  );
+  controls.search.panel.addEventListener(
+    "toggle",
+    () => {
+      if (!controls.search.panel.open) commitSearchPassage();
+    },
+    { signal: listeners.signal },
+  );
   window.addEventListener(
     "popstate",
     () => {
@@ -913,6 +1147,11 @@ export function startReader(
     captureTab,
     showTab,
     showTabLibrary: () => navigate(),
+    comparisonSnapshot,
+    restoreComparisonPrimary,
+    setComparisonOutline,
+    setComparisonHistory,
+    adoptComparisonPosition,
     refreshAfterSync,
     setBookMode: progress.setBookMode,
     async settleReading() {
@@ -1003,5 +1242,14 @@ function readingRoute(book: string, position: ReadingPosition): ReaderRoute {
     fragment: position.fragmentId,
     ...(position.anchor ? { anchor: position.anchor } : {}),
     ...(position.blockId ? { block: position.blockId } : {}),
+  };
+}
+
+function tabRoute(position: ReadingTabPosition, anchor?: string): ReaderRoute {
+  return {
+    book: position.editionKey,
+    fragment: position.fragmentId,
+    ...(position.blockId ? { block: position.blockId } : {}),
+    ...(anchor ? { anchor } : {}),
   };
 }

@@ -2,9 +2,11 @@ interface ReaderChromeControls {
   toolbar: HTMLElement;
   layout: HTMLElement;
   outline: HTMLDetailsElement;
+  outlineToggle?: HTMLButtonElement;
   settings: HTMLDetailsElement;
   bookmarks?: HTMLDetailsElement;
   search?: HTMLDetailsElement;
+  comparisonLayout?: HTMLDetailsElement;
   splitter?: HTMLElement;
   notifications?: HTMLDetailsElement;
   tabs?: HTMLElement;
@@ -17,28 +19,58 @@ export function mountReaderChrome(
     toolbar,
     layout,
     outline,
+    outlineToggle,
     settings,
     bookmarks,
     search,
+    comparisonLayout,
     splitter,
     notifications,
     tabs,
   }: ReaderChromeControls,
   width: ReaderWidth | undefined = window.matchMedia?.("(min-width: 52rem)"),
 ) {
-  const menus = [outline, settings];
-  if (bookmarks) menus.push(bookmarks);
-  if (search) menus.push(search);
+  const menus = [outline, settings, bookmarks, search, comparisonLayout].filter(
+    (menu): menu is HTMLDetailsElement => menu !== undefined,
+  );
+
+  function reflectOutline() {
+    outlineToggle?.setAttribute("aria-expanded", String(outline.open));
+    const summary = outline.querySelector("summary");
+    if (outlineToggle)
+      summary?.setAttribute(
+        "aria-label",
+        width?.matches
+          ? outline.open
+            ? "Replier le sommaire"
+            : "Déplier le sommaire"
+          : "Sommaire",
+      );
+  }
+
+  function focusWasOnOutline() {
+    const focused = document.activeElement;
+    return (
+      outline.contains(focused) ||
+      focused === splitter ||
+      focused === outlineToggle
+    );
+  }
 
   function placeOutline() {
-    const focused = document.activeElement;
-    const shouldRestoreFocus =
-      outline.contains(focused) || focused === splitter;
-    if (width?.matches) layout.prepend(outline);
-    else toolbar.insertBefore(outline, settings);
-    outline.open = width?.matches === true;
-    if (shouldRestoreFocus)
-      outline.querySelector("summary")?.focus({ preventScroll: true });
+    const shouldRestoreFocus = focusWasOnOutline();
+    const wide = width?.matches === true;
+    if (wide) layout.prepend(outline);
+    else
+      toolbar.insertBefore(
+        outline,
+        outlineToggle?.nextElementSibling ?? settings,
+      );
+    outline.open = wide;
+    if (outlineToggle) outlineToggle.hidden = !wide;
+    reflectOutline();
+    const button = (wide && outlineToggle) || outline.querySelector("summary");
+    if (shouldRestoreFocus) button?.focus({ preventScroll: true });
   }
 
   function openMenus() {
@@ -52,6 +84,11 @@ export function mountReaderChrome(
 
   width?.addEventListener("change", placeOutline);
   placeOutline();
+  outlineToggle?.addEventListener("click", () => {
+    outline.open = !outline.open;
+    reflectOutline();
+  });
+  outline.addEventListener("toggle", reflectOutline);
 
   for (const menu of menus) {
     menu.addEventListener("toggle", () => {

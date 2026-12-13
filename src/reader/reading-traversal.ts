@@ -1,3 +1,9 @@
+import {
+  listenReadingScroll,
+  readingScrollOffset,
+  readingScrollPane,
+} from "./viewport";
+
 export interface TraversalSample {
   id: string;
   coverage: number;
@@ -192,14 +198,17 @@ export function watchTraversal({
   function capture(bounds: ReadingBounds): TraversalFrame {
     const targets = new Map<string, TraversalTarget>();
     for (const target of measure(bounds)) targets.set(target.id, target);
-    return { offset: window.scrollY, viewport: bounds, targets };
+    return { offset: readingScrollOffset(contents), viewport: bounds, targets };
   }
 
   function inputFrame(direction: number, time: number, bounds: ReadingBounds) {
     if (intent?.direction === direction && time <= intent.expires)
       return intent.frame;
     // A passive input can reach the renderer after the compositor has scrolled.
-    if (lastFrame && Math.sign(window.scrollY - lastFrame.offset) === direction)
+    if (
+      lastFrame &&
+      Math.sign(readingScrollOffset(contents) - lastFrame.offset) === direction
+    )
       return lastFrame;
     return capture(bounds);
   }
@@ -266,7 +275,7 @@ export function watchTraversal({
       invalidate();
       return;
     }
-    const delta = window.scrollY - intent.frame.offset;
+    const delta = readingScrollOffset(contents) - intent.frame.offset;
     if (!delta) return;
     const bounds = viewport();
     const before = intent.frame;
@@ -287,14 +296,13 @@ export function watchTraversal({
   }
 
   function onReadingSurface(event: Event) {
-    return (
-      event.target instanceof Node &&
-      (contents.parentElement ?? contents).contains(event.target)
-    );
+    const surface =
+      readingScrollPane(contents) ?? contents.parentElement ?? contents;
+    return event.target instanceof Node && surface.contains(event.target);
   }
 
   const options = { passive: true, signal };
-  window.addEventListener("scroll", scrolled, options);
+  listenReadingScroll(contents, scrolled, signal);
   window.addEventListener(
     "wheel",
     (event) => {
@@ -310,7 +318,10 @@ export function watchTraversal({
   );
   window.addEventListener(
     "keydown",
-    (event) => start(keyDirection(event)),
+    (event) => {
+      if (!readingScrollPane(contents) || onReadingSurface(event))
+        start(keyDirection(event));
+    },
     options,
   );
   window.addEventListener(

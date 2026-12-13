@@ -29,6 +29,7 @@ function fixture(reloadedBook?: string) {
   document.body.innerHTML = `<ul></ul><section id="reader"><p>Texte</p></section>`;
   const list = document.querySelector("ul")!;
   const contents = document.querySelector<HTMLElement>("#reader")!;
+  const primaryContents = contents.querySelector("p")!;
   const records = new Map<string, ReadingTab>();
   const reader = {
     captureTab: vi.fn(),
@@ -58,7 +59,7 @@ function fixture(reloadedBook?: string) {
   });
   const report = vi.fn();
   mounted = mountReadingTabs(
-    { list, contents },
+    { list, contents, primaryContents },
     {
       reader,
       read: tabRecords,
@@ -139,6 +140,27 @@ describe("reading tabs", () => {
     pick("Bibliothèque").click();
     await tabs.settled();
     expect(pick("Bibliothèque")).toBeTruthy();
+  });
+
+  it("does not reactivate a remotely closed tab by scrolling its consultation", async () => {
+    const { tabs, contents, records, reader, pick, change } = fixture();
+    await tabs.open(book("A"));
+    records.set("B", { workId: "B", opening: "B" });
+    records.delete("A");
+    await tabs.refresh();
+    reader.captureTab.mockReturnValue({ position: position("A", 230) });
+    const consultation = document.createElement("section");
+    consultation.setAttribute("data-reader-consultation", "");
+    contents.append(consultation);
+    consultation.dispatchEvent(
+      new WheelEvent("wheel", { bubbles: true, deltaY: 100 }),
+    );
+    pick("B").click();
+    await tabs.settled();
+    expect(records.has("A")).toBe(false);
+    expect(
+      change.mock.calls.filter(([edit]) => edit.workId === "A"),
+    ).toHaveLength(1);
   });
 
   it("applies a remote position on the next activation without moving the open reader", async () => {

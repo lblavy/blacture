@@ -1,5 +1,6 @@
 import "./styles.css";
 import "./reader/bookmark-panel.css";
+import "./reader/comparison.css";
 import { mountAppearance } from "./appearance";
 import { mountBackupPanel } from "./backup/backup-panel";
 import { startImportScreen } from "./import-screen";
@@ -8,6 +9,7 @@ import { mountNotifications } from "./notifications";
 import { mountReadingTabs } from "./reading-tabs";
 import { startReader } from "./reader";
 import { mountReaderChrome } from "./reader/chrome";
+import { mountReadingComparison } from "./reader/comparison";
 import { isSkimmedEntry, parseReaderRoute } from "./reader/route";
 import { mountReaderSplit } from "./reader/split-pane";
 import { setStatusMessage } from "./status-message";
@@ -174,9 +176,11 @@ mountReaderChrome({
   toolbar: readerToolbar,
   layout: readerLayout,
   outline: outlinePanel,
+  outlineToggle: element<HTMLButtonElement>("reader-outline-toggle"),
   settings: element<HTMLDetailsElement>("reader-settings"),
   bookmarks: bookmarkPanel,
   search: searchPanel,
+  comparisonLayout: element<HTMLDetailsElement>("reader-comparison-layout"),
   splitter,
   notifications: notificationPanel,
   tabs: tabList,
@@ -196,6 +200,9 @@ const reloadedBook =
   !isSkimmedEntry(history.state, initialRoute.book)
     ? initialRoute.book
     : undefined;
+const comparisonLifecycle: {
+  current?: ReturnType<typeof mountReadingComparison>;
+} = {};
 const reader = startReader(
   {
     library: element("library"),
@@ -252,6 +259,14 @@ const reader = startReader(
       close: element<HTMLButtonElement>("reader-search-close"),
     },
     skim: element<HTMLButtonElement>("reader-skim"),
+    history: {
+      back: element<HTMLButtonElement>("reader-history-back"),
+      forward: element<HTMLButtonElement>("reader-history-forward"),
+    },
+    onComparisonReaderChanged: () =>
+      comparisonLifecycle.current?.beforeReaderChange(),
+    onComparisonPrimaryPosition: () =>
+      comparisonLifecycle.current?.primaryPositionChanged(),
     onTabRoute: (key) => tabs?.routeChanged(key),
     onTabPosition: (key) => tabs?.readerPositionChanged(key),
     onTabSkimming: () => tabs?.beforeSkimming(),
@@ -262,10 +277,37 @@ const reader = startReader(
     drive?.progressChanged();
   },
 );
+comparisonLifecycle.current = mountReadingComparison(
+  {
+    layout: readerLayout,
+    header: siteHeader,
+    primary: element("reader-column"),
+    primaryContents: contents,
+    primarySheet: element("reader-sheet"),
+    secondary: element("reader-comparison-secondary"),
+    secondaryContents: element("reader-comparison-content"),
+    secondarySheet: element("reader-comparison-content").parentElement!,
+    title: element("reader-comparison-title"),
+    status: element("reader-comparison-status"),
+    switchView: element<HTMLButtonElement>("reader-comparison-switch"),
+    resume: element<HTMLButtonElement>("reader-comparison-resume"),
+    layoutMenu: element<HTMLDetailsElement>("reader-comparison-layout"),
+    viewControls: element("reader-comparison-controls"),
+    primaryTab: element<HTMLButtonElement>("reader-comparison-primary-tab"),
+    secondaryTab: element<HTMLButtonElement>("reader-comparison-secondary-tab"),
+    mainTools: [
+      bookmarkPanel,
+      searchPanel,
+      element<HTMLButtonElement>("reader-skim"),
+    ],
+  },
+  reader,
+);
 const tabs = mountReadingTabs(
   {
     list: tabList,
     contents: readerPanel,
+    primaryContents: contents,
   },
   {
     reader,

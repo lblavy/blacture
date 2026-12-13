@@ -5,6 +5,7 @@ import type {
 } from "./domain/reading-tabs";
 import type { ReaderTabView } from "./reader";
 import { parseReaderRoute } from "./reader/route";
+import { listenReadingScroll, readingScrollPane } from "./reader/viewport";
 import type { CatalogEntry } from "./storage";
 
 interface Tab {
@@ -14,6 +15,7 @@ interface Tab {
 interface TabControls {
   list: HTMLUListElement;
   contents: HTMLElement;
+  primaryContents?: HTMLElement;
 }
 
 interface TabActions {
@@ -66,8 +68,15 @@ function isScrollKey(event: KeyboardEvent) {
   ].includes(event.key);
 }
 
+function isConsultationGesture(event: Event) {
+  return (
+    event.target instanceof Element &&
+    Boolean(event.target.closest("[data-reader-consultation]"))
+  );
+}
+
 export function mountReadingTabs(
-  { list, contents }: TabControls,
+  { list, contents, primaryContents = contents }: TabControls,
   { reader, read, change, catalog, changed, report }: TabActions,
   reloadedBook?: string,
 ) {
@@ -451,7 +460,10 @@ export function mountReadingTabs(
   }
 
   function onTouchStart(event: TouchEvent) {
-    touchStart = event.touches.length === 1 ? event.touches[0] : undefined;
+    touchStart =
+      !isConsultationGesture(event) && event.touches.length === 1
+        ? event.touches[0]
+        : undefined;
   }
 
   function onTouchMove(event: TouchEvent) {
@@ -465,7 +477,11 @@ export function mountReadingTabs(
   contents.addEventListener(
     "wheel",
     (event) => {
-      if (!event.ctrlKey && Math.abs(event.deltaY) > Math.abs(event.deltaX))
+      if (
+        !event.ctrlKey &&
+        !isConsultationGesture(event) &&
+        Math.abs(event.deltaY) > Math.abs(event.deltaX)
+      )
         recordScrollGesture();
     },
     { passive: true, signal },
@@ -481,11 +497,16 @@ export function mountReadingTabs(
   window.addEventListener(
     "keydown",
     (event) => {
-      if (isScrollKey(event)) recordScrollGesture();
+      const pane = readingScrollPane(primaryContents);
+      if (
+        isScrollKey(event) &&
+        !pane?.hasAttribute("data-reader-scroll-inactive")
+      )
+        recordScrollGesture();
     },
     { signal },
   );
-  window.addEventListener("scroll", positionChanged, { passive: true, signal });
+  listenReadingScroll(primaryContents, positionChanged, signal);
   document.addEventListener(
     "visibilitychange",
     () => {

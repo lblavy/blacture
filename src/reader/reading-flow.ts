@@ -1,4 +1,11 @@
 import { legacyOpeningContext, loadFragmentView } from "../fragment-preview";
+import {
+  listenReadingScroll,
+  readingScrollOffset,
+  readingViewport,
+  scrollReadingBy,
+  type ReadingViewport,
+} from "./viewport";
 
 type ConfigureFragment = (fragment: DocumentFragment) => void;
 type Direction = -1 | 1;
@@ -25,9 +32,9 @@ const loadDistance = 160;
 const beforeProperty = "--reader-flow-before";
 const afterProperty = "--reader-flow-after";
 
-function visible(view: FragmentView, top: number) {
+function visible(view: FragmentView, { top, bottom }: ReadingViewport) {
   const bounds = view.element.getBoundingClientRect();
-  return bounds.bottom > top && bounds.top < window.innerHeight;
+  return bounds.bottom > top && bounds.top < bottom;
 }
 
 function edge(session: FlowSession, direction: Direction) {
@@ -43,13 +50,16 @@ function headingOnly(element: HTMLElement) {
   );
 }
 
-function visiblePassage(session: FlowSession, top: number) {
-  const line = (top + window.innerHeight) / 2;
+function visiblePassage(
+  session: FlowSession,
+  { top, bottom }: ReadingViewport,
+) {
+  const line = (top + bottom) / 2;
   let closest: FragmentView | undefined;
   let nearest = Infinity;
   for (const view of session.mounted) {
     const bounds = view.element.getBoundingClientRect();
-    if (bounds.bottom <= top || bounds.top >= window.innerHeight) continue;
+    if (bounds.bottom <= top || bounds.top >= bottom) continue;
     const distance = Math.max(bounds.top - line, line - bounds.bottom, 0);
     if (distance < nearest) {
       closest = view;
@@ -75,7 +85,7 @@ export function createReadingFlow(
   const listeners = new AbortController();
   let current: FlowSession | undefined;
   let frame: number | undefined;
-  let lastOffset = window.scrollY;
+  let lastOffset = readingScrollOffset(container);
   let intended: Direction | undefined;
   let touchY: number | undefined;
 
@@ -89,7 +99,7 @@ export function createReadingFlow(
     touchY = undefined;
     container.style.removeProperty(beforeProperty);
     container.style.removeProperty(afterProperty);
-    lastOffset = window.scrollY;
+    lastOffset = readingScrollOffset(container);
   }
 
   function get(id: string) {
@@ -97,21 +107,20 @@ export function createReadingFlow(
   }
 
   function recordPosition(fragment?: string) {
-    lastOffset = window.scrollY;
+    lastOffset = readingScrollOffset(container);
     if (current && fragment) {
       current.lastVisible = fragment;
       current.explicitPosition = true;
     }
   }
 
-  function viewportTop() {
-    return Math.max(0, toolbar.getBoundingClientRect().bottom);
-  }
-
   function room(session: FlowSession, direction: Direction) {
     return (
       session.mounted.length < limit ||
-      !visible(edge(session, direction > 0 ? -1 : 1), viewportTop())
+      !visible(
+        edge(session, direction > 0 ? -1 : 1),
+        readingViewport(container, toolbar),
+      )
     );
   }
 
@@ -121,7 +130,8 @@ export function createReadingFlow(
     const last = edge(session, 1);
     const leading = first.element.getBoundingClientRect();
     const trailing = last.element.getBoundingClientRect();
-    const viewport = window.innerHeight - viewportTop();
+    const { top, bottom } = readingViewport(container, toolbar);
+    const viewport = bottom - top;
     // At the limit, a window of short passages needs space for an end to leave the viewport.
     const before =
       first.index > 0
@@ -156,14 +166,16 @@ export function createReadingFlow(
   ) {
     if (anchor && offset !== undefined) {
       const difference = anchor.element.getBoundingClientRect().top - offset;
-      if (difference) window.scrollBy({ top: difference, behavior: "instant" });
+      if (difference) scrollReadingBy(container, difference);
     }
-    lastOffset = window.scrollY;
+    lastOffset = readingScrollOffset(container);
   }
 
   function preserveLocation(session: FlowSession, change: () => void) {
-    const top = viewportTop();
-    const anchor = session.mounted.find((candidate) => visible(candidate, top));
+    const viewport = readingViewport(container, toolbar);
+    const anchor = session.mounted.find((candidate) =>
+      visible(candidate, viewport),
+    );
     const offset = anchor?.element.getBoundingClientRect().top;
     change();
     keepLocation(anchor, offset);
@@ -293,18 +305,21 @@ export function createReadingFlow(
   function needsNeighbor(session: FlowSession, direction: Direction) {
     const element = edge(session, direction).element;
     const bounds = element.getBoundingClientRect();
+    const { top, bottom } = readingViewport(container, toolbar);
     if (direction < 0)
-      return bounds.width > 0 && viewportTop() - bounds.top <= loadDistance;
+      return bounds.width > 0 && top - bounds.top <= loadDistance;
     return (
-      (bounds.width > 0 &&
-        bounds.bottom <= window.innerHeight + loadDistance) ||
+      (bounds.width > 0 && bounds.bottom <= bottom + loadDistance) ||
       element.dataset.legacyOpening === "true" ||
       headingOnly(element)
     );
   }
 
   function publishPassage(session: FlowSession) {
-    const passage = visiblePassage(session, viewportTop());
+    const passage = visiblePassage(
+      session,
+      readingViewport(container, toolbar),
+    );
     if (passage && passage.id !== session.lastVisible) {
       session.lastVisible = passage.id;
       onVisible(passage.id);
@@ -313,7 +328,7 @@ export function createReadingFlow(
 
   function scrolled() {
     frame = undefined;
-    const offset = window.scrollY;
+    const offset = readingScrollOffset(container);
     const delta = offset - lastOffset;
     lastOffset = offset;
     const direction = delta ? (delta > 0 ? 1 : -1) : intended;
@@ -345,7 +360,7 @@ export function createReadingFlow(
   }
 
   const options = { passive: true, signal: listeners.signal };
-  window.addEventListener("scroll", queueFrame, options);
+  listenReadingScroll(container, queueFrame, listeners.signal);
   window.addEventListener(
     "wheel",
     (event) => {
@@ -374,16 +389,14 @@ export function createReadingFlow(
     },
     options,
   );
-  window.addEventListener(
-    "resize",
-    () => {
-      const session = current;
-      if (!session?.ready) return;
-      preserveLocation(session, () => updateRunways(session));
-      recordIntent(1);
-    },
-    options,
-  );
+  function reflow() {
+    const session = current;
+    if (!session?.ready) return;
+    preserveLocation(session, () => updateRunways(session));
+    recordIntent(1);
+  }
+
+  window.addEventListener("resize", reflow, options);
 
   function dispose() {
     listeners.abort();
@@ -394,7 +407,7 @@ export function createReadingFlow(
     const session = current;
     if (!session?.ready) return false;
     const before = edge(session, direction);
-    lastOffset = window.scrollY;
+    lastOffset = readingScrollOffset(container);
     await fillAfterMovement(session, direction);
     return current === session && before !== edge(session, direction);
   }
@@ -421,6 +434,7 @@ export function createReadingFlow(
     dispose,
     get,
     recordPosition,
+    reflow,
     fillRestoredViewport,
     includeFollowing,
     hasExplicitPosition: () => current?.explicitPosition === true,

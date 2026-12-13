@@ -67,6 +67,10 @@ function makeControls() {
   };
   const skim = document.createElement("button");
   skim.setAttribute("aria-pressed", "false");
+  const passageHistory = {
+    back: document.createElement("button"),
+    forward: document.createElement("button"),
+  };
   search.panel.append(
     document.createElement("summary"),
     search.field,
@@ -76,7 +80,13 @@ function makeControls() {
     search.next,
     search.close,
   );
-  progress.toolbar.append(bookmarks.panel, search.panel, skim);
+  progress.toolbar.append(
+    bookmarks.panel,
+    search.panel,
+    skim,
+    passageHistory.back,
+    passageHistory.forward,
+  );
   outlinePanel.append(outline);
   panel.append(
     heading,
@@ -109,6 +119,7 @@ function makeControls() {
     bookmarks,
     search,
     skim,
+    history: passageHistory,
   };
 }
 
@@ -327,6 +338,179 @@ describe("lecteur local", () => {
     await vi.waitFor(() =>
       expect(document.activeElement?.textContent).toBe("Note"),
     );
+  });
+
+  it("retrouve les deux directions de navigation dans l’onglet du livre", async () => {
+    stubBlobUrls();
+    const first = await saveEdition(sample());
+    const { entry: second } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.showTab(first);
+    expect(controls.history.back.disabled).toBe(true);
+
+    controls.contents
+      .querySelector<HTMLAnchorElement>("[data-target-anchor=note]")!
+      .click();
+    await vi.waitFor(() => expect(controls.history.back.disabled).toBe(false));
+    const saved = reader.captureTab();
+    await reader.showTab(second);
+    expect(controls.history.back.disabled).toBe(true);
+    await reader.showTab(first, saved);
+
+    controls.history.back.click();
+    await vi.waitFor(() =>
+      expect(reader?.captureTab()?.position.fragmentId).toBe("parent-a"),
+    );
+    expect(controls.returnToReference.hidden).toBe(true);
+    controls.history.forward.click();
+    await vi.waitFor(() =>
+      expect(reader?.captureTab()?.position.fragmentId).toBe("child-a"),
+    );
+    expect(controls.returnToReference.hidden).toBe(false);
+    expect(document.activeElement?.id).toBe("blacture-anchor-note");
+  });
+
+  it("cible le sommaire de comparaison et conserve la reprise principale", async () => {
+    const { book, entry } = await skimFixture();
+    const controls = makeControls();
+    const changed = vi.fn();
+    const primaryPosition = vi.fn();
+    reader = startReader({
+      ...controls,
+      onComparisonReaderChanged: changed,
+      onComparisonPrimaryPosition: primaryPosition,
+    });
+    await reader.open(entry);
+    const first = book.sections[0]!.fragmentIds[0]!;
+    const second = book.sections[1]!.fragmentIds[0]!;
+    const jump = vi.fn();
+    reader.setComparisonOutline({ fragmentId: second, jump });
+    expect(
+      controls.outline.querySelector("[aria-current]")?.textContent,
+    ).toContain("Chapitre feuilleté");
+    controls.outline
+      .querySelector<HTMLButtonElement>("[aria-current]")!
+      .click();
+    expect(jump).toHaveBeenCalledWith(second);
+    expect(reader.comparisonSnapshot()?.position.fragmentId).toBe(first);
+    reader.setComparisonOutline();
+    expect(
+      controls.outline.querySelector("[aria-current]")?.textContent,
+    ).toContain("Chapitre initial");
+
+    const back = vi.fn();
+    reader.setComparisonHistory({
+      canBack: true,
+      canForward: false,
+      back,
+      forward: vi.fn(),
+    });
+    expect(controls.history.forward.disabled).toBe(true);
+    controls.history.back.click();
+    expect(back).toHaveBeenCalledOnce();
+    reader.setComparisonHistory();
+    const source = reader.comparisonSnapshot()!.position;
+    await reader.restoreComparisonPrimary(source);
+    controls.skim.click();
+    expect(controls.skim.getAttribute("aria-pressed")).toBe("true");
+    await reader.adoptComparisonPosition({
+      editionKey: entry.key,
+      fragmentId: second,
+      blockHeight: 0,
+      offsetPx: 0,
+      offsetRatio: 0,
+    });
+    expect(reader.comparisonSnapshot()?.position.fragmentId).toBe(second);
+    expect(controls.skim.getAttribute("aria-pressed")).toBe("false");
+    await vi.waitFor(async () =>
+      expect((await storage.readProgress(entry.key)).last?.fragmentId).toBe(
+        second,
+      ),
+    );
+    expect(primaryPosition).toHaveBeenCalledTimes(2);
+    await reader.showTabLibrary();
+    expect(changed.mock.calls).toEqual([[entry.key], [undefined]]);
+  });
+
+  it("enregistre une seule arrivée quand la recherche est refermée", async () => {
+    const { importMarkdown } = await import("../src/import");
+    const book = await importMarkdown(
+      "# Départ\n\nSans correspondance.\n\n# Intermédiaire\n\nRepère commun.\n\n# Arrivée\n\nRepère commun.",
+    );
+    const entry = await saveEdition(book);
+    const controls = makeControls();
+    const { panel, field, count, next, close } = controls.search;
+    const rectangles = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getClientRects",
+    );
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [],
+    });
+    try {
+      reader = startReader(controls);
+      await reader.open(entry);
+      panel.open = true;
+      field.value = "Repère commun";
+      field.dispatchEvent(new Event("input"));
+      await vi.waitFor(() =>
+        expect(reader?.captureTab()?.position.fragmentId).toBe(
+          book.sections[1]!.fragmentIds[0],
+        ),
+      );
+      expect(count.textContent).toBe("1/2");
+      next.click();
+      await vi.waitFor(() =>
+        expect(reader?.captureTab()?.position.fragmentId).toBe(
+          book.sections[2]!.fragmentIds[0],
+        ),
+      );
+      expect(controls.history.back.disabled).toBe(true);
+      close.click();
+      await vi.waitFor(() =>
+        expect(controls.history.back.disabled).toBe(false),
+      );
+      controls.history.back.click();
+      await vi.waitFor(() =>
+        expect(reader?.captureTab()?.position.fragmentId).toBe(
+          book.sections[0]!.fragmentIds[0],
+        ),
+      );
+      expect(controls.history.back.disabled).toBe(true);
+    } finally {
+      if (rectangles)
+        Object.defineProperty(Range.prototype, "getClientRects", rectangles);
+      else Reflect.deleteProperty(Range.prototype, "getClientRects");
+    }
+  });
+
+  it("conserve la position d’onglet principale lorsque seule la consultation est visible", async () => {
+    const { entry } = await skimFixture();
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    let hidden = false;
+    const bounds = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this === controls.progress.toolbar)
+          return new DOMRect(0, 0, 800, 48);
+        if (!hidden && this.matches("[data-reader-fragment], [data-block-id]"))
+          return new DOMRect(0, -52, 400, 400);
+        return new DOMRect();
+      });
+    try {
+      const position = reader.comparisonSnapshot()!.position;
+      expect(position.offsetPx).toBe(100);
+      controls.contents.dataset.readerScrollPane = "";
+      controls.contents.dataset.readerScrollInactive = "";
+      hidden = true;
+      expect(reader.captureTab()?.position).toEqual(position);
+    } finally {
+      bounds.mockRestore();
+    }
   });
 
   it("charge le passage voisin si le retour dans un onglet atteint la fin du contenu monté", async () => {

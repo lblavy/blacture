@@ -22,6 +22,12 @@ import {
   restoreBookmarkRange,
 } from "./bookmark-selection";
 import { openContainingDetails } from "./references";
+import {
+  listenReadingScroll,
+  readingScrollOffset,
+  readingViewport,
+  scrollReadingBy,
+} from "./viewport";
 
 export interface BookmarkAnnotationControls {
   tools: HTMLElement;
@@ -42,7 +48,11 @@ interface AnnotationReader {
 
 const visited = "reader-bookmark-visited";
 
-function scrollToRange(range: Range, header: HTMLElement) {
+function scrollToRange(
+  range: Range,
+  contents: HTMLElement,
+  header: HTMLElement,
+) {
   openContainingDetails(range.startContainer);
   openContainingDetails(range.endContainer);
   const rect = range.getClientRects()[0];
@@ -53,9 +63,8 @@ function scrollToRange(range: Range, header: HTMLElement) {
     if (rect.left < bounds.left || rect.right > bounds.right)
       table.scrollLeft += rect.left - bounds.left;
   }
-  const center =
-    (header.getBoundingClientRect().bottom + window.innerHeight) / 2;
-  window.scrollBy({ top: rect.top - center, behavior: "instant" });
+  const { top, bottom } = readingViewport(contents, header);
+  scrollReadingBy(contents, rect.top - (top + bottom) / 2);
   return true;
 }
 
@@ -194,15 +203,18 @@ export function mountBookmarkAnnotations(
 
   function reveal(selection: BookmarkSelection) {
     const range = restoreBookmarkRange(contents, selection);
-    if (!range || !scrollToRange(range, header)) return false;
+    if (!range || !scrollToRange(range, contents, header)) return false;
     paintHighlight(visited, [range], 2);
     revealed = selection;
-    revealScroll = window.scrollY;
+    revealScroll = readingScrollOffset(contents);
     return true;
   }
 
   function clearVisitedAfterScroll() {
-    if (revealed && Math.abs(revealScroll - window.scrollY) > 8) {
+    if (
+      revealed &&
+      Math.abs(revealScroll - readingScrollOffset(contents)) > 8
+    ) {
       revealed = undefined;
       paintHighlight(visited, []);
     }
@@ -225,8 +237,14 @@ export function mountBookmarkAnnotations(
 
   document.addEventListener("selectionchange", selectionChanged, options);
   document.addEventListener("pointerup", releaseAction, options);
-  window.addEventListener("scroll", clearVisitedAfterScroll, options);
-  window.addEventListener("scroll", scheduleToolbarPosition, options);
+  listenReadingScroll(
+    contents,
+    () => {
+      clearVisitedAfterScroll();
+      scheduleToolbarPosition();
+    },
+    listeners.signal,
+  );
   window.addEventListener("resize", scheduleToolbarPosition, options);
   window.visualViewport?.addEventListener(
     "scroll",

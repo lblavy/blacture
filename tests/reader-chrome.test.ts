@@ -50,6 +50,27 @@ it("place le sommaire replié dans la barre en largeur étroite", () => {
   expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
 });
 
+it("garde une commande de sommaire dans le bandeau en largeur large", () => {
+  const ui = controls();
+  const toggle = document.createElement("button");
+  ui.toolbar.prepend(toggle);
+  const viewport = new Viewport(true);
+  mountReaderChrome({ ...ui, outlineToggle: toggle }, viewport);
+  expect(toggle.hidden).toBe(false);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  toggle.click();
+  expect(ui.outline.open).toBe(false);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  toggle.click();
+  toggle.focus();
+  viewport.resize(false);
+  expect(toggle.hidden).toBe(true);
+  expect(ui.toolbar.contains(ui.outline)).toBe(true);
+  expect(document.activeElement).toBe(ui.outline.querySelector("summary"));
+  viewport.resize(true);
+  expect(document.activeElement).toBe(toggle);
+});
+
 it("rend le focus au sommaire quand le séparateur disparaît en vue étroite", () => {
   const ui = controls();
   const viewport = new Viewport(true);

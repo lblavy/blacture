@@ -1,6 +1,7 @@
 import type { BookmarkTarget } from "../domain/bookmarks";
 import type { ReadingIndex } from "../domain/progress";
 import { readingCandidate } from "./reading-observer";
+import { readingViewport, type ReadingViewport } from "./viewport";
 
 interface CandidateBlock {
   id: string;
@@ -12,13 +13,13 @@ interface CandidateBlock {
 function blocksNearViewport(
   contents: HTMLElement,
   index: ReadingIndex,
-  top: number,
+  { top, bottom }: ReadingViewport,
 ) {
   return Array.from(contents.children).flatMap((fragment): CandidateBlock[] => {
     const fragmentId = fragment.getAttribute("data-reader-fragment");
     if (!fragmentId || !Object.hasOwn(index.fragments, fragmentId)) return [];
     const bounds = fragment.getBoundingClientRect();
-    if (bounds.bottom <= top || bounds.top >= window.innerHeight) return [];
+    if (bounds.bottom <= top || bounds.top >= bottom) return [];
     const ids = new Set(index.fragments[fragmentId]?.map(({ id }) => id));
     return [
       ...fragment.querySelectorAll<HTMLElement>("[data-block-id]"),
@@ -54,14 +55,8 @@ export function visibleBookmarkTarget(
   editionId: string,
   sectionOf: (fragmentId: string) => { id: string; title: string } | undefined,
 ): BookmarkTarget | undefined {
-  const top = Math.max(0, toolbar.getBoundingClientRect().bottom);
-  const blocks = blocksNearViewport(contents, index, top);
-  const viewport = {
-    top,
-    left: 0,
-    bottom: window.innerHeight,
-    right: window.innerWidth,
-  };
+  const viewport = readingViewport(contents, toolbar);
+  const blocks = blocksNearViewport(contents, index, viewport);
   // When two blocks are equally close to the reading area, prefer the active passage.
   const candidates = blocks.sort(
     (first, second) =>
