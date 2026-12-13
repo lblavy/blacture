@@ -28,6 +28,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B48 | Sauvegarde et restauration de toute la bibliothèque | Terminé | L | Élevée | Élevé | Archive réelle restaurée en isolation, ordre des paramètres ajusté en 0.8.9 |
 | B22 | Apparence et identité visuelle | Terminé | M | Moyenne | Moyen | Rendu 0.8.7 validé, nouvelle icône confirmée sur Android |
 | B18 | Import EPUB | Terminé | M | Moyenne | Moyen | EPUB 2 et 3 à texte adaptable, 0.8.0 validée à l’usage |
 | B47 | Import MOBI | Terminé | M | Moyenne | Moyen | MOBI classique, 0.8.0 validée à l’usage |
@@ -69,6 +70,20 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 Consigner un correctif dans le ticket qui couvre son comportement, avec sa vérification. Créer une fiche dédiée lorsque le changement a des critères d’acceptation ou une validation propres.
 
 Évaluer l'effort relatif, la complexité technique et l'incertitude/risque des tâches significatives. L'effort suit l'échelle XS (trivial et localisé), S (simple, solution connue), M (plusieurs composants ou tests significatifs), L (intégrations ou investigations importantes), XL (à décomposer). Utiliser faible, moyen ou élevé pour les deux autres dimensions. Affiner les estimations à mesure que les preuves arrivent. Consigner les durées réellement mesurées lorsqu'elles éclairent une décision.
+
+## B48 — Sauvegarde et restauration de toute la bibliothèque (F14)
+
+**Statut** Terminé le 13 décembre 2026 avec l’accord du propriétaire.
+
+- Exporter depuis **Paramètres** un seul fichier comprenant les ouvrages présents sur l’appareil, leurs images, leurs dossiers, la progression, les positions de lecture, la dernière consultation et les signets enrichis.
+- Restaurer via **Importer**, y compris hors ligne. Vérifier tout le fichier avant de publier le premier ouvrage. Sur une bibliothèque existante, ajouter les ouvrages absents, fusionner le suivi compatible et préserver les données de lecture et les classements locaux en conflit. Demander une décision pour une édition différente du même ouvrage.
+- Vérifier la restauration d’une bibliothèque vide, la coexistence avec du suivi plus récent, la réimportation, un fichier endommagé et une édition en conflit. Regrouper l’essai sur Android avec le contrôle du fichier exporté et du sélecteur système.
+
+**Contrôles de la 0.8.8.** Build de distribution, typage, ESLint, Prettier et 937 tests Vitest réussis. Couverture de 92,86 % des lignes et de 85,63 % des branches. La duplication TypeScript est de 0,06 % des lignes. Les 20 scénarios Chrome ciblés passent sur le ZIP extrait, dont l’export et la restauration hors ligne à 360 et 1 120 px. Les tests de stockage couvrent la priorité des déplacements reçus après une restauration et la préservation des remises à zéro. Les revues indépendantes, le contrôle du panneau Drive avec Google simulé et Gitleaks réussissent. Les 31 fichiers de `work/release-0.8.8/blacture-0.8.8.zip` sont vérifiés par SHA-256.
+
+**Clôture du 13 décembre 2026.** Le propriétaire a exporté sa bibliothèque. Les contrôles d’intégrité et la restauration de cette archive dans une bibliothèque vide en mémoire ont réussi. L’essai de restauration de la bibliothèque existante sur Android réel n’a pas été effectué. Avec l’accord du propriétaire, le ticket est clôturé après le déplacement du panneau **Sauvegarde** sous **Apparence** et **Google Drive** dans la 0.8.9.
+
+**Contrôles de la 0.8.9.** Build de distribution, typage et formatage ciblé réussis. L’ordre des trois panneaux et la restauration complète hors ligne passent sur Chrome à 360 et 1 120 px. Les 31 fichiers de `work/release-0.8.9/blacture-0.8.9.zip` sont vérifiés par SHA-256 et passent Gitleaks.
 
 ## B15 — Progression du contenu parcouru (F06–F09)
 

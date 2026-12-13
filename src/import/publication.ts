@@ -9,7 +9,10 @@ import type {
   restoreBookBackup,
   saveEdition,
 } from "../storage";
-import { BackupDifferentEditionError } from "../storage";
+import {
+  BackupAlreadyPresentError,
+  BackupDifferentEditionError,
+} from "../storage";
 import {
   exactEdition,
   independentCopy,
@@ -41,11 +44,13 @@ export interface PublicationOutcome {
   replaced?: { from: string; to: string };
   open?: CatalogEntry;
   changed?: boolean;
+  workId?: string;
 }
 
 interface PublicationControls {
   choose: (candidates: readonly CatalogEntry[]) => Promise<EditionChoice>;
   writing: () => void;
+  libraryArchive?: boolean;
 }
 
 function replacementMessage({
@@ -84,7 +89,11 @@ async function mergeExisting(
       archive,
       signal,
     );
-    return { message: mergeMessage(changed), changed };
+    return {
+      message: mergeMessage(changed),
+      changed,
+      workId: archive.book.workId,
+    };
   } catch (error) {
     if (!(error instanceof BackupDifferentEditionError)) throw error;
     return undefined;
@@ -102,20 +111,55 @@ async function add(
   services: PublicationServices,
   signal: AbortSignal,
 ): Promise<PublicationOutcome> {
-  await writeExplicitImport(
+  const { workId, changed } = await writeExplicitImport(
     book,
-    (candidate): Promise<unknown> =>
-      archive
-        ? services.restoreBookBackup({ ...archive, book: candidate }, signal)
-        : services.saveEdition(candidate, signal),
+    async (candidate) => {
+      const { workId } = candidate;
+      if (!archive) {
+        await services.saveEdition(candidate, signal);
+        return { workId, changed: true };
+      }
+      const changed = await restoreExplicitBook(
+        { ...archive, book: candidate },
+        services,
+        signal,
+      );
+      return { workId, changed };
+    },
     signal,
   );
   return {
     message: archive
-      ? `Ouvrage « ${book.title} » restauré.`
+      ? restoredBookMessage(book.title, changed)
       : importCompleteMessage,
-    changed: true,
+    changed,
+    workId,
   };
+}
+
+function restoredBookMessage(title: string, changed: boolean) {
+  return changed ? `Ouvrage « ${title} » restauré.` : mergeMessage(changed);
+}
+
+async function restoreExplicitBook(
+  snapshot: BookBackupSnapshot,
+  services: PublicationServices,
+  signal: AbortSignal,
+) {
+  try {
+    await services.restoreBookBackup(snapshot, signal);
+    return true;
+  } catch (error) {
+    if (!(error instanceof BackupAlreadyPresentError)) throw error;
+    const existing = exactEdition(
+      await services.listBooks(),
+      snapshot.book,
+      true,
+    );
+    if (!existing) throw error;
+    return (await services.mergeBookBackup(existing.key, snapshot, signal))
+      .changed;
+  }
 }
 
 function continueImport(
@@ -141,6 +185,7 @@ async function replace(
   const publication = archive
     ? await services.replaceWithBookBackup(key, archive, signal)
     : await services.replaceEdition(key, book, signal);
+  const workId = archive ? (JSON.parse(key) as [string, string])[0] : undefined;
   if (
     "backupMerged" in publication &&
     typeof publication.backupMerged === "boolean"
@@ -148,11 +193,13 @@ async function replace(
     return {
       message: mergeMessage(publication.backupMerged),
       changed: publication.backupMerged,
+      ...(workId ? { workId } : {}),
     };
   return {
     message: replacementMessage(publication),
     replaced: { from: key, to: publication.key },
     changed: publication.replaced,
+    ...(workId ? { workId } : {}),
   };
 }
 
@@ -177,7 +224,9 @@ export async function publishImport(
     const merged = await mergeExisting(exact, archive, services, signal);
     if (merged) return merged;
   }
-  const candidates = exact ? [exact] : likelyEditions(entries, book);
+  const candidates = exact
+    ? [exact]
+    : likelyEditions(entries, book, controls.libraryArchive);
   if (candidates.length > 0) {
     const choice = await controls.choose(candidates);
     signal.throwIfAborted();

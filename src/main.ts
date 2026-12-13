@@ -76,6 +76,7 @@ notifications.watchErrors([
   [element("reader-progress-error"), "Progression de lecture"],
   [element("reader-bookmark-status"), "Signets"],
   [element("book-backup-status"), "Gestion de l’ouvrage"],
+  [element("library-backup-status"), "Sauvegarde de la bibliothèque"],
 ]);
 
 const persistence = import.meta.env.PROD
@@ -113,6 +114,12 @@ const backup = mountBackupPanel(
     announceLibraryChange();
   },
   () => catalog.refreshControls(),
+  {
+    status: element("library-backup-status"),
+    cancel: element<HTMLButtonElement>("library-backup-cancel"),
+    button: element<HTMLButtonElement>("library-backup-export"),
+    settleReading: () => reader.settleReading(),
+  },
 );
 let driveLoading:
   Promise<ReturnType<typeof startDriveController> | undefined> | undefined;
@@ -138,6 +145,7 @@ const catalog = startImportScreen(
     open: (entry) => tabs?.open(entry) ?? reader.open(entry),
     setBookMode: (entry, mode) => reader.setBookMode(entry, mode),
     backup,
+    busyChanged: backup.setImportBusy,
     imported: announceLibraryChange,
     organized: () => {
       refreshLibraryViews();

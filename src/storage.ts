@@ -1,3 +1,4 @@
+import type { LibraryBackupMetadata } from "./backup/library-archive";
 import { restoreBookmarkRange } from "./bookmark-range";
 import {
   bookmarkAnnotationChanged,
@@ -32,8 +33,12 @@ import {
 } from "./domain/library-state";
 import {
   folderEventFor,
+  folderPath,
+  isFolderEvent,
+  maxFolderDepth,
   mergeFolderEvents,
   projectLibraryFolders,
+  type LibraryFolder,
   type FolderEvent,
   type FolderIntent,
   type LibraryFolders,
@@ -416,6 +421,193 @@ export function readLibraryFolders(): Promise<LibraryFolders> {
   });
 }
 
+export function readLibraryBackupMetadata(
+  signal?: AbortSignal,
+): Promise<LibraryBackupMetadata> {
+  return transact(
+    ["preferences", "catalog"],
+    "readonly",
+    (tx, capture) => {
+      const folders = libraryFoldersRequest(tx);
+      const library = libraryChangeRequest(tx);
+      const books = tx.objectStore("catalog").getAllKeys() as IDBRequest<
+        string[]
+      >;
+      books.onsuccess = () => {
+        const shelf = folders.result?.projection ?? projectLibraryFolders([]);
+        const records = readLibraryState(library).records;
+        const active = activeBackupWorks(books.result, records, shelf);
+        capture({
+          capturedAt: Date.now(),
+          folders: [...shelf.folders.values()],
+          placements: [...shelf.placements].flatMap(([workId, folderId]) =>
+            active.has(workId) ? [{ workId, folderId }] : [],
+          ),
+          visits: records.flatMap((record) =>
+            record.kind === "visit" && active.has(record.workId)
+              ? [{ workId: record.workId, at: record.at }]
+              : [],
+          ),
+        });
+      };
+    },
+    signal,
+  );
+}
+
+function activeBackupWorks(
+  keys: readonly string[],
+  records: readonly LibraryChange[],
+  shelf: LibraryFolders,
+) {
+  const active = new Set(keys.map(workIdentity));
+  for (const record of records)
+    if (record.kind === "delete") active.delete(record.workId);
+  for (const workId of shelf.hidden) active.delete(workId);
+  return active;
+}
+
+export async function restoreLibraryBackupMetadata(
+  metadata: LibraryBackupMetadata,
+  restoredWorks: ReadonlyMap<string, string>,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted();
+  const restoreId = await sha256(
+    new TextEncoder().encode(
+      JSON.stringify([
+        metadata.capturedAt,
+        metadata.folders,
+        metadata.placements,
+        [...restoredWorks],
+      ]),
+    ),
+  );
+  return transact(
+    ["preferences", "catalog"],
+    "readwrite",
+    (tx, _capture, fail) => {
+      const folders = libraryFoldersRequest(tx);
+      const library = libraryChangeRequest(tx);
+      const books = tx.objectStore("catalog").getAllKeys() as IDBRequest<
+        string[]
+      >;
+      books.onsuccess = () => {
+        try {
+          const shelf = folders.result ?? emptyFolderStorage();
+          const state = readLibraryState(library);
+          const active = activeBackupWorks(
+            books.result,
+            state.records,
+            shelf.projection,
+          );
+          const restored = new Map(
+            [...restoredWorks].filter(([, workId]) => active.has(workId)),
+          );
+          restoreBackupFolders(tx, metadata, shelf, restored, restoreId);
+          restoreBackupVisits(tx, metadata.visits, state, restored);
+        } catch (error) {
+          fail(error);
+        }
+      };
+    },
+    signal,
+  );
+}
+
+function restoreBackupFolders(
+  tx: IDBTransaction,
+  metadata: LibraryBackupMetadata,
+  shelf: FolderStorage,
+  restored: ReadonlyMap<string, string>,
+  restoreId: string,
+) {
+  const folders = new Map(shelf.projection.folders);
+  const placements = new Set(shelf.projection.placements.keys());
+  const archived = new Map(
+    metadata.folders.map((folder, index) => [folder.id, { folder, index }]),
+  );
+  const added: FolderEvent[] = [];
+  const known = new Set(shelf.events.map(({ id }) => id));
+
+  function add(
+    event:
+      | Omit<Extract<FolderEvent, { kind: "folder" }>, "id" | "at">
+      | Omit<Extract<FolderEvent, { kind: "place" }>, "id" | "at">,
+    index: number,
+  ) {
+    // At the same timestamp, an ordinary UUID sorts after the recovery event.
+    // Include the path because two profiles can already know different moves.
+    const pathId = fingerprint(JSON.stringify(event));
+    const id = `-backup-${restoreId}-${event.kind}-${String(index).padStart(5, "0")}-${pathId}`;
+    if (known.has(id)) return;
+    const stamped = { ...event, id, at: metadata.capturedAt };
+    if (!isFolderEvent(stamped))
+      throw new Error("Un dossier de la sauvegarde ne peut pas être restauré.");
+    added.push(stamped);
+  }
+
+  function ensureFolder(folder: LibraryFolder, index: number) {
+    if (folders.has(folder.id)) return;
+    const parent =
+      folder.parent === null ? undefined : archived.get(folder.parent);
+    if (parent) ensureFolder(parent.folder, parent.index);
+    // A folder already on this device can have moved into a deeper branch.
+    const path = folderPath(folders, folder.parent)
+      .slice(0, maxFolderDepth - 1)
+      .map(({ id, name }) => ({ id, name }));
+    add(
+      { kind: "folder", path: [...path, { id: folder.id, name: folder.name }] },
+      index,
+    );
+    folders.set(folder.id, { ...folder, parent: path.at(-1)?.id ?? null });
+  }
+
+  for (const [index, folder] of metadata.folders.entries())
+    ensureFolder(folder, index);
+  for (const [index, { workId, folderId }] of metadata.placements.entries()) {
+    const destination = restored.get(workId);
+    if (!destination || placements.has(destination)) continue;
+    const path = folderPath(folders, folderId).map(({ id, name }) => ({
+      id,
+      name,
+    }));
+    add({ kind: "place", workId: destination, path }, index);
+    placements.add(destination);
+  }
+  if (!added.length) return;
+  const events = mergeFolderEvents(shelf.events, added);
+  tx.objectStore("preferences").put(
+    {
+      ...shelf,
+      events,
+      pending: [...shelf.pending, ...added.map(({ id }) => id)],
+      projection: projectLibraryFolders(events),
+    } satisfies FolderStorage,
+    libraryFoldersPreference,
+  );
+}
+
+function restoreBackupVisits(
+  tx: IDBTransaction,
+  visits: LibraryBackupMetadata["visits"],
+  state: LibraryState,
+  restored: ReadonlyMap<string, string>,
+) {
+  const incoming = visits.flatMap(({ workId, at }): LibraryChange[] => {
+    const destination = restored.get(workId);
+    return destination ? [{ kind: "visit", workId: destination, at }] : [];
+  });
+  const prior = new Set(state.records);
+  const records = mergeLibraryChanges(state.records, incoming);
+  const added = records.filter((record) => !prior.has(record));
+  if (added.length)
+    writeLibraryState(tx, {
+      records,
+      pending: mergeLibraryChanges(state.pending, added),
+    });
+}
+
 export async function readFolderSync(
   signal?: AbortSignal,
 ): Promise<FolderStorage> {
@@ -545,7 +737,7 @@ function editionRange(key: string) {
   return IDBKeyRange.bound([key], [key, []], false, true);
 }
 
-function matchesBook(
+export function matchesBook(
   entry: CatalogEntry,
   book: ImportedBook,
   matchWork = false,
@@ -1704,6 +1896,10 @@ function verifyReadingProjection(
     throw new Error(
       "Le journal de la sauvegarde ne correspond pas à sa progression.",
     );
+}
+
+export function validateBookBackup(snapshot: BookBackupSnapshot): void {
+  verifyReadingProjection(indexFromBook(snapshot.book), snapshot);
 }
 
 export function mergeBookBackup(

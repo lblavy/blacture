@@ -110,6 +110,50 @@ it("keeps a local reset when importing older eventless reading evidence", async 
   );
 });
 
+it.each(["merge", "replace"] as const)(
+  "keeps a reset branch in automatic mode when %s restores legacy corrections",
+  async (operation) => {
+    const markdown = text.replace(
+      "# Rivage",
+      "## Canal\n\nUne écluse.\n\n# Rivage",
+    );
+    const { book, index, first, second } = await fixture(markdown);
+    const { key } = await saveEdition(book);
+    const resetId = "1c072606-eb9e-4e50-8f05-d83787f5841d";
+    await updateProgress(key, (state) => ({
+      state: resetReading(index, state, first.id, resetId),
+      events: [{ kind: "reset", scopeId: first.id, resetId }],
+    }));
+    const incoming = await fixture(
+      operation === "replace"
+        ? `${markdown}\n\n# Estuaire\n\nUn paysage.`
+        : markdown,
+    );
+    const independent = incoming.book.sections.find(
+      ({ title }) => title === "Rivage",
+    )!;
+    const snapshot: BookBackupSnapshot = {
+      ...incoming.snapshot,
+      progress: {
+        observations: {},
+        modes: { [second.id]: "read", [independent.id]: "read" },
+      },
+    };
+    const target =
+      operation === "replace"
+        ? (await replaceWithBookBackup(key, snapshot)).key
+        : key;
+    if (operation === "merge") await mergeBookBackup(key, snapshot);
+
+    const progress = await readProgress(target);
+    expect(progress.resets).toEqual({ [first.id]: resetId });
+    expect(progress.modes).toEqual({
+      [first.id]: "auto",
+      [independent.id]: "read",
+    });
+  },
+);
+
 it("rejects a restored reset that has no matching event in the backup", async () => {
   const { first, snapshot } = await fixture();
   await expect(

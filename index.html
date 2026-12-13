@@ -554,6 +554,22 @@
               </button>
             </div>
           </details>
+          <details class="storage-settings">
+            <summary>Sauvegarde</summary>
+            <p>
+              Enregistrez une copie de votre bibliothèque. Pour la restaurer,
+              ouvrez le fichier avec <strong>Importer</strong>.
+            </p>
+            <div class="actions">
+              <button type="button" id="library-backup-export">
+                Exporter la bibliothèque
+              </button>
+              <button type="button" id="library-backup-cancel" hidden>
+                Annuler
+              </button>
+            </div>
+            <p id="library-backup-status" role="status"></p>
+          </details>
         </div>
         <p id="persistence-status" role="status"></p>
         <p id="app-version">Version __BLACTURE_VERSION__</p>

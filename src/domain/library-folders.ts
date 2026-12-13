@@ -41,7 +41,7 @@ export interface LibraryFolders {
 }
 
 export const maxFolderName = 120;
-const maxFolderDepth = 32;
+export const maxFolderDepth = 32;
 
 export function folderPath(
   folders: ReadonlyMap<string, LibraryFolder>,

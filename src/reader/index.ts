@@ -915,6 +915,14 @@ export function startReader(
     showTabLibrary: () => navigate(),
     refreshAfterSync,
     setBookMode: progress.setBookMode,
+    async settleReading() {
+      await rendering;
+      await Promise.all([
+        progress.settled(),
+        bookmarks.settled(),
+        annotations?.settled(),
+      ]);
+    },
     preservePositionForReload() {
       const hash = location.hash;
       const route = parseReaderRoute(hash);

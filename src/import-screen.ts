@@ -49,6 +49,7 @@ interface LibraryActions {
   open: (entry: CatalogEntry) => Promise<void>;
   setBookMode: (entry: CatalogEntry, mode: ReadingMode) => Promise<void>;
   changed?: (hasBooks: boolean) => void;
+  busyChanged?: (busy: boolean) => void;
   imported?: () => void;
   organized?: () => void;
   backup?: {
@@ -76,6 +77,10 @@ const importServices = {
   restoreBookBackup,
   mergeBookBackup,
   replaceWithBookBackup,
+  async isLibraryArchive(file: File, signal: AbortSignal) {
+    const { isLibraryArchive } = await import("./backup/library-archive");
+    return isLibraryArchive(file, signal);
+  },
   async decodeArchive(file: File, signal: AbortSignal) {
     const { decodeBookArchive } = await import("./backup/book-archive");
     return decodeBookArchive(file, signal);
@@ -94,8 +99,15 @@ function showDiagnostics(target: HTMLElement, messages: readonly string[]) {
 
 function importErrorMessage(error: unknown) {
   if (error instanceof DOMException && error.name === "QuotaExceededError")
-    return "Espace de stockage insuffisant pour importer cet ouvrage.";
+    return "Espace de stockage insuffisant pour terminer l’import.";
   return error instanceof Error ? error.message : "Import impossible.";
+}
+
+function libraryBackupMessage(restored: number, skipped: number) {
+  const books = restored === 1 ? "ouvrage" : "ouvrages";
+  const ignored = skipped === 1 ? "ignoré" : "ignorés";
+  const summary = `Bibliothèque restaurée · ${restored} ${books}`;
+  return skipped ? `${summary} · ${skipped} ${ignored}.` : `${summary}.`;
 }
 
 function importOutcomeMessage(
@@ -458,6 +470,7 @@ export function startImportScreen(
 
   function updateControls() {
     const busy = Boolean(active);
+    actions.busyChanged?.(busy || updating || Boolean(progressChange));
     submit.disabled = importUnavailable();
     file.disabled = submit.disabled;
     for (const surface of bookSurfaces) {
@@ -518,6 +531,13 @@ export function startImportScreen(
   }
 
   async function persistFile(source: File, signal: AbortSignal) {
+    if (
+      backupExtension.test(source.name) &&
+      (await services.isLibraryArchive(source, signal))
+    ) {
+      await persistLibraryFile(source, signal);
+      return;
+    }
     const start = performance.now();
     const format = publicationFormat(source.name);
     const { candidate, importFeedback } = await readImport(source, signal);
@@ -558,6 +578,67 @@ export function startImportScreen(
       format !== undefined && format !== "Markdown",
     );
     performance.measure("import-total", { start });
+  }
+
+  async function persistLibraryFile(source: File, signal: AbortSignal) {
+    showProgress("Vérification de la sauvegarde de la bibliothèque…");
+    const { restoreLibraryBackup } = await import("./backup/library-backup");
+    let changed = false;
+    const notices: string[] = [];
+    try {
+      const { restored, skipped } = await restoreLibraryBackup(
+        source,
+        {
+          checking(done, total) {
+            showProgress(
+              "Vérification de la sauvegarde de la bibliothèque…",
+              Math.floor((done / total) * 100),
+            );
+          },
+          writing(done, total) {
+            showProgress(
+              "Restauration de la bibliothèque…",
+              Math.floor((done / total) * 100),
+            );
+          },
+          choose(book, candidates) {
+            if (updating) return Promise.resolve({ kind: "cancel" });
+            progressDisplay.hidden = true;
+            return chooseEdition(
+              choiceDialog,
+              book,
+              candidates,
+              signal,
+              "Ignorer cet ouvrage",
+            );
+          },
+          changed() {
+            changed = true;
+          },
+          replaced(title, message) {
+            notices.push(`« ${title} » — ${message}`);
+          },
+        },
+        signal,
+      );
+      await finishImport(
+        { message: libraryBackupMessage(restored, skipped), changed },
+        notices,
+        false,
+      );
+    } catch (error) {
+      if (!changed) throw error;
+      actions.imported?.();
+      await refreshCatalog().catch(refresh);
+      showDiagnostics(diagnostics, notices);
+      const kept = "Les ouvrages déjà restaurés sont conservés.";
+      if (signal.aborted)
+        setStatusMessage(status, `Restauration interrompue. ${kept}`);
+      else
+        throw new Error(`${importErrorMessage(error)} ${kept}`, {
+          cause: error,
+        });
+    }
   }
 
   async function finishImport(

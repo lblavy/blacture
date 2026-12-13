@@ -1,4 +1,5 @@
 import type { CatalogEntry } from "../storage";
+import { matchesBook } from "../storage";
 import type { ImportedBook } from "./types";
 
 export type EditionChoice =
@@ -41,11 +42,14 @@ export function exactEdition(
 export function likelyEditions(
   entries: readonly CatalogEntry[],
   book: ImportedBook,
+  libraryArchive = false,
 ) {
   const sameWork = entries.filter(
     (entry) => identities(entry)[0] === book.workId,
   );
   if (sameWork.length) return sameWork;
+  if (libraryArchive)
+    return entries.filter((entry) => matchesBook(entry, book, true));
   const title = normalizedTitle(book.title);
   return entries.filter((entry) => normalizedTitle(entry.title) === title);
 }
@@ -70,6 +74,7 @@ export function chooseEdition(
   book: ImportedBook,
   candidates: readonly CatalogEntry[],
   signal: AbortSignal,
+  cancelLabel = "Annuler",
 ) {
   signal.throwIfAborted();
   const select = dialog.querySelector<HTMLSelectElement>(
@@ -80,6 +85,8 @@ export function chooseEdition(
     "#import-choice-previous",
   )!;
   const submit = dialog.querySelector<HTMLButtonElement>('[value="replace"]')!;
+  const cancel = dialog.querySelector<HTMLButtonElement>('[value="cancel"]')!;
+  cancel.textContent = cancelLabel;
   source.textContent = `Ouvrage importé « ${book.title} »`;
   const placeholder = new Option("Choisir un ouvrage", "");
   placeholder.disabled = true;

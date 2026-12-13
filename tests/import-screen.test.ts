@@ -64,6 +64,7 @@ function fixture() {
       .fn()
       .mockResolvedValue({ key: "2", omitted: 1, replaced: true }),
     decodeArchive: vi.fn(),
+    isLibraryArchive: vi.fn().mockResolvedValue(false),
     restoreBookBackup: vi.fn().mockResolvedValue(undefined),
     mergeBookBackup: vi.fn().mockResolvedValue({ changed: true }),
     replaceWithBookBackup: vi.fn(),
