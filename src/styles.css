@@ -76,8 +76,8 @@
   --muted: #6a5a45;
   --subtle: #efe2c9;
   --shelf: #f9f0e1;
-  --tab-idle: #f5ecdd;
-  --tab-active: #e6c98e;
+  --tab-idle: #e6c98e;
+  --tab-idle-line: var(--border);
   --tab-line: #896523;
   --selection: #dce7e1;
   --outline-unread-color: var(--muted);
@@ -106,8 +106,7 @@
   --muted: #d4c3a9;
   --subtle: #3e3528;
   --shelf: #373127;
-  --tab-idle: #372f23;
-  --tab-active: #635039;
+  --tab-idle: #635039;
   --tab-line: #d8b578;
   --selection: #30453b;
   --menu-surface: #25382f;
@@ -220,7 +219,7 @@ body:has(#reader:not([hidden])) {
   flex: 0 0 auto;
   align-items: stretch;
   border: 1px solid var(--border);
-  border-bottom-color: transparent;
+  border-bottom-color: var(--tab-idle-line, transparent);
   border-start-start-radius: var(--tab-radius, 0.5rem);
   border-start-end-radius: var(--tab-radius, 0.5rem);
   background: var(--tab-idle);
@@ -228,7 +227,8 @@ body:has(#reader:not([hidden])) {
 
 .reading-tab:has([aria-current="page"]) {
   border-top: 2px solid var(--tab-line, var(--accent));
-  background: var(--tab-active, var(--paper));
+  border-bottom-color: transparent;
+  background: var(--paper);
   font-weight: 650;
 }
 

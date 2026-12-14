@@ -894,6 +894,8 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 13 décembre 2026.** Le propriétaire valide le rendu de la 0.8.7. Sur Android, le manifeste publié et le fichier de la nouvelle icône étaient accessibles. Chrome indiquait une mise à jour réussie tout en gardant le livre vert dans les informations Android. La comparaison locale des PNG du livre vert et du sage destiné aux masques donne environ 44 % d’écart selon le calcul de Chromium. Ce résultat dépasse le seuil du code Chromium consulté et explique vraisemblablement le maintien de l’ancienne icône sur cette installation. Le propriétaire a vérifié la bibliothèque dans Chrome, retiré la PWA sans effacer les données du site, puis confirmé la présence du sage après réinstallation. La procédure figure dans le guide de distribution. [Comparaison des icônes dans Chromium](https://chromium.googlesource.com/chromium/src/+/main/chrome/android/java/src/org/chromium/chrome/browser/webapps/WebApkUpdateManager.java#703)
 
+**Retouche 0.8.12.** Dans Esprit Mediblation, l’onglet actif reprend le fond du panneau et s’y raccorde. Les autres onglets gardent un fond ocre et un filet inférieur. Un scénario Chrome reproduit l’inversion sur la 0.8.11 et vérifie la bascule entre la bibliothèque et un ouvrage avec les palettes Jour et Nuit sur le ZIP 0.8.12.
+
 ## B23 — Confort de lecture (F04)
 
 **Statut** Terminé. Le propriétaire valide le regroupement de B23 et B27 et demande le 3 décembre 2026 la réalisation de la police, de la largeur et de l’interligne dans le même lot. Effort M, complexité et risque moyens. L’effort dépend surtout de la conservation du passage à l’écran et du contrôle des polices sur les deux plateformes.

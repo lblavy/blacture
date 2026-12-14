@@ -84,6 +84,44 @@ function surfaceColor(locator: Locator) {
   );
 }
 
+test("Chrome relie l’onglet actif au panneau Esprit Mediblation en Jour et en Nuit", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 1100, height: 840 },
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  await page.goto(origin);
+  await importBook(page);
+  const panel = page.locator(".site-header");
+  const library = panel.locator(".reading-tab-library");
+  const book = panel.locator(".reading-tab").filter({ hasText: title });
+
+  for (const palette of ["day", "night"] as const) {
+    const controls = await appearanceSettings(page);
+    await controls.style.selectOption("mediblation");
+    await controls.mode.selectOption(palette);
+    await waitForPalette(page, palette);
+    await closeSettings(page);
+
+    const current = page.locator('.reading-tab:has([aria-current="page"])');
+    const paper = await surfaceColor(panel);
+    const idle = await surfaceColor(library);
+    assert.notEqual(idle, paper);
+    assert.equal(await surfaceColor(current), paper);
+    assert.notEqual(
+      await library.evaluate((tab) => getComputedStyle(tab).borderBottomColor),
+      "rgba(0, 0, 0, 0)",
+    );
+
+    await library.getByRole("button").click();
+    await page.locator("#library").waitFor();
+    assert.equal(await surfaceColor(library), paper);
+    assert.equal(await surfaceColor(book), idle);
+    await book.getByRole("button", { name: title, exact: true }).click();
+    await page.locator("#reader").waitFor();
+  }
+});
+
 function surfaceAlpha(locator: Locator) {
   return locator.evaluate((element) => {
     const canvas = document.createElement("canvas");
@@ -339,6 +377,7 @@ test("Chrome garde le jardin jusqu’en bas et le catalogue sur toute la largeur
   await importBook(page);
   await page.locator("#reading-library-tab").click();
   const library = page.locator("#library");
+  await library.waitFor();
   const sceneBottom = await library.evaluate(
     (element) => element.getBoundingClientRect().bottom,
   );
