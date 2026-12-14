@@ -897,6 +897,8 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Retouche 0.8.12.** Dans Esprit Mediblation, l’onglet actif reprend le fond du panneau et s’y raccorde. Les autres onglets gardent un fond ocre et un filet inférieur. Un scénario Chrome reproduit l’inversion sur la 0.8.11 et vérifie la bascule entre la bibliothèque et un ouvrage avec les palettes Jour et Nuit sur le ZIP 0.8.12.
 
+**Retouche 0.8.14.** Cadrage resserré du sage dans le favicon et les icônes de manifestes destinées aux raccourcis. Sur la version 512 px, le dessin occupe 501 px de haut, contre 464 px auparavant. Le manifeste conserve la variante adaptative Android et l’identité de l’installation. Le bandeau et les paramètres utilisent le sage au cercle clair fourni par le propriétaire lorsque la palette Nuit est active. Les 11 scénarios Chrome passent sur le ZIP extrait, dont le changement de logo hors ligne et l’installation de test Windows. Le rendu dans la barre des tâches de l’installation existante reste à observer après publication. [Icônes de raccourcis dans Chromium](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/web_applications/os_integration/web_app_shortcut_win.cc)
+
 ## B23 — Confort de lecture (F04)
 
 **Statut** Terminé. Le propriétaire valide le regroupement de B23 et B27 et demande le 3 décembre 2026 la réalisation de la police, de la largeur et de l’interligne dans le même lot. Effort M, complexité et risque moyens. L’effort dépend surtout de la conservation du passage à l’écran et du contrôle des polices sur les deux plateformes.

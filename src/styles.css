@@ -383,7 +383,13 @@ body:has(#reader:not([hidden])) {
 
 .brand-mark {
   flex: none;
-  object-fit: contain;
+  inline-size: 26px;
+  block-size: 26px;
+  background: url("/appearance/sage-circle.webp") center / contain no-repeat;
+}
+
+:root[data-appearance="night"] .brand-mark {
+  background-image: url("/appearance/sage-circle-night.webp");
 }
 
 .site-status p,

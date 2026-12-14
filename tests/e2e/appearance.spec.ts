@@ -715,25 +715,38 @@ test("Chrome charge le favicon et les icônes de l’application installable hor
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
   await context.setOffline(true);
   await openSettings(page);
-  const logos = await page
-    .locator(".site-header h1 img, #settings-title img")
-    .evaluateAll(async (images) =>
-      Promise.all(
-        images.map(async (element) => {
-          const image = element as HTMLImageElement;
-          await image.decode();
-          return {
-            path: new URL(image.src).pathname,
-            isSquare:
-              image.naturalWidth > 0 &&
-              image.naturalWidth === image.naturalHeight,
-          };
-        }),
-      ),
-    );
-  assert.deepEqual(logos, [
+  const controls = await appearanceSettings(page);
+  const visibleLogos = () =>
+    page
+      .locator(".site-header h1 .brand-mark, #settings-title .brand-mark")
+      .evaluateAll(async (images) =>
+        Promise.all(
+          images.map(async (element) => {
+            const asset = /^url\("(.*)"\)$/u.exec(
+              getComputedStyle(element).backgroundImage,
+            );
+            if (!asset?.[1]) return;
+            const image = new Image();
+            image.src = asset[1];
+            await image.decode();
+            return {
+              path: new URL(image.src).pathname,
+              isSquare:
+                image.naturalWidth > 0 &&
+                image.naturalWidth === image.naturalHeight,
+            };
+          }),
+        ),
+      );
+  await controls.mode.selectOption("day");
+  assert.deepEqual(await visibleLogos(), [
     { path: "/appearance/sage-circle.webp", isSquare: true },
     { path: "/appearance/sage-circle.webp", isSquare: true },
+  ]);
+  await controls.mode.selectOption("night");
+  assert.deepEqual(await visibleLogos(), [
+    { path: "/appearance/sage-circle-night.webp", isSquare: true },
+    { path: "/appearance/sage-circle-night.webp", isSquare: true },
   ]);
   const assets = await page.evaluate(async () => {
     const manifestUrl = document.querySelector<HTMLLinkElement>(
@@ -755,9 +768,24 @@ test("Chrome charge le favicon et les icônes de l’application installable hor
           const image = new Image();
           image.src = url.href;
           await image.decode();
+          const size = image.naturalWidth;
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = size;
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const { data: pixels } = context.getImageData(0, 0, size, size);
+          let first = size;
+          let last = -1;
+          for (let pixel = 0; pixel < pixels.length / 4; pixel++) {
+            if (pixels[pixel * 4 + 3]! < 32) continue;
+            const row = Math.floor(pixel / size);
+            first = Math.min(first, row);
+            last = Math.max(last, row);
+          }
           return {
             file: url.pathname.split("/").at(-1),
-            size: image.naturalWidth,
+            size,
+            fill: (last - first + 1) / size,
             purpose,
           };
         },
@@ -768,16 +796,21 @@ test("Chrome charge le favicon et les icônes de l’application installable hor
   const { icons, ...identity } = assets;
   assert.deepEqual(identity, { id: "./", scope: "./", startUrl: "./" });
   assert.equal(
-    icons.find(({ file }) => file === "blacture-reader-32.png")?.size,
+    icons.find(({ file }) => file === "blacture-reader-full-32.png")?.size,
     32,
   );
   assert.equal(
-    icons.find(({ file }) => file === "blacture-reader-192.png")?.size,
+    icons.find(({ file }) => file === "blacture-reader-full-192.png")?.size,
     192,
   );
   assert.equal(
-    icons.find(({ file }) => file === "blacture-reader-512.png")?.size,
+    icons.find(({ file }) => file === "blacture-reader-full-512.png")?.size,
     512,
+  );
+  assert.ok(
+    icons
+      .filter(({ purpose }) => purpose !== "maskable")
+      .every(({ fill }) => fill >= 0.96),
   );
   const maskable = icons.find(
     ({ file }) => file === "blacture-reader-maskable-512.png",
