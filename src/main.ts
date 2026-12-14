@@ -284,6 +284,8 @@ comparisonLifecycle.current = mountReadingComparison(
     primary: element("reader-column"),
     primaryContents: contents,
     primarySheet: element("reader-sheet"),
+    panes: element("reader-comparison-panes"),
+    divider: element("reader-comparison-divider"),
     secondary: element("reader-comparison-secondary"),
     secondaryContents: element("reader-comparison-content"),
     secondarySheet: element("reader-comparison-content").parentElement!,

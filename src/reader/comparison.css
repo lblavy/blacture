@@ -109,21 +109,78 @@ body:has(.reader-layout[data-comparison-layout]) {
   min-inline-size: 0;
   min-block-size: 0;
   block-size: var(--reader-pane-height);
-  gap: 0.4rem;
   padding: 0.15rem;
 }
 
 .reader-layout[data-comparison-layout="side"] .reader-comparison-panes {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns:
+    minmax(0, var(--reader-primary-share, 1fr))
+    var(--reader-comparison-divider-size, 1rem)
+    minmax(0, var(--reader-consultation-share, 1fr));
   grid-template-rows: minmax(0, 1fr);
 }
 
 .reader-layout[data-comparison-layout="stack"] .reader-comparison-panes {
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-rows:
+    minmax(0, var(--reader-primary-share, 1fr))
+    var(--reader-comparison-divider-size, 1rem)
+    minmax(0, var(--reader-consultation-share, 1fr));
 }
 
 .reader-layout[data-comparison-layout="single"] .reader-comparison-panes {
   grid-template-rows: minmax(0, 1fr);
+}
+
+.reader-comparison-divider {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  min-block-size: 0;
+  border-radius: var(--control-radius, 0.35rem);
+  color: var(--muted);
+  touch-action: none;
+  user-select: none;
+}
+
+.reader-comparison-divider:hover,
+[data-comparison-resizing] > .reader-comparison-divider {
+  color: var(--accent);
+  background: var(--selection, var(--subtle));
+}
+
+.reader-comparison-divider:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.reader-comparison-divider::before {
+  content: "";
+  border-radius: 2px;
+  border: 1px solid currentColor;
+}
+
+.reader-comparison-divider[aria-orientation="vertical"] {
+  cursor: col-resize;
+}
+
+.reader-comparison-divider[aria-orientation="vertical"]::before {
+  inline-size: 2px;
+  block-size: 2rem;
+}
+
+.reader-comparison-divider[aria-orientation="horizontal"] {
+  cursor: row-resize;
+}
+
+.reader-comparison-divider[aria-orientation="horizontal"]::before {
+  inline-size: 2rem;
+  block-size: 2px;
+}
+
+@media (any-pointer: coarse) {
+  .reader-comparison-panes {
+    --reader-comparison-divider-size: 1.5rem;
+  }
 }
 
 .reader-layout[data-comparison-layout="single"]

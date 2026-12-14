@@ -1,6 +1,7 @@
 import type { ReadingTabPosition } from "../domain/reading-tabs";
 import { setStatusMessage } from "../status-message";
 import type { Manifest } from "../storage";
+import { mountComparisonSplit } from "./comparison-split";
 import type { startReader } from "./index";
 import { createPassageHistory } from "./passage-history";
 import { createReadingFlow } from "./reading-flow";
@@ -24,6 +25,8 @@ interface ComparisonControls {
   primary: HTMLElement;
   primaryContents: HTMLElement;
   primarySheet: HTMLElement;
+  panes: HTMLElement;
+  divider: HTMLElement;
   secondary: HTMLElement;
   secondaryContents: HTMLElement;
   secondarySheet: HTMLElement;
@@ -91,6 +94,41 @@ export function mountReadingComparison(
     controls.header,
     onSecondaryVisible,
   );
+  const setSplit = mountComparisonSplit({
+    panes: controls.panes,
+    divider: controls.divider,
+    capturePosition: captureResizePositions,
+    adjusting(active) {
+      controls.panes.toggleAttribute("data-comparison-resizing", active);
+      resetReadingMeasurement();
+    },
+    settled() {
+      reader.reflowComparisonViewport();
+      flow.reflow();
+    },
+  });
+
+  function resetReadingMeasurement() {
+    controls.primaryContents.dispatchEvent(new Event(readerLayoutChanged));
+  }
+
+  function captureResizePositions() {
+    const current = session;
+    const restorePrimary = reader.captureComparisonResizePosition();
+    const request = operation;
+    const secondary =
+      current && !loadingSecondary ? captureSecondary(current) : undefined;
+    return () => {
+      if (!current || current !== session) return;
+      restorePrimary?.();
+      if (secondary && request === operation) {
+        const view = flow.get(secondary.fragmentId);
+        if (view) restoreTabPosition(view, controls.header, secondary);
+        flow.recordPosition();
+      }
+      resetReadingMeasurement();
+    };
+  }
 
   function onSecondaryVisible(fragment: string) {
     if (!session) return;
@@ -168,6 +206,7 @@ export function mountReadingComparison(
   function setViewState() {
     controls.layout.dataset.comparisonLayout = layout;
     controls.layout.dataset.comparisonView = active;
+    setSplit(layout === "single" ? undefined : layout);
     reflectLayout(layout);
     controls.primary.dataset.comparisonActive = String(active === "primary");
     controls.secondary.dataset.comparisonActive = String(
@@ -187,7 +226,7 @@ export function mountReadingComparison(
     );
     displayTitles();
     publishTarget();
-    controls.primaryContents.dispatchEvent(new Event(readerLayoutChanged));
+    resetReadingMeasurement();
   }
 
   function reflectLayout(value: Layout | "normal") {
@@ -359,6 +398,7 @@ export function mountReadingComparison(
     controls.secondary.hidden = true;
     controls.viewControls.hidden = true;
     controls.layoutMenu.open = false;
+    setSplit(undefined);
     reflectLayout("normal");
     delete controls.layout.dataset.comparisonLayout;
     delete controls.layout.dataset.comparisonView;
@@ -367,7 +407,7 @@ export function mountReadingComparison(
     controls.primary.removeAttribute("data-reader-scroll-pane");
     controls.primary.removeAttribute("data-reader-scroll-inactive");
     publishTarget();
-    controls.primaryContents.dispatchEvent(new Event(readerLayoutChanged));
+    resetReadingMeasurement();
     if (restore) await reader.restoreComparisonPrimary(current.primary);
   }
 

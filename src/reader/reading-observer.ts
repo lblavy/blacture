@@ -202,6 +202,7 @@ export function watchReading(
   function eligible() {
     return (
       canRead(toolbar) &&
+      !contents.closest("[data-comparison-resizing]") &&
       !readingScrollPane(contents)?.hasAttribute(
         "data-reader-scroll-inactive",
       ) &&

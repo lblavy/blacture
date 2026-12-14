@@ -53,7 +53,7 @@ function isScrollKey(event: KeyboardEvent) {
   if (
     event.target instanceof Element &&
     event.target.closest(
-      "button, summary, input, select, textarea, a, [contenteditable]",
+      "button, summary, input, select, textarea, a, [contenteditable], [role=separator]",
     )
   )
     return false;
@@ -68,10 +68,12 @@ function isScrollKey(event: KeyboardEvent) {
   ].includes(event.key);
 }
 
-function isConsultationGesture(event: Event) {
+function isNonReadingGesture(event: Event) {
   return (
     event.target instanceof Element &&
-    Boolean(event.target.closest("[data-reader-consultation]"))
+    Boolean(
+      event.target.closest("[data-reader-consultation], [role=separator]"),
+    )
   );
 }
 
@@ -461,7 +463,7 @@ export function mountReadingTabs(
 
   function onTouchStart(event: TouchEvent) {
     touchStart =
-      !isConsultationGesture(event) && event.touches.length === 1
+      !isNonReadingGesture(event) && event.touches.length === 1
         ? event.touches[0]
         : undefined;
   }
@@ -479,7 +481,7 @@ export function mountReadingTabs(
     (event) => {
       if (
         !event.ctrlKey &&
-        !isConsultationGesture(event) &&
+        !isNonReadingGesture(event) &&
         Math.abs(event.deltaY) > Math.abs(event.deltaX)
       )
         recordScrollGesture();

@@ -168,6 +168,16 @@ it("samples only the visible pane and pauses while comparison has focus", () => 
     expect(
       observations.mock.calls.slice(-2).map(([sample]) => sample.elapsedMs),
     ).toEqual([0, 1000]);
+
+    column.setAttribute("data-comparison-resizing", "");
+    vi.advanceTimersByTime(4_000);
+    expect(observations).toHaveBeenCalledTimes(6);
+    column.removeAttribute("data-comparison-resizing");
+    contents.dispatchEvent(new Event(readerLayoutChanged));
+    vi.advanceTimersByTime(2_000);
+    expect(
+      observations.mock.calls.slice(-2).map(([sample]) => sample.elapsedMs),
+    ).toEqual([0, 1000]);
   } finally {
     stop();
   }

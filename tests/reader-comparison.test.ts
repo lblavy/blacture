@@ -75,8 +75,13 @@ function setup() {
   flow.get.mockImplementation((id: string) =>
     secondaryContents.querySelector(`[data-reader-fragment="${id}"]`),
   );
+  const restoreComparisonResizePosition = vi.fn();
   const reader = {
     comparisonSnapshot: vi.fn().mockReturnValue({ manifest, position }),
+    captureComparisonResizePosition: vi
+      .fn()
+      .mockReturnValue(restoreComparisonResizePosition),
+    reflowComparisonViewport: vi.fn(),
     restoreComparisonPrimary: vi.fn().mockResolvedValue(undefined),
     setComparisonOutline: vi.fn(),
     setComparisonHistory: vi.fn(),
@@ -88,6 +93,8 @@ function setup() {
     primary: get("reader-column"),
     primaryContents: get("fragment-preview"),
     primarySheet: get("reader-sheet"),
+    panes: get("reader-comparison-panes"),
+    divider: get("reader-comparison-divider"),
     secondary: get("reader-comparison-secondary"),
     secondaryContents,
     secondarySheet: secondaryContents.parentElement!,
@@ -108,12 +115,14 @@ function setup() {
     controls,
     reader as unknown as ReturnType<typeof startReader>,
   );
-  return { controls, controller, reader };
+  return { controls, controller, reader, restoreComparisonResizePosition };
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  window.localStorage.clear();
   document.body.replaceChildren();
 });
 
@@ -128,6 +137,133 @@ function chooseLayout(
   expect(option).not.toBeNull();
   option!.click();
 }
+
+function resizeWithKey(divider: HTMLElement, key: string) {
+  const event = new KeyboardEvent("keydown", {
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+  divider.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+function pointerDrag(controls: ReturnType<typeof setup>["controls"]) {
+  const { divider, panes } = controls;
+  Object.defineProperty(panes, "clientWidth", { value: 800 });
+  Object.assign(divider, {
+    setPointerCapture: vi.fn(),
+    releasePointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+  });
+  return (type: string, x: number) => {
+    divider.dispatchEvent(
+      new PointerEvent(type, { pointerId: 1, clientX: x, cancelable: true }),
+    );
+  };
+}
+
+it("keeps a separate adjustable share for each split across comparison sessions", async () => {
+  const { controls } = setup();
+  const divider = document.querySelector<HTMLElement>(
+    "#reader-comparison-divider",
+  )!;
+  expect(divider?.hidden).toBe(true);
+
+  chooseLayout(controls, "side");
+  expect(divider.hidden).toBe(false);
+  expect(divider.getAttribute("aria-orientation")).toBe("vertical");
+  expect(divider.getAttribute("aria-valuenow")).toBe("50");
+  expect(resizeWithKey(divider, "ArrowDown")).toBe(false);
+  expect(resizeWithKey(divider, "ArrowRight")).toBe(true);
+  expect(divider.getAttribute("aria-valuenow")).toBe("55");
+  expect(controls.secondary.dataset.comparisonActive).toBe("true");
+
+  chooseLayout(controls, "stack");
+  expect(divider.getAttribute("aria-orientation")).toBe("horizontal");
+  expect(divider.getAttribute("aria-valuenow")).toBe("50");
+  expect(resizeWithKey(divider, "ArrowUp")).toBe(true);
+  expect(divider.getAttribute("aria-valuenow")).toBe("45");
+  expect(controls.secondary.dataset.comparisonActive).toBe("true");
+
+  chooseLayout(controls, "single");
+  expect(divider.hidden).toBe(true);
+  chooseLayout(controls, "normal");
+  expect(divider.hidden).toBe(true);
+  await Promise.resolve();
+
+  const reopened = setup();
+  const newDivider = document.querySelector<HTMLElement>(
+    "#reader-comparison-divider",
+  )!;
+  chooseLayout(reopened.controls, "stack");
+  expect(newDivider.getAttribute("aria-valuenow")).toBe("45");
+  chooseLayout(reopened.controls, "side");
+  expect(newDivider.getAttribute("aria-valuenow")).toBe("55");
+});
+
+it("applies final pointer displacement and refreshes the reading areas only at the end", async () => {
+  const { controls, reader, restoreComparisonResizePosition } = setup();
+  const { panes, divider } = controls;
+  const pointer = pointerDrag(controls);
+  chooseLayout(controls, "side");
+  await vi.waitFor(() => expect(controls.resume.disabled).toBe(false));
+  flow.reflow.mockClear();
+  vi.useFakeTimers();
+
+  pointer("pointerdown", 400);
+  expect(panes.hasAttribute("data-comparison-resizing")).toBe(true);
+  pointer("pointermove", 450);
+  vi.advanceTimersByTime(24);
+  expect(divider.getAttribute("aria-valuenow")).toBe("56.3");
+  expect(restoreComparisonResizePosition).toHaveBeenCalledOnce();
+  expect(reader.reflowComparisonViewport).not.toHaveBeenCalled();
+  expect(flow.reflow).not.toHaveBeenCalled();
+
+  pointer("pointermove", 470);
+  pointer("pointerup", 480);
+  vi.advanceTimersByTime(24);
+  expect(divider.getAttribute("aria-valuenow")).toBe("60");
+  expect(panes.hasAttribute("data-comparison-resizing")).toBe(false);
+  expect(reader.reflowComparisonViewport).toHaveBeenCalledOnce();
+  expect(flow.reflow).toHaveBeenCalledOnce();
+
+  pointer("pointerdown", 480);
+  pointer("pointermove", 560);
+  vi.advanceTimersByTime(24);
+  expect(divider.getAttribute("aria-valuenow")).toBe("70");
+  pointer("pointercancel", 560);
+  expect(divider.getAttribute("aria-valuenow")).toBe("60");
+  expect(panes.hasAttribute("data-comparison-resizing")).toBe(false);
+});
+
+it("keeps enough space for both panes when applying keyboard limits in a narrow split", () => {
+  const { controls } = setup();
+  const { panes, divider } = controls;
+  Object.defineProperty(panes, "clientWidth", { value: 320 });
+  chooseLayout(controls, "side");
+  expect(resizeWithKey(divider, "Home")).toBe(true);
+  expect(divider.getAttribute("aria-valuenow")).toBe("40");
+  expect(resizeWithKey(divider, "End")).toBe(true);
+  expect(divider.getAttribute("aria-valuenow")).toBe("60");
+  expect(resizeWithKey(divider, "ArrowRight")).toBe(true);
+  expect(divider.getAttribute("aria-valuenow")).toBe("60");
+});
+
+it("does not restore the old consultation position after a jump during a drag", async () => {
+  const { controls, reader } = setup();
+  const pointer = pointerDrag(controls);
+  chooseLayout(controls, "side");
+  await vi.waitFor(() => expect(controls.resume.disabled).toBe(false));
+  pointer("pointerdown", 400);
+  reader.setComparisonOutline.mock.lastCall![0].jump("second");
+  await vi.waitFor(() => expect(controls.title.textContent).toBe("Le retour"));
+  flow.recordPosition.mockClear();
+  pointer("pointerup", 480);
+  expect(flow.recordPosition).not.toHaveBeenCalled();
+  expect(controls.title.textContent).toBe("Le retour");
+  expect(controls.divider.getAttribute("aria-valuenow")).toBe("60");
+});
 
 it("compares locally, changes layout, retargets the outline and closes at the main position", async () => {
   const { controls, reader } = setup();

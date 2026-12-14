@@ -27,6 +27,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B50 | Redimensionnement des volets de comparaison | Terminé | M | Moyenne | Moyen | Souris, clavier et tactile simulé vérifiés en 0.8.13 |
 | B44 | Historique et comparaison dans un ouvrage | Terminé | L | Élevée | Moyen | Parcours validés sur Windows et Android, finitions du bandeau et du voile en 0.8.11 |
 | B48 | Sauvegarde et restauration de toute la bibliothèque | Terminé | L | Élevée | Élevé | Archive réelle restaurée en isolation, ordre des paramètres ajusté en 0.8.9 |
 | B22 | Apparence et identité visuelle | Terminé | M | Moyenne | Moyen | Rendu 0.8.7 validé, nouvelle icône confirmée sur Android |
@@ -1124,6 +1125,16 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **Contrôles de la 0.8.10.** Build de distribution, typage, ESLint, Prettier et 957 tests Vitest réussis. Couverture de 93,06 % des lignes et de 85,63 % des branches. Les 28 scénarios Chrome ciblés passent sur le ZIP extrait, dont l’historique précis, le sommaire du volet actif et la promotion d’un passage au milieu du volet de consultation hors ligne à 390 px. La contre-revue vérifie le changement de disposition simultané à un retour historique. Les 31 fichiers de `work/release-0.8.10-final/blacture-0.8.10.zip` sont vérifiés par SHA-256 et passent Gitleaks. Le checkpoint propriétaire couvre la place du bandeau et le sommaire replié en côte à côte sur Windows, puis la bascule et la reprise sur Android réel.
 
 **Validation de clôture.** Le propriétaire confirme le fonctionnement de la 0.8.10 sur Windows et Android. La 0.8.11 corrige les finitions signalées. Les 24 scénarios Chrome ciblés passent sur le ZIP extrait, notamment le voile identique pour les deux dispositions divisées et la stabilité des outils du bandeau en vues de 1 120 et 390 px. Les 957 tests Vitest passent de nouveau, avec 93,06 % de couverture des lignes et 85,61 % des branches. Typage, lint, formatage, duplication, audit npm et Gitleaks réussissent. Les 31 fichiers de `work/release-0.8.11/blacture-0.8.11.zip` correspondent au build de distribution par SHA-256. Les finitions de la 0.8.11 sont vérifiées dans Chrome avec simulation tactile en vue étroite.
+
+### B50 — Redimensionnement des volets de comparaison
+
+**Statut** Terminé le 14 décembre 2026. Effort M, complexité et risque moyens.
+
+**Décision** Ajouter une poignée entre les volets de B44. Elle règle leur largeur en **Côte à côte** et leur hauteur en **Haut / bas**, à la souris, au doigt ou au clavier. Chaque disposition part d’un partage égal et mémorise sa proportion sur l’appareil. Les deux volets gardent une taille exploitable.
+
+**Acceptation** Déplacer la poignée dans les deux orientations, y compris au clavier et sur une vue tactile étroite. Vérifier la limite dans chaque sens, le bloc visible de chaque volet, le volet actif et la reprise de chaque proportion après relance. La poignée disparaît en **Normal** et en **Bascule**.
+
+**Contrôles 0.8.13.** Les tests de régression reproduisent l’absence de poignée, la zone vide au-delà des passages courts et la réactivation d’un onglet fermé à distance par un geste sur le séparateur. Les corrections sont vérifiées par la QA et la revue indépendantes. `npm run quality` réussit avec 964 tests Vitest, 93,10 % de couverture des lignes et 85,70 % des branches. Les 30 scénarios Chrome passent sur le ZIP extrait. Ils contrôlent notamment les positions pendant le glisser, les bornes, le rechargement des ratios distincts et le préchargement des passages après agrandissement. Le scénario à 320 px s’exécute hors ligne dans Chrome avec simulation tactile. Le ZIP de distribution contient 31 fichiers vérifiés par SHA-256 et passe Gitleaks.
 
 ## Évolutions différées à réévaluer
 

@@ -920,6 +920,19 @@ export function startReader(
     flow.reflow();
   }
 
+  function captureComparisonResizePosition() {
+    const activeRequest = request;
+    const position = comparisonSnapshot()?.position;
+    if (!position) return;
+    return () => {
+      if (request !== activeRequest) return;
+      const view = flow.get(position.fragmentId);
+      if (!view) return;
+      restoreTabPosition(view, header, position);
+      flow.recordPosition();
+    };
+  }
+
   function adoptComparisonPosition(position: ReadingTabPosition) {
     const route = tabRoute(position);
     if (displayed?.book.key !== route.book) return Promise.resolve();
@@ -1148,6 +1161,8 @@ export function startReader(
     showTab,
     showTabLibrary: () => navigate(),
     comparisonSnapshot,
+    captureComparisonResizePosition,
+    reflowComparisonViewport: flow.reflow,
     restoreComparisonPrimary,
     setComparisonOutline,
     setComparisonHistory,

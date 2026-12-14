@@ -163,6 +163,44 @@ describe("reading tabs", () => {
     ).toHaveLength(1);
   });
 
+  it.each([
+    [
+      "keyboard",
+      [new KeyboardEvent("keydown", { bubbles: true, key: "PageDown" })],
+    ],
+    [
+      "touch",
+      [
+        new TouchEvent("touchstart", {
+          bubbles: true,
+          touches: [{ clientX: 100, clientY: 220 } as Touch],
+        }),
+        new TouchEvent("touchmove", {
+          bubbles: true,
+          touches: [{ clientX: 100, clientY: 170 } as Touch],
+        }),
+      ],
+    ],
+    ["wheel", [new WheelEvent("wheel", { bubbles: true, deltaY: 100 })]],
+  ] as const)(
+    "does not reactivate a remotely closed tab from the divider via %s",
+    async (_input, events) => {
+      const { tabs, contents, records, reader, pick } = fixture();
+      await tabs.open(book("A"));
+      records.set("B", { workId: "B", opening: "B" });
+      records.delete("A");
+      await tabs.refresh();
+      reader.captureTab.mockReturnValue({ position: position("A", 230) });
+      const divider = document.createElement("div");
+      divider.setAttribute("role", "separator");
+      contents.append(divider);
+      for (const event of events) divider.dispatchEvent(event);
+      pick("B").click();
+      await tabs.settled();
+      expect(records.has("A")).toBe(false);
+    },
+  );
+
   it("applies a remote position on the next activation without moving the open reader", async () => {
     const { tabs, records, reader, pick } = fixture();
     const theBook = book("A");

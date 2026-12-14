@@ -59,7 +59,12 @@ after(async () => {
   await server?.close();
 });
 
-async function openBook(t: TestContext, width: number, offline = false) {
+async function openBook(
+  t: TestContext,
+  width: number,
+  offline = false,
+  contents = source,
+) {
   const context = await browser.newContext({
     viewport: { width, height: 760 },
     hasTouch: width < 500,
@@ -80,7 +85,7 @@ async function openBook(t: TestContext, width: number, offline = false) {
   await chooseImport(page, {
     name: `${title}.md`,
     mimeType: "text/markdown",
-    buffer: source,
+    buffer: contents,
   });
   const open = bookOpener(page, title);
   await open.waitFor();
@@ -137,6 +142,7 @@ function comparison(page: Page) {
   return {
     main: page.locator("#reader-column"),
     side: page.locator("#reader-comparison-secondary"),
+    divider: page.locator("#reader-comparison-divider"),
     switcher: controls.locator("#reader-comparison-switch"),
     resume: controls.getByRole("button", {
       name: "Reprendre ici",
@@ -273,6 +279,76 @@ async function expectAdoptedOffset(
     },
     { text, before },
   );
+}
+
+async function paneRatio(
+  view: ReturnType<typeof comparison>,
+  dimension: "width" | "height",
+) {
+  const [main, side] = await Promise.all([
+    view.main.boundingBox(),
+    view.side.boundingBox(),
+  ]);
+  assert.ok(main && side);
+  return main[dimension] / (main[dimension] + side[dimension]);
+}
+
+async function positionPane(pane: Locator, text: string) {
+  const marker = pane.locator("article p").filter({ hasText: text });
+  await marker.waitFor();
+  return scrollInsidePassage(marker);
+}
+
+function expectPaneOffset(
+  page: Page,
+  paneId: string,
+  text: string,
+  before: { offset: number; height: number },
+) {
+  return page.waitForFunction(
+    ({ paneId, text, before }) => {
+      const pane = document.getElementById(paneId);
+      if (!pane) return false;
+      const paragraph = [...pane.querySelectorAll("article p")].find((item) =>
+        item.textContent?.startsWith(text),
+      );
+      if (!paragraph) return false;
+      const bounds = paragraph.getBoundingClientRect();
+      const top = pane.getBoundingClientRect().top + pane.clientTop;
+      const expected =
+        Math.abs(bounds.height - before.height) <= 1
+          ? before.offset
+          : (before.offset / before.height) * bounds.height;
+      return Math.abs(top - bounds.top - expected) < 4;
+    },
+    { paneId, text, before },
+  );
+}
+
+async function dragDividerByTouch(page: Page, divider: Locator, dy: number) {
+  const bounds = await divider.boundingBox();
+  assert.ok(bounds);
+  const x = Math.round(bounds.x + bounds.width / 2);
+  const y = Math.round(bounds.y + bounds.height / 2);
+  const session = await page.context().newCDPSession(page);
+  try {
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [{ x, y }],
+    });
+    for (const fraction of [0.25, 0.5, 0.75, 1]) {
+      await session.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x, y: y + dy * fraction }],
+      });
+    }
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+  } finally {
+    await session.detach();
+  }
 }
 
 test("Chrome restores the exact source position while navigating only explicit jumps", async (t) => {
@@ -508,4 +584,171 @@ test("Chrome changes comparison layouts offline at mobile width and adopts the c
   await openOutline(page);
   await currentOutlineSection(page, second).waitFor();
   assert.notEqual(page.url(), readingUrl);
+});
+
+test("Chrome resizes comparison panes with the mouse and keyboard and restores each layout ratio", async (t) => {
+  const page = await openBook(t, 1380);
+  const view = comparison(page);
+  const { divider } = view;
+  assert.equal(await divider.isVisible(), false);
+  await chooseLayout(page, "Côte à côte", "side");
+  await divider.waitFor({ timeout: 3000 });
+  assert.equal(await divider.getAttribute("role"), "separator");
+  assert.equal(await divider.getAttribute("aria-orientation"), "vertical");
+  assert.ok(Math.abs((await paneRatio(view, "width")) - 0.5) < 0.01);
+  await chooseSection(page, second);
+  await currentOutlineSection(page, second).waitFor();
+
+  const mainMarker = "Repère de la vallée 7.";
+  const sideMarker = "Repère de la passerelle 13.";
+  const mainPosition = await positionPane(view.main, mainMarker);
+  const sidePosition = await positionPane(view.side, sideMarker);
+  const dividerBounds = await divider.boundingBox();
+  assert.ok(dividerBounds);
+  const x = dividerBounds.x + dividerBounds.width / 2;
+  const y = dividerBounds.y + dividerBounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 75, y, { steps: 4 });
+  await expectPaneOffset(page, "reader-column", mainMarker, mainPosition);
+  await expectPaneOffset(
+    page,
+    "reader-comparison-secondary",
+    sideMarker,
+    sidePosition,
+  );
+  assert.ok((await paneRatio(view, "width")) > 0.55);
+  await page.mouse.move(x + 150, y, { steps: 8 });
+  await page.mouse.up();
+
+  await expectPaneOffset(page, "reader-column", mainMarker, mainPosition);
+  await expectPaneOffset(
+    page,
+    "reader-comparison-secondary",
+    sideMarker,
+    sidePosition,
+  );
+  assert.equal(await view.side.getAttribute("data-comparison-active"), "true");
+  const dragged = await paneRatio(view, "width");
+  assert.ok(dragged > 0.6);
+  await divider.press("ArrowLeft");
+  const sideRatio = await paneRatio(view, "width");
+  assert.ok(sideRatio < dragged && sideRatio > 0.5);
+
+  await chooseLayout(page, "Haut / bas", "stack");
+  assert.equal(await divider.getAttribute("aria-orientation"), "horizontal");
+  assert.ok(Math.abs((await paneRatio(view, "height")) - 0.5) < 0.01);
+  await divider.press("Home");
+  const min = await paneRatio(view, "height");
+  await divider.press("End");
+  const max = await paneRatio(view, "height");
+  assert.ok(min > 0.1 && min < 0.5 && max > 0.5 && max < 0.9);
+  await divider.press("ArrowUp");
+  const stackRatio = await paneRatio(view, "height");
+  assert.ok(stackRatio < max && stackRatio > 0.5);
+
+  await chooseLayout(page, "Bascule", "single");
+  await divider.waitFor({ state: "hidden" });
+  await chooseLayout(page, "Normal", "normal");
+  await divider.waitFor({ state: "hidden" });
+  const readingUrl = page.url();
+  const context = page.context();
+  await page.close();
+  const reopened = await context.newPage();
+  await reopened.goto(readingUrl);
+  const restored = comparison(reopened);
+  await restored.main.waitFor();
+  await chooseLayout(reopened, "Côte à côte", "side");
+  assert.ok(Math.abs((await paneRatio(restored, "width")) - sideRatio) < 0.01);
+  await chooseLayout(reopened, "Haut / bas", "stack");
+  assert.ok(
+    Math.abs((await paneRatio(restored, "height")) - stackRatio) < 0.01,
+  );
+});
+
+test("Chrome resizes stacked panes by touch offline in a narrow portrait viewport", async (t) => {
+  const page = await openBook(t, 320, true);
+  const view = comparison(page);
+  await chooseLayout(page, "Haut / bas", "stack");
+  await view.divider.waitFor({ timeout: 3000 });
+  assert.equal(
+    await view.divider.getAttribute("aria-orientation"),
+    "horizontal",
+  );
+  assert.ok(Math.abs((await paneRatio(view, "height")) - 0.5) < 0.01);
+  const mainMarker = "Repère de la vallée 7.";
+  const sideMarker = "Repère de la passerelle 13.";
+  await chooseSection(page, second);
+  const mainPosition = await positionPane(view.main, mainMarker);
+  const sidePosition = await positionPane(view.side, sideMarker);
+  const tools = await rightToolPositions(page);
+
+  await dragDividerByTouch(page, view.divider, -100);
+  await expectPaneOffset(page, "reader-column", mainMarker, mainPosition);
+  await expectPaneOffset(
+    page,
+    "reader-comparison-secondary",
+    sideMarker,
+    sidePosition,
+  );
+  assert.ok((await paneRatio(view, "height")) < 0.4);
+  assert.equal(await view.side.getAttribute("data-comparison-active"), "true");
+  assert.deepEqual(await rightToolPositions(page), tools);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    ),
+  );
+
+  await chooseLayout(page, "Côte à côte", "side");
+  await view.divider.press("End");
+  const narrowWidth = await paneRatio(view, "width");
+  assert.ok(narrowWidth > 0.5 && narrowWidth < 0.65);
+  assert.ok(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    ),
+  );
+});
+
+test("Chrome fills newly visible space in a comparison pane without scrolling", async (t) => {
+  const chapter = (number: number) => `Notes sur le jardin ${number}`;
+  const chapters = Array.from({ length: 10 }, (_, index) =>
+    [
+      `# ${chapter(index + 1)}`,
+      ...paragraphs("Les haies et les chemins", 3),
+    ].join("\n\n"),
+  );
+  const contents = Buffer.from([source.toString(), ...chapters].join("\n\n"));
+  const page = await openBook(t, 1380, false, contents);
+  const view = comparison(page);
+  await chooseLayout(page, "Haut / bas", "stack");
+  await view.divider.press("End");
+  await chooseSection(page, chapter(8));
+  const consultation = view.side.locator("article");
+  await consultation
+    .getByRole("heading", { name: chapter(8), exact: true })
+    .waitFor();
+  await page.waitForFunction(() => {
+    const resume = document.querySelector<HTMLButtonElement>(
+      "#reader-comparison-resume",
+    );
+    return resume && !resume.disabled;
+  });
+  const following = consultation.getByRole("heading", {
+    name: chapter(9),
+    exact: true,
+  });
+  assert.equal(await following.count(), 0);
+
+  await view.divider.press("Home");
+  await following.waitFor({ timeout: 3000 });
+  const [pane, heading] = await Promise.all([
+    view.side.boundingBox(),
+    following.boundingBox(),
+  ]);
+  assert.ok(
+    pane && heading && heading.y < pane.y + pane.height,
+    JSON.stringify({ pane, heading }),
+  );
 });
