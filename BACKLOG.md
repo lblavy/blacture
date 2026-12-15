@@ -11,11 +11,10 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
-| B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Faible priorité pour le moment |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
 | B38 | Comparaison entre ouvrages | À faire | — | — | — | Différé, fréquence et intérêt des comparaisons à confirmer |
 | B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
-| B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, besoin résiduel après B35 à confirmer |
+| B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, difficultés récurrentes à confirmer à l’usage |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
 
 ### Tickets clos
@@ -26,6 +25,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B35 | Copie d’un passage avec son contexte | Rejeté | XS à S | — | — | Nouveau ticket si un besoin concret apparaît à l’usage |
 | B42 | Ergonomie de la prise de notes sur mobile | Terminé | L | Élevée | Moyen | Éditeur intégré et finitions 0.8.17 approuvés par le propriétaire |
 | B50 | Redimensionnement des volets de comparaison | Terminé | M | Moyenne | Moyen | Souris, clavier et tactile simulé vérifiés en 0.8.13 |
 | B44 | Historique et comparaison dans un ouvrage | Terminé | L | Élevée | Moyen | Parcours validés sur Windows et Android, finitions du bandeau et du voile en 0.8.11 |
@@ -962,7 +962,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Clôture du 9 décembre 2026** Le propriétaire confirme que le dernier ajustement de la 0.7.15 lui convient et demande la clôture de B25. Build, typage, ESLint, Prettier et 805 tests Vitest réussis avant le commit. Couverture de 95,01 % des lignes et de 86,65 % des branches. Zéro clone avec le repli jscpd 4.3.0. La vérification Drive automatisée utilise le service simulé.
 
-**Sujets associés** B42 reste ouvert pour les difficultés de rédaction mobile qui subsisteraient à l’usage. B35 reste une piste distincte pour copier localement un passage avec son contexte.
+**Sujet associé** B42 couvre la prise de notes intégrée au lecteur sur mobile.
 
 ## B26 — Téléchargement sélectif par partie (F10)
 
@@ -1084,13 +1084,9 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ### B35 — Copie d’un passage avec son contexte (EV-05)
 
-**Statut** À faire, faiblement prioritaire à ce stade. Effort indicatif XS à S.
+**Statut** Rejeté sur décision du propriétaire. Effort indicatif initial XS à S.
 
-**Besoin et périmètre envisagé** Réduire les manipulations lorsque le lecteur veut poser une question à GPT ou mettre un passage en perspective. Copier localement la sélection avec le titre de l’ouvrage et le chemin de section, et ajouter l’auteur uniquement s’il est disponible de façon fiable. Le modèle d’import actuel expose un titre et des sections, sans champs structurés d’auteur ni de page. Un court contexte supplémentaire est à évaluer, sur choix explicite. Le lecteur compose sa question et colle lui-même le texte. Les interfaces de partage et l’ouverture de ChatGPT restent des variantes de cadrage.
-
-**À arbitrer** Vérifier que le gain justifie l’ajout. Comparer le geste sur Android au menu natif de sélection. Préciser la fidélité pour les sélections entre blocs, les notes, tableaux et caractères chinois. Prévoir une réponse claire si le presse-papiers est indisponible. Le contenu à copier reste sous le contrôle du lecteur, avec le passage sélectionné comme limite par défaut.
-
-**Acceptation proposée** Copie fidèle du contexte effectivement disponible sur Windows et Android, préparation locale utilisable hors ligne selon les capacités du navigateur, progression et position préservées. Tout partage externe relève d’une action explicite du lecteur. Une API, une clé ou un modèle intégré sont hors du premier périmètre.
+**Motif** La piste consistait à copier la sélection avec le titre de l’ouvrage et le chemin de section. Le gain attendu se limite surtout à la saisie de la référence et reste insuffisant pour l’usage actuel. Si une difficulté concrète apparaît à l’usage, créer un nouveau ticket à partir de la situation observée.
 
 ### B43 — Classement des ouvrages en dossiers et sous-dossiers (F01)
 
@@ -1158,7 +1154,7 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 **Statut** À faire, différé. Réévaluer si la sélection de sources pour des comparaisons fréquentes devient fastidieuse et si la bibliothèque couvre la matière recherchée. Les usages actuels de GPT, des corpus spécialisés et de la recherche externe satisfont les comparaisons occasionnelles.
 
-**Piste** Sélection explicite de passages pour examiner convergences et divergences, avec références vérifiables et ouverture des textes. Distinguer les propos des auteurs, leur interprétation et l’apport des sources externes. Évaluer ce que couvrent déjà B33 et B35, voire B41 si celui-ci répond à un besoin propre. L’accès à des sources externes et le mécanisme de synthèse restent à définir si l’intérêt est établi.
+**Piste** Sélection explicite de passages pour examiner convergences et divergences, avec références vérifiables et ouverture des textes. Distinguer les propos des auteurs, leur interprétation et l’apport des sources externes. Évaluer ce que couvrent déjà les onglets de B33 et la copie manuelle d’extraits, voire B41 si celui-ci répond à un besoin propre. L’accès à des sources externes et le mécanisme de synthèse restent à définir si l’intérêt est établi.
 
 ### B39 — Rapprochements sémantiques entre ouvrages (EV-09)
 
@@ -1168,13 +1164,13 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 ### B40 — Explication assistée d’un passage (EV-10)
 
-**Statut** À faire, différé. Réévaluer si les outils actuels et une éventuelle copie contextualisée (B35) laissent une friction fréquente ou empêchent certains usages.
+**Statut** À faire, différé. Réévaluer si obtenir une explication avec les outils actuels pose régulièrement une difficulté.
 
 **Piste** Aide ponctuelle sur un passage difficile, avec distinction du texte, de l’explication et des connaissances extérieures. Évaluer la fidélité au passage, les sources et incertitudes, le contexte minimal, la qualité des options locales et la confidentialité et le coût des options distantes. Une intégration ou un service seraient à instruire selon les mécanismes et droits disponibles à ce moment. La reformulation personnelle reste au lecteur.
 
 ### B41 — Accès à Blacture via MCP (EV-11)
 
-**Statut** À faire, différé. Réévaluer si un assistant doit consulter régulièrement un corpus Blacture riche ou évolutif et si la copie contextualisée ou les corpus statiques couvrent mal ce besoin.
+**Statut** À faire, différé. Réévaluer si un assistant doit consulter régulièrement un corpus Blacture riche ou évolutif et si la copie manuelle d’extraits ou les corpus statiques couvrent mal ce besoin.
 
 **Piste** Étudier, en lecture seule, l’accès autorisé au catalogue, à la recherche et aux extraits et métadonnées. Évaluer séparément l’intérêt de la progression et des signets. IndexedDB est local à l’origine du navigateur et Drive est facultatif. Au cadrage, vérifier la faisabilité et comparer accès local et distant, consentement par opération, isolation, confidentialité, fonctionnement hors ligne et coûts. Aucun point d’accès public ou exposant les jetons ne découle de cette piste. Toute évolution d’architecture requiert un arbitrage préalable.
 
