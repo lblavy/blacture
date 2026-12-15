@@ -269,7 +269,7 @@ it("pauses while a reading menu is visible even if its closed parent retains an 
   }
 });
 
-it("does not count the text underneath expanded notifications or settings", () => {
+it("does not count the text underneath notifications, settings or the note editor", () => {
   vi.useFakeTimers();
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -302,6 +302,10 @@ it("does not count the text underneath expanded notifications or settings", () =
     vi.advanceTimersByTime(8_000);
     expect(samples).toHaveBeenCalledTimes(2);
     settings.open = false;
+    toolbar.inert = true;
+    vi.advanceTimersByTime(8_000);
+    expect(samples).toHaveBeenCalledTimes(2);
+    toolbar.inert = false;
     vi.advanceTimersByTime(1_000);
     expect(samples).toHaveBeenLastCalledWith({
       id: "prose",

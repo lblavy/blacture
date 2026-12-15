@@ -1,0 +1,37 @@
+::highlight(reader-bookmark-active) {
+  text-decoration: underline solid var(--accent);
+}
+
+.reader-annotation-actions[data-annotation-mode="selection"] {
+  flex-wrap: wrap;
+}
+
+.reader-annotation-actions [data-bookmark-choice] {
+  display: block;
+  width: 100%;
+  margin-block-start: 0.2rem;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#reader-selection-choices {
+  min-inline-size: 0;
+  max-inline-size: min(20rem, 100%);
+  max-block-size: min(12rem, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#reader-selection-choices > p {
+  margin: 0.25rem 0.4rem;
+  color: var(--muted);
+}
+
+@media (width <= 25rem) {
+  .reader-annotation-actions > button {
+    gap: 0.2rem;
+    padding-inline: 0.4rem;
+    font-size: 0.875rem;
+  }
+}

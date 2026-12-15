@@ -6,6 +6,10 @@ interface SplitControls {
   capturePosition(): () => void;
   adjusting(active: boolean): void;
   settled(): void;
+  preferencePrefix?: string;
+  minimumPaneSize?: number;
+  signal?: AbortSignal;
+  keepPointerFocus?: () => boolean;
 }
 
 interface Drag {
@@ -24,13 +28,9 @@ const narrowMinimumShare = 40;
 const preferredPaneSize = 128;
 const keyboardStep = 5;
 
-function storageKey(layout: SplitLayout) {
-  return `blacture.reader-comparison-${layout}-share`;
-}
-
-function readShare(layout: SplitLayout) {
+function readShare(key: string) {
   try {
-    const saved = Number(window.localStorage.getItem(storageKey(layout)));
+    const saved = Number(window.localStorage.getItem(key));
     if (saved >= minimumShare && saved <= 100 - minimumShare) return saved;
   } catch {
     // The reading controls are available even if local preferences cannot load.
@@ -38,9 +38,9 @@ function readShare(layout: SplitLayout) {
   return defaultShare;
 }
 
-function saveShare(layout: SplitLayout, share: number) {
+function saveShare(key: string, share: number) {
   try {
-    window.localStorage.setItem(storageKey(layout), String(share));
+    window.localStorage.setItem(key, String(share));
   } catch {
     // The current layout remains usable without local storage.
   }
@@ -52,8 +52,20 @@ export function mountComparisonSplit({
   capturePosition,
   adjusting,
   settled,
+  preferencePrefix = "blacture.reader-comparison",
+  minimumPaneSize = preferredPaneSize,
+  signal,
+  keepPointerFocus,
 }: SplitControls) {
-  const preferred = { side: readShare("side"), stack: readShare("stack") };
+  const storage = {
+    side: `${preferencePrefix}-side-share`,
+    stack: `${preferencePrefix}-stack-share`,
+  };
+  const preferred = {
+    side: readShare(storage.side),
+    stack: readShare(storage.stack),
+  };
+  const options = signal ? { signal } : undefined;
   let layout: SplitLayout | undefined;
   let current = defaultShare;
   let minimum = minimumShare;
@@ -83,7 +95,7 @@ export function mountComparisonSplit({
             narrowMinimumShare,
             Math.max(
               minimumShare,
-              Math.ceil((preferredPaneSize / available) * 100),
+              Math.ceil((minimumPaneSize / available) * 100),
             ),
           )
         : minimumShare;
@@ -115,7 +127,7 @@ export function mountComparisonSplit({
   function store() {
     if (!layout) return;
     preferred[layout] = current;
-    saveShare(layout, current);
+    saveShare(storage[layout], current);
   }
 
   function position(event: PointerEvent) {
@@ -140,35 +152,43 @@ export function mountComparisonSplit({
     adjusting(false);
   }
 
-  divider.addEventListener("pointerdown", (event) => {
-    if (!layout || drag || event.button !== 0) return;
-    const available = availableSpace();
-    if (available <= 0) return;
-    const origin = position(event);
-    divider.setPointerCapture(event.pointerId);
-    drag = {
-      pointer: event.pointerId,
-      origin,
-      startShare: current,
-      available,
-      restorePosition: capturePosition(),
-      latest: origin,
-      frame: undefined,
-    };
-    adjusting(true);
-    divider.focus({ preventScroll: true });
-    event.preventDefault();
-  });
+  divider.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!layout || drag || event.button !== 0) return;
+      const available = availableSpace();
+      if (available <= 0) return;
+      const origin = position(event);
+      divider.setPointerCapture(event.pointerId);
+      drag = {
+        pointer: event.pointerId,
+        origin,
+        startShare: current,
+        available,
+        restorePosition: capturePosition(),
+        latest: origin,
+        frame: undefined,
+      };
+      adjusting(true);
+      if (!keepPointerFocus?.()) divider.focus({ preventScroll: true });
+      event.preventDefault();
+    },
+    options,
+  );
 
-  divider.addEventListener("pointermove", (event) => {
-    const pending = drag;
-    if (!pending || event.pointerId !== pending.pointer) return;
-    pending.latest = position(event);
-    pending.frame ??= window.requestAnimationFrame(() => {
-      pending.frame = undefined;
-      move(pending, pending.latest);
-    });
-  });
+  divider.addEventListener(
+    "pointermove",
+    (event) => {
+      const pending = drag;
+      if (!pending || event.pointerId !== pending.pointer) return;
+      pending.latest = position(event);
+      pending.frame ??= window.requestAnimationFrame(() => {
+        pending.frame = undefined;
+        move(pending, pending.latest);
+      });
+    },
+    options,
+  );
 
   function finishDrag(event: PointerEvent) {
     const pending = drag;
@@ -181,9 +201,9 @@ export function mountComparisonSplit({
     refreshBounds();
   }
 
-  divider.addEventListener("pointerup", finishDrag);
-  divider.addEventListener("pointercancel", finishDrag);
-  divider.addEventListener("lostpointercapture", finishDrag);
+  divider.addEventListener("pointerup", finishDrag, options);
+  divider.addEventListener("pointercancel", finishDrag, options);
+  divider.addEventListener("lostpointercapture", finishDrag, options);
 
   function keyboardShare(key: string) {
     if (key === "Home") return minimum;
@@ -195,21 +215,30 @@ export function mountComparisonSplit({
     return undefined;
   }
 
-  divider.addEventListener("keydown", (event) => {
-    if (!layout || drag) return;
-    const candidate = keyboardShare(event.key);
-    if (candidate === undefined) return;
-    event.preventDefault();
-    const previous = current;
-    apply(candidate);
-    if (current !== previous) {
-      store();
-      settled();
-    }
-  });
+  divider.addEventListener(
+    "keydown",
+    (event) => {
+      if (!layout || drag) return;
+      const candidate = keyboardShare(event.key);
+      if (candidate === undefined) return;
+      event.preventDefault();
+      const previous = current;
+      apply(candidate);
+      if (current !== previous) {
+        store();
+        settled();
+      }
+    },
+    options,
+  );
 
-  if (typeof ResizeObserver === "function")
-    new ResizeObserver(refreshBounds).observe(panes);
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(refreshBounds);
+    observer.observe(panes);
+    signal?.addEventListener("abort", () => observer.disconnect(), {
+      once: true,
+    });
+  }
 
   return (next: SplitLayout | undefined) => {
     if (next === layout) return;

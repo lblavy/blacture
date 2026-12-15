@@ -325,11 +325,16 @@ function expectPaneOffset(
   );
 }
 
-async function dragDividerByTouch(page: Page, divider: Locator, dy: number) {
+async function dragDividerByTouch(
+  page: Page,
+  divider: Locator,
+  dy: number,
+  grabOffset = 0,
+) {
   const bounds = await divider.boundingBox();
   assert.ok(bounds);
   const x = Math.round(bounds.x + bounds.width / 2);
-  const y = Math.round(bounds.y + bounds.height / 2);
+  const y = Math.round(bounds.y + bounds.height / 2 + grabOffset);
   const session = await page.context().newCDPSession(page);
   try {
     await session.send("Input.dispatchTouchEvent", {
@@ -605,6 +610,7 @@ test("Chrome resizes comparison panes with the mouse and keyboard and restores e
   const sidePosition = await positionPane(view.side, sideMarker);
   const dividerBounds = await divider.boundingBox();
   assert.ok(dividerBounds);
+  assert.ok(dividerBounds.width >= 7 && dividerBounds.width <= 9);
   const x = dividerBounds.x + dividerBounds.width / 2;
   const y = dividerBounds.y + dividerBounds.height / 2;
   await page.mouse.move(x, y);
@@ -683,7 +689,11 @@ test("Chrome resizes stacked panes by touch offline in a narrow portrait viewpor
   const sidePosition = await positionPane(view.side, sideMarker);
   const tools = await rightToolPositions(page);
 
-  await dragDividerByTouch(page, view.divider, -100);
+  const dividerBounds = await view.divider.boundingBox();
+  assert.ok(
+    dividerBounds && dividerBounds.height >= 7 && dividerBounds.height <= 9,
+  );
+  await dragDividerByTouch(page, view.divider, -100, 10);
   await expectPaneOffset(page, "reader-column", mainMarker, mainPosition);
   await expectPaneOffset(
     page,
@@ -701,6 +711,12 @@ test("Chrome resizes stacked panes by touch offline in a narrow portrait viewpor
   );
 
   await chooseLayout(page, "Côte à côte", "side");
+  const sideDividerBounds = await view.divider.boundingBox();
+  assert.ok(
+    sideDividerBounds &&
+      sideDividerBounds.width >= 7 &&
+      sideDividerBounds.width <= 9,
+  );
   await view.divider.press("End");
   const narrowWidth = await paneRatio(view, "width");
   assert.ok(narrowWidth > 0.5 && narrowWidth < 0.65);

@@ -462,7 +462,9 @@ export function mountReadingComparison(
   for (const tool of controls.mainTools) {
     if (tool instanceof HTMLDetailsElement)
       tool.addEventListener("toggle", () => {
-        if (tool.open) select("primary");
+        const keepView = tool.hasAttribute("data-keep-comparison-view");
+        tool.removeAttribute("data-keep-comparison-view");
+        if (tool.open && !keepView) select("primary");
       });
     else
       tool.addEventListener("click", () => select("primary"), {
@@ -504,6 +506,7 @@ export function mountReadingComparison(
   copyTypography();
   return {
     beforeReaderChange: () => close(false),
+    captureViewport: () => (session ? captureResizePositions() : undefined),
     primaryPositionChanged() {
       if (!session || !shown("primary")) return;
       session.primary =

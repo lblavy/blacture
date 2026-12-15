@@ -1,5 +1,4 @@
 import {
-  bookmarkNoteLength,
   resolveBookmark,
   resolveBookmarkSelection,
   type Bookmark,
@@ -18,6 +17,8 @@ import {
   removeBookmark,
   type Manifest,
 } from "../storage";
+import type { BookmarkNoteSource } from "./bookmark-note-editor";
+import { sameBookmarkSelection } from "./bookmark-selection";
 
 export interface BookmarkPanelControls {
   panel: HTMLDetailsElement;
@@ -52,6 +53,7 @@ interface BookmarkPanelActions {
     selection?: BookmarkSelection,
   ) => void;
   changed?: () => void;
+  openNote?: (source: BookmarkNoteSource) => void;
 }
 
 interface BookmarkRow {
@@ -64,23 +66,6 @@ interface BookmarkRow {
 
 type BookmarkFilter = "all" | "bookmarks" | "highlights" | "review";
 
-interface NoteDraft {
-  key: string;
-  id: string;
-  book: Book;
-  index: ReadingIndex;
-  value: string;
-  saved: string;
-  queued: string | undefined;
-  timer: ReturnType<typeof setTimeout> | undefined;
-  failure: { error: unknown } | undefined;
-}
-
-const noteDelay = 450;
-
-function draftKey(workId: string, id: string) {
-  return JSON.stringify([workId, id]);
-}
 type EditorialOrder = Map<string, Map<string, number>>;
 type ReadBookmarkFragments = (
   key: string,
@@ -184,20 +169,6 @@ async function loadEditorialOrder(
   }
 }
 
-function sameSelection(
-  a: BookmarkSelection | undefined,
-  b: BookmarkSelection | undefined,
-) {
-  if (!a || !b) return a === b;
-  return (
-    samePosition(a.start, b.start) &&
-    a.start.offset === b.start.offset &&
-    samePosition(a.end, b.end) &&
-    a.end.offset === b.end.offset &&
-    a.quote === b.quote
-  );
-}
-
 function includesMark(mark: Bookmark, filter: BookmarkFilter) {
   switch (filter) {
     case "bookmarks":
@@ -262,9 +233,6 @@ export function mountBookmarkPanel(
   let currentOpen: HTMLButtonElement | undefined;
   let filter: BookmarkFilter = "all";
   let centeredFor: string | undefined;
-  const noteDrafts = new Map<string, NoteDraft>();
-  let noteDraft: NoteDraft | undefined;
-  let rebuilding = false;
   let requestedMark: { key: string; id: string } | undefined;
   let writing = Promise.resolve();
   let writingNow = false;
@@ -356,7 +324,7 @@ export function mountBookmarkPanel(
     const selected =
       target.selection &&
       matching.find(({ selection }) =>
-        sameSelection(selection, target.selection),
+        sameBookmarkSelection(selection, target.selection),
       );
     return (selected ?? matching.find(({ mark }) => !mark.selection))?.mark;
   }
@@ -368,7 +336,6 @@ export function mountBookmarkPanel(
 
   function jump(position: ReadingPosition, selection?: BookmarkSelection) {
     if (!currentBook || writingNow) return;
-    leaveNote();
     requestedMark = undefined;
     centeredFor = undefined;
     panel.open = false;
@@ -433,11 +400,21 @@ export function mountBookmarkPanel(
     return control;
   }
 
-  function renderActions(mark: Bookmark, title: string) {
+  function renderActions(row: BookmarkRow) {
+    const { mark, title } = row;
     const group = document.createElement("div");
     group.className = "bookmark-row-actions";
+    if (actions.openNote)
+      group.append(
+        rowAction(
+          mark,
+          mark.note ? "Modifier la note" : "Ajouter une note",
+          "note",
+          () => openNote(row),
+          mark.note ? "Modifier" : "Note",
+        ),
+      );
     group.append(
-      rowAction(mark, "Ajouter une note", "note", () => openNote(mark), "Note"),
       rowAction(
         mark,
         mark.toReview ? "Marquer comme traité" : "À traiter",
@@ -462,158 +439,62 @@ export function mountBookmarkPanel(
     return group;
   }
 
-  function openNote(mark: Bookmark) {
-    if (!currentBook || !reading) return;
-    leaveNote();
-    const value = mark.note ?? "";
-    const key = draftKey(currentBook.manifest.workId, mark.id);
-    noteDraft = noteDrafts.get(key) ?? {
-      key,
-      id: mark.id,
+  function openNote({ mark, position, selection }: BookmarkRow) {
+    if (!currentBook || !actions.openNote) return;
+    const quote = selection ?? mark.selection;
+    const { editionId, sectionId, title, excerpt } = mark;
+    panel.open = false;
+    actions.openNote({
       book: currentBook,
-      index: reading.index,
-      value,
-      saved: value,
-      queued: undefined,
-      timer: undefined,
-      failure: undefined,
-    };
-    noteDraft.book = currentBook;
-    noteDraft.index = reading.index;
-    noteDrafts.set(key, noteDraft);
-    renderList({ id: mark.id, action: "draft" });
-  }
-
-  function renderNoteEditor(draft: NoteDraft) {
-    const field = document.createElement("label");
-    field.className = "bookmark-note-editor";
-    field.textContent = "Note";
-    const input = document.createElement("textarea");
-    input.rows = 3;
-    input.maxLength = bookmarkNoteLength;
-    input.value = draft.value;
-    input.dataset.bookmarkId = draft.id;
-    input.dataset.bookmarkAction = "draft";
-    input.addEventListener("input", () => {
-      draft.value = input.value;
-      draft.failure = undefined;
-      clearTimeout(draft.timer);
-      draft.timer = setTimeout(() => flushNote(draft), noteDelay);
+      target: {
+        editionId: position ? currentBook.manifest.editionId : editionId,
+        sectionId,
+        title,
+        excerpt,
+        position: position ?? mark.position,
+        ...(quote && { selection: quote }),
+      },
+      existing: mark,
     });
-    input.addEventListener("blur", () => {
-      if (!rebuilding) flushNote(draft);
-    });
-    field.append(input);
-    return field;
   }
 
   function renderRow(rowData: BookmarkRow) {
-    const { mark, title } = rowData;
     const row = document.createElement("li");
     row.className = "bookmark-row";
-    const actions = renderActions(mark, title);
     row.append(renderOpen(rowData));
-    if (noteDraft?.id === mark.id) row.append(renderNoteEditor(noteDraft));
-    row.append(actions);
-    renderSavedNote(row, mark);
-    renderNoteRetry(row, mark);
+    if (rowData.mark.note) {
+      const note = document.createElement("p");
+      note.className = "bookmark-note";
+      note.textContent = rowData.mark.note;
+      row.append(note);
+    }
+    row.append(renderActions(rowData));
     return row;
   }
 
-  function renderSavedNote(row: HTMLLIElement, mark: Bookmark) {
-    const displayed = row.querySelector(".bookmark-note");
-    if (!mark.note) {
-      displayed?.remove();
-    } else {
-      const note = displayed ?? document.createElement("p");
-      note.className = "bookmark-note";
-      note.textContent = mark.note;
-      if (!displayed)
-        row.insertBefore(
-          note,
-          row.querySelector(".bookmark-note-editor, .bookmark-row-actions"),
-        );
-    }
-    const control = row.querySelector('[data-bookmark-action="note"]');
-    control?.setAttribute(
-      "aria-label",
-      mark.note ? "Modifier la note" : "Ajouter une note",
-    );
-    if (control) control.textContent = mark.note ? "Modifier" : "Note";
-  }
-
-  function renderNoteRetry(row: HTMLLIElement, mark: Bookmark) {
-    if (!currentBook) return;
-    const existing = row.querySelector(".bookmark-note-retry");
-    const failed = noteDrafts.get(
-      draftKey(currentBook.manifest.workId, mark.id),
-    );
-    if (!failed?.failure) existing?.remove();
-    else if (!existing) {
-      const retry = rowAction(
-        mark,
-        "Réessayer d’enregistrer la note",
-        "retry-note",
-        () => flushNote(failed, true),
-        "Réessayer",
-      );
-      retry.className = "bookmark-note-retry";
-      row.append(retry);
-    }
-  }
-
-  function updateNoteRow(id: string) {
-    const row = openButtons.get(id)?.closest("li");
-    const mark = rows.find(({ mark }) => mark.id === id)?.mark;
-    if (!row || !mark) return;
-    renderSavedNote(row, mark);
-    renderNoteRetry(row, mark);
-  }
-
-  function renderList(next?: { id: string; action: string }) {
+  function renderList() {
     const focused = document.activeElement;
     const previous =
       focused instanceof HTMLElement && list.contains(focused)
         ? focused.dataset
         : undefined;
     renderRows();
-    if (next) restoreFocus(next.id, next.action);
-    else if (previous) {
-      const restored = restoreFocus(
-        previous.bookmarkId,
-        previous.bookmarkAction,
-      );
-      if (
-        focused instanceof HTMLTextAreaElement &&
-        restored instanceof HTMLTextAreaElement
-      )
-        restored.setSelectionRange(
-          focused.selectionStart,
-          focused.selectionEnd,
-          focused.selectionDirection,
-        );
-    }
+    if (previous) restoreFocus(previous.bookmarkId, previous.bookmarkAction);
   }
 
   function renderRows() {
     const scrollTop = scroll?.scrollTop ?? 0;
     openButtons.clear();
-    rebuilding = true;
     list.replaceChildren(
       ...rows.filter(({ mark }) => includesMark(mark, filter)).map(renderRow),
     );
-    rebuilding = false;
     renderCurrent();
     if (scroll) scroll.scrollTop = scrollTop;
   }
 
   function restoreFocus(id: string | undefined, action: string | undefined) {
     const successor =
-      [
-        ...list.querySelectorAll<HTMLButtonElement | HTMLTextAreaElement>(
-          "button, textarea",
-        ),
-      ].find(
+      [...list.querySelectorAll("button")].find(
         (item) =>
           item.dataset.bookmarkId === id &&
           item.dataset.bookmarkAction === action,
@@ -734,84 +615,14 @@ export function mountBookmarkPanel(
   async function showMark(id: string) {
     const book = actions.book();
     if (!book) return;
-    if (noteDraft?.id !== id) leaveNote();
     requestedMark = { key: book.key, id };
     centeredFor = undefined;
     panel.open = true;
     await refresh();
   }
 
-  function leaveNote() {
-    const draft = noteDraft;
-    noteDraft = undefined;
-    if (!draft) return;
-    flushNote(draft);
-    if (!draft.failure && draft.queued === undefined)
-      noteDrafts.delete(draft.key);
-  }
-
-  function flushCurrentNote() {
-    if (noteDraft) flushNote(noteDraft);
-  }
-
-  function flushNote(draft: NoteDraft, retry = false) {
-    clearTimeout(draft.timer);
-    const value = draft.value.trim();
-    if (value === (draft.queued ?? draft.saved) || (draft.failure && !retry))
-      return;
-    draft.queued = value;
-    writing = writing.then(() => persistNote(draft, value));
-  }
-
-  async function persistNote(draft: NoteDraft, note: string) {
-    const { book, index, id } = draft;
-    try {
-      const records = await (services.edit ?? editBookmark)(
-        book.manifest.workId,
-        id,
-        { note },
-      );
-      draft.saved = note;
-      draft.failure = undefined;
-      if (writeFailure?.key === book.key) writeFailure = undefined;
-      applySavedRecords(book, index, records);
-      actions.changed?.();
-    } catch (error) {
-      draft.failure = { error };
-      reportWriteFailure(book, error);
-    } finally {
-      if (draft.queued === note) draft.queued = undefined;
-      releaseSavedDraft(draft);
-      if (currentBook?.key === book.key && panel.open) updateNoteRow(draft.id);
-    }
-  }
-
-  function releaseSavedDraft(draft: NoteDraft) {
-    if (noteDraft === draft || draft.failure || draft.queued !== undefined)
-      return;
-    if (draft.value.trim() === draft.saved) noteDrafts.delete(draft.key);
-  }
-
-  async function checkUnstoredNotes() {
-    for (const draft of noteDrafts.values()) {
-      if (draft.value.trim() === draft.saved) continue;
-      const records = await services.read(draft.book.manifest.workId);
-      if (records.some((record) => record.id === draft.id && !record.deleted))
-        throw (
-          draft.failure?.error ?? new Error("Une note reste à enregistrer.")
-        );
-      // The book or bookmark was removed since the failed write.
-      if (noteDraft === draft) noteDraft = undefined;
-      noteDrafts.delete(draft.key);
-    }
-  }
-
-  function change(
-    save: (workId: string) => Promise<BookmarkRecord[]>,
-    onSaved?: () => void,
-  ) {
+  function change(save: (workId: string) => Promise<BookmarkRecord[]>) {
     if (!currentBook || !reading || writingNow) return;
-    if (noteDraft) flushNote(noteDraft);
     const book = currentBook;
     const index = reading.index;
     loading?.abort();
@@ -822,7 +633,6 @@ export function mountBookmarkPanel(
     writing = writing.then(async () => {
       try {
         const records = await save(book.manifest.workId);
-        onSaved?.();
         applySavedRecords(book, index, records);
         actions.changed?.();
       } catch (error) {
@@ -851,22 +661,11 @@ export function mountBookmarkPanel(
   }
 
   function removeMark(id: string) {
-    if (!currentBook) return;
-    const key = draftKey(currentBook.manifest.workId, id);
-    change(
-      (workId) => services.remove(workId, id),
-      () => {
-        if (noteDraft?.key === key) noteDraft = undefined;
-        noteDrafts.delete(key);
-      },
-    );
+    change((workId) => services.remove(workId, id));
   }
 
-  function editMark(id: string, edit: BookmarkEdit, onSaved?: () => void) {
-    change(
-      (workId) => (services.edit ?? editBookmark)(workId, id, edit),
-      onSaved,
-    );
+  function editMark(id: string, edit: BookmarkEdit) {
+    change((workId) => (services.edit ?? editBookmark)(workId, id, edit));
   }
 
   function addCurrent() {
@@ -879,7 +678,6 @@ export function mountBookmarkPanel(
   }
 
   function close() {
-    leaveNote();
     loading?.abort();
     panel.open = false;
     currentBook = undefined;
@@ -917,7 +715,6 @@ export function mountBookmarkPanel(
     control.addEventListener(
       "click",
       () => {
-        leaveNote();
         requestedMark = undefined;
         setFilter(control.dataset.bookmarkFilter as BookmarkFilter);
         renderList();
@@ -931,7 +728,6 @@ export function mountBookmarkPanel(
       if (panel.open) {
         if (!loading || loading.signal.aborted) void refresh();
       } else {
-        leaveNote();
         requestedMark = undefined;
         loading?.abort();
         centeredFor = undefined;
@@ -947,14 +743,6 @@ export function mountBookmarkPanel(
     eventOptions,
   );
   here.addEventListener("click", addCurrent, eventOptions);
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      if (document.hidden) flushCurrentNote();
-    },
-    eventOptions,
-  );
-  window.addEventListener("pagehide", flushCurrentNote, eventOptions);
   for (const event of ["scroll", "resize"])
     window.addEventListener(
       event,
@@ -969,10 +757,8 @@ export function mountBookmarkPanel(
     showMark,
     close,
     async settled() {
-      flushCurrentNote();
       const pending = writingNow;
       await writing;
-      await checkUnstoredNotes();
       if (pending && writeFailure) throw writeFailure.error;
     },
     dispose() {

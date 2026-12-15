@@ -115,7 +115,7 @@ body:has(.reader-layout[data-comparison-layout]) {
 .reader-layout[data-comparison-layout="side"] .reader-comparison-panes {
   grid-template-columns:
     minmax(0, var(--reader-primary-share, 1fr))
-    var(--reader-comparison-divider-size, 1rem)
+    var(--reader-divider-size)
     minmax(0, var(--reader-consultation-share, 1fr));
   grid-template-rows: minmax(0, 1fr);
 }
@@ -123,7 +123,7 @@ body:has(.reader-layout[data-comparison-layout]) {
 .reader-layout[data-comparison-layout="stack"] .reader-comparison-panes {
   grid-template-rows:
     minmax(0, var(--reader-primary-share, 1fr))
-    var(--reader-comparison-divider-size, 1rem)
+    var(--reader-divider-size)
     minmax(0, var(--reader-consultation-share, 1fr));
 }
 
@@ -178,8 +178,22 @@ body:has(.reader-layout[data-comparison-layout]) {
 }
 
 @media (any-pointer: coarse) {
-  .reader-comparison-panes {
-    --reader-comparison-divider-size: 1.5rem;
+  .reader-comparison-divider {
+    position: relative;
+  }
+
+  :is(.reader-comparison-divider, #reader-split) {
+    z-index: 1;
+  }
+
+  :is(.reader-comparison-divider, #reader-split)::after {
+    /* Enlarge the grip without intercepting touches along the whole track. */
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    transform: translate(-50%, -50%);
   }
 }
 

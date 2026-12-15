@@ -88,6 +88,7 @@ function fixture() {
     current: vi.fn<() => BookmarkTarget | undefined>(() => target),
     jump: vi.fn(),
     changed: vi.fn(),
+    openNote: vi.fn(),
   };
   const services = {
     read: vi.fn(async () => [autumn]),
@@ -340,224 +341,19 @@ it("opens the exact selected phrase and preserves the annotation while editing i
     toReview: false,
   });
   action("note").click();
-  const input = controls.list.querySelector("textarea")!;
-  input.value = "Passage à reprendre.";
-  input.dispatchEvent(new Event("input"));
-  input.setSelectionRange(3, 5);
-  await panel.refresh();
-  expect(controls.list.querySelector("textarea")?.value).toBe(
-    "Passage à reprendre.",
-  );
-  expect(document.activeElement).toBe(controls.list.querySelector("textarea"));
-  expect(controls.list.querySelector("textarea")?.selectionStart).toBe(3);
-  expect(controls.list.querySelector("textarea")?.selectionEnd).toBe(5);
-  expect(controls.list.querySelector('button[type="submit"]')).toBeNull();
-  await panel.settled();
-  expect(services.edit).toHaveBeenLastCalledWith("story", marked.id, {
-    note: "Passage à reprendre.",
+  expect(actions.openNote).toHaveBeenCalledWith({
+    book: actions.book(),
+    target: expect.objectContaining({ position: autumn.position, selection }),
+    existing: expect.objectContaining({ id: marked.id }),
   });
+  expect(controls.panel.open).toBe(false);
+  expect(controls.list.querySelector("textarea")).toBeNull();
+  controls.panel.open = true;
+  await panel.refresh();
   action("open").click();
   expect(actions.jump).toHaveBeenCalledWith("key", autumn.position, selection);
   panel.dispose();
 });
-
-it("saves a note after a pause and flushes more recent text when closing", async () => {
-  const { controls, actions, services } = fixture();
-  vi.useFakeTimers();
-  const panel = mountBookmarkPanel(controls, actions, services);
-  await panel.refresh();
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-    .click();
-  const type = (value: string) => {
-    const input = controls.list.querySelector("textarea")!;
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-  };
-  type("Première note");
-  await vi.advanceTimersByTimeAsync(200);
-  type("Après relecture");
-  await vi.advanceTimersByTimeAsync(200);
-  expect(services.edit).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(300);
-  expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-    note: "Après relecture",
-  });
-  type("À retenir");
-  panel.close();
-  await panel.settled();
-  expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-    note: "À retenir",
-  });
-  expect(services.edit).toHaveBeenCalledTimes(2);
-  panel.dispose();
-});
-
-it("retains a failed draft and keeps retry available", async () => {
-  const { controls, actions, services } = fixture();
-  services.edit.mockRejectedValueOnce(new Error("Plein"));
-  const panel = mountBookmarkPanel(controls, actions, services);
-  await panel.refresh();
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-    .click();
-  const input = controls.list.querySelector("textarea")!;
-  input.value = "À conserver";
-  input.dispatchEvent(new Event("input"));
-  await expect(panel.settled()).rejects.toThrow("Plein");
-  expect(controls.list.querySelector("textarea")?.value).toBe("À conserver");
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="retry-note"]')!
-    .click();
-  await panel.settled();
-  expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-    note: "À conserver",
-  });
-  expect(services.edit).toHaveBeenCalledTimes(2);
-  panel.dispose();
-});
-
-it("blocks a reload after an automatic note save failed and leaves retry available", async () => {
-  const { controls, actions, services } = fixture();
-  vi.useFakeTimers();
-  services.edit.mockRejectedValueOnce(new Error("Plein"));
-  const panel = mountBookmarkPanel(controls, actions, services);
-  await panel.refresh();
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-    .click();
-  const input = controls.list.querySelector("textarea")!;
-  input.value = "À conserver avant le rechargement";
-  input.dispatchEvent(new Event("input"));
-  await vi.advanceTimersByTimeAsync(500);
-  panel.close();
-  await expect(panel.settled()).rejects.toThrow("Plein");
-  controls.panel.open = true;
-  await panel.refresh();
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="retry-note"]')!
-    .click();
-  await panel.settled();
-  expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-    note: "À conserver avant le rechargement",
-  });
-  panel.dispose();
-});
-
-it("keeps a failed note draft scoped to its original work when a copy shares the bookmark ID", async () => {
-  const { controls, actions, services } = fixture();
-  const original = actions.book();
-  services.edit.mockRejectedValueOnce(new Error("Plein"));
-  const panel = mountBookmarkPanel(controls, actions, services);
-  const openNote = () => {
-    controls.list
-      .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-      .click();
-    return controls.list.querySelector("textarea")!;
-  };
-  const type = (input: HTMLTextAreaElement, value: string) => {
-    input.value = value;
-    input.dispatchEvent(new Event("input"));
-  };
-  await panel.refresh();
-  type(openNote(), "Brouillon de l’original");
-  await expect(panel.settled()).rejects.toThrow("Plein");
-
-  panel.close();
-  actions.book.mockReturnValue({
-    key: "copy",
-    manifest: { ...original.manifest, workId: "copy" },
-  });
-  controls.panel.open = true;
-  await panel.refresh();
-  const copy = openNote();
-  expect(copy.value).toBe("");
-  type(copy, "Note pour la copie");
-  await expect(panel.settled()).rejects.toThrow("Plein");
-  expect(services.edit).toHaveBeenLastCalledWith("copy", autumn.id, {
-    note: "Note pour la copie",
-  });
-
-  panel.close();
-  actions.book.mockReturnValue(original);
-  controls.panel.open = true;
-  await panel.refresh();
-  expect(openNote().value).toBe("Brouillon de l’original");
-  expect(services.edit).toHaveBeenCalledTimes(2);
-  panel.dispose();
-});
-
-it("allows an update once the signet of a failed draft has been removed by sync", async () => {
-  const { controls, actions, services } = fixture();
-  services.edit.mockRejectedValueOnce(new Error("Plein"));
-  const panel = mountBookmarkPanel(controls, actions, services);
-  try {
-    await panel.refresh();
-    controls.list
-      .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-      .click();
-    const input = controls.list.querySelector("textarea")!;
-    input.value = "Note préparée avant la suppression distante";
-    input.dispatchEvent(new Event("input"));
-    await expect(panel.settled()).rejects.toThrow("Plein");
-
-    panel.close();
-    services.read.mockResolvedValue([]);
-    await expect(panel.settled()).resolves.toBeUndefined();
-    expect(services.edit).toHaveBeenCalledOnce();
-  } finally {
-    panel.dispose();
-  }
-});
-
-it("flushes a note on blur without replacing the controls the user can click next", async () => {
-  const { controls, actions, services } = fixture();
-  vi.useFakeTimers();
-  const panel = mountBookmarkPanel(controls, actions, services);
-  await panel.refresh();
-  controls.list
-    .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-    .click();
-  const input = controls.list.querySelector("textarea")!;
-  const currentRemove = controls.list.querySelector(".bookmark-delete");
-  input.value = "À revoir plus tard";
-  input.dispatchEvent(new Event("input"));
-  input.blur();
-  await Promise.resolve();
-  expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-    note: "À revoir plus tard",
-  });
-  await panel.settled();
-  expect(controls.list.querySelector(".bookmark-delete")).toBe(currentRemove);
-  panel.dispose();
-});
-
-it.each(["pagehide", "visibilitychange"])(
-  "starts saving the note immediately on %s",
-  async (event) => {
-    const { controls, actions, services } = fixture();
-    vi.useFakeTimers();
-    const panel = mountBookmarkPanel(controls, actions, services);
-    await panel.refresh();
-    controls.list
-      .querySelector<HTMLButtonElement>('[data-bookmark-action="note"]')!
-      .click();
-    const input = controls.list.querySelector("textarea")!;
-    input.value = "Brouillon de fin de session";
-    input.dispatchEvent(new Event("input"));
-    const visibility = vi
-      .spyOn(document, "hidden", "get")
-      .mockReturnValue(true);
-    const source = event === "pagehide" ? window : document;
-    source.dispatchEvent(new Event(event));
-    visibility.mockRestore();
-    await Promise.resolve();
-    expect(services.edit).toHaveBeenLastCalledWith("story", autumn.id, {
-      note: "Brouillon de fin de session",
-    });
-    panel.dispose();
-  },
-);
 
 it("opens a requested mark and reveals it even when the previous filter hides it", async () => {
   const { controls, actions, services } = fixture();

@@ -110,6 +110,7 @@ export function mountReaderChrome(
       closeAndFocus(outline);
   });
   layout.addEventListener("focusin", () => {
+    if (toolbar.inert) return;
     if (outline.parentElement === toolbar) outline.open = false;
   });
   tabs?.addEventListener("click", ({ target }) => {
@@ -125,6 +126,7 @@ export function mountReaderChrome(
     closeAndFocus(menu);
   });
   layout.addEventListener("click", () => {
+    if (toolbar.inert) return;
     for (const menu of openMenus()) {
       if (menu.contains(document.activeElement)) closeAndFocus(menu);
       else menu.open = false;

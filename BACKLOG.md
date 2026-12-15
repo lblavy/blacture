@@ -10,7 +10,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B42 | Ergonomie de la prise de notes sur mobile | À faire | — | — | — | Deuxième temps, besoin restant à observer après B25 |
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
 | B35 | Copie d’un passage avec son contexte | À faire | XS à S | — | — | Faible priorité pour le moment |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
@@ -27,6 +26,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
+| B42 | Ergonomie de la prise de notes sur mobile | Terminé | L | Élevée | Moyen | Éditeur intégré et finitions 0.8.17 approuvés par le propriétaire |
 | B50 | Redimensionnement des volets de comparaison | Terminé | M | Moyenne | Moyen | Souris, clavier et tactile simulé vérifiés en 0.8.13 |
 | B44 | Historique et comparaison dans un ouvrage | Terminé | L | Élevée | Moyen | Parcours validés sur Windows et Android, finitions du bandeau et du voile en 0.8.11 |
 | B48 | Sauvegarde et restauration de toute la bibliothèque | Terminé | L | Élevée | Élevé | Archive réelle restaurée en isolation, ordre des paramètres ajusté en 0.8.9 |
@@ -1180,11 +1180,27 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 
 ### B42 — Ergonomie de la prise de notes sur mobile (EV-12)
 
-**Statut** À faire, à examiner dans un deuxième temps, après B44. Réévaluer si une expérience en situation de lecture montre une manière utile de consulter et rédiger sur mobile. La saisie au clavier et la perte de vue du texte constituent les difficultés observées. La dictée ne convient pas aux usages dans les transports ou à l’extérieur.
+**Statut** Terminé le 15 décembre 2026 après approbation par le propriétaire de la 0.8.17. Effort L, complexité élevée et risque moyen.
 
 **Retour sur l’écran partagé** Le propriétaire a essayé Blacture et Google Docs sur son téléphone Android avec le clavier ouvert. La zone visible de Blacture se réduit à quelques lignes et la lecture est inconfortable. B25 permet de repérer les passages sans clavier en vue d’une rédaction différée.
 
-**Choix ouvert** Le propriétaire craint que l’étape de transfert d’une note autonome vers Google Docs réduise son intérêt. Évaluer à l’usage si le signet « À traiter » et son pense-bête (B25) suffisent. Une saisie plus élaborée avec extrait visible reste une piste si le besoin persiste.
+**Décisions** Un toucher bref active le signet sous le texte et le distingue visuellement. Les actions locales ouvrent la note, basculent l’état À traiter ou ouvrent la liste Signets centrée sur cette entrée. En cas de chevauchement, le lecteur choisit parmi les signets concernés. La sélection native garde ses commandes Surligner, À traiter et Note. Elle réutilise un signet pour une correspondance exacte et peut créer un autre signet pour une plage différente. Les liens gardent leur action.
+
+**Éditeur** Le passage reste défilable au-dessus de la note et les deux zones sont redimensionnables. Une note existante s’ouvre au repos, avec le clavier quand le lecteur touche le champ. La note s’enregistre automatiquement et **Terminé** revient à l’endroit quitté. Une nouvelle sélection sans note n’ajoute pas de signet. En comparaison, l’éditeur utilise le passage choisi et revient aux deux positions, à leur proportion et au volet actif. Si une sauvegarde échoue, l’éditeur montre encore le brouillon et propose une sortie explicite.
+
+**Acceptation** Sur mobile, vérifier la place disponible pour le contexte et la saisie avec le clavier réel. Tester le toucher bref, la sélection longue et le choix d’un chevauchement. Vérifier la réouverture d’une note, l’enregistrement hors ligne et le retour à l’endroit quitté depuis une comparaison.
+
+**Vérification Android à l’usage** Lors du prochain essai sur appareil, reprendre la sélection native, la saisie et le déplacement de la poignée avec le clavier visible, puis la fermeture de l’éditeur au-dessus d’une comparaison. L’architecture et les formats de données des signets suivent B25.
+
+**Contrôles 0.8.15.** Build de distribution, Gitleaks et `npm run quality` réussis, avec 974 tests Vitest, 92,90 % des lignes et 85,29 % des branches couvertes. Les 21 scénarios Chrome passent sur le ZIP extrait, dont l’enregistrement automatique hors ligne, l’identification exacte du signet, le retour aux deux positions et le déplacement tactile de la poignée sans perte de focus à 310 px de hauteur simulée. La revue indépendante confirme les corrections du focus et de la sortie après échec d’enregistrement. Les 32 fichiers du ZIP correspondent au build par SHA-256.
+
+**Ajustement 0.8.16.** L’éditeur prend place sous le bandeau du lecteur. Une coche dans le coin inférieur droit du champ remplace les commandes d’en-tête. Les onglets restent accessibles et l’ouvrage ne change qu’après enregistrement de la dernière saisie.
+
+**Contrôles 0.8.16.** Build, Gitleaks et `npm run quality` réussis. Les 984 tests Vitest passent avec 92,90 % des lignes et 85,20 % des branches couvertes. Les 24 scénarios Chrome passent sur le ZIP extrait, dont le retour au défilement d’origine, le glisser tactile avec clavier simulé, l’enregistrement au changement d’onglet hors ligne et la reprise après une erreur de stockage. La revue indépendante confirme la conservation du brouillon, de l’historique et du focus. Les 32 fichiers du ZIP correspondent au build par SHA-256. Le rendu avec le clavier natif reste à vérifier sur téléphone Android.
+
+**Ajustement 0.8.17.** La croix ferme la note avec la même sauvegarde que la coche. Le sommaire ouvert garde sa place à gauche en vue large. Ses liens déplacent le passage du volet supérieur sans changer la lecture de départ. Si la largeur du sommaire change pendant la note, la fermeture retrouve le bloc de lecture d’origine. Les séparateurs du sommaire, de la comparaison et de la note occupent 0,5 rem. Une zone tactile élargie autour de chaque poignée centrale permet de les saisir.
+
+**Contrôles 0.8.17.** `npm run quality` réussit avec 986 tests Vitest, 92,72 % des lignes et 85,05 % des branches couvertes. Les 36 scénarios Chrome passent sur le ZIP extrait. Ils vérifient la fermeture et la reprise de saisie après une erreur, la conservation de la lecture après déplacement du sommaire, ainsi que l’épaisseur des séparateurs et le glisser tactile depuis leur zone de prise. La revue indépendante confirme la conservation de l’ancre quand la largeur de lecture change pendant la note. Les 32 fichiers du ZIP correspondent au build par SHA-256 et passent Gitleaks. Les contrôles automatisés utilisent un clavier simulé pour Android.
 
 ## Autres pistes sans périmètre défini
 

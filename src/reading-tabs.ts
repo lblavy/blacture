@@ -21,6 +21,7 @@ interface TabControls {
 interface TabActions {
   reader: {
     captureTab(): ReaderTabView | undefined;
+    finishNoteBeforeLeaving(): Promise<boolean>;
     showTab(entry: CatalogEntry, saved?: ReaderTabView): Promise<void>;
     showTabLibrary(): Promise<void>;
   };
@@ -53,7 +54,7 @@ function isScrollKey(event: KeyboardEvent) {
   if (
     event.target instanceof Element &&
     event.target.closest(
-      "button, summary, input, select, textarea, a, [contenteditable], [role=separator]",
+      "button, summary, input, select, textarea, a, [contenteditable], [role=separator], #reader-note-editor",
     )
   )
     return false;
@@ -72,7 +73,9 @@ function isNonReadingGesture(event: Event) {
   return (
     event.target instanceof Element &&
     Boolean(
-      event.target.closest("[data-reader-consultation], [role=separator]"),
+      event.target.closest(
+        "[data-reader-consultation], [role=separator], #reader-note-editor",
+      ),
     )
   );
 }
@@ -337,6 +340,7 @@ export function mountReadingTabs(
     if (!tabs.includes(tab)) return;
     const alreadyActive = tab === active;
     if (!alreadyActive) {
+      if (!(await reader.finishNoteBeforeLeaving())) return;
       await saveCurrent();
       activate(tab);
       updateTabs([...records.values()]);
@@ -349,7 +353,10 @@ export function mountReadingTabs(
   async function closeTab(tab: Tab, at: number) {
     if (!tabs.includes(tab)) return;
     const isActive = tab === active;
-    if (isActive) await saveCurrent();
+    if (isActive) {
+      if (!(await reader.finishNoteBeforeLeaving())) return;
+      await saveCurrent();
+    }
     const record = recordFor(tab);
     const next = record
       ? await change({
@@ -374,6 +381,7 @@ export function mountReadingTabs(
       entries.set(workId, entry);
       const existing = tabs.find((tab) => tab.workId === workId);
       if (existing && recordFor(existing)) return switchTo(existing, at);
+      if (!(await reader.finishNoteBeforeLeaving())) return;
       await saveCurrent();
       const next = await change({ kind: "open", workId, at });
       selectBookTab(workId);

@@ -90,6 +90,18 @@ it("replie le sommaire compact lorsque le focus entre dans le texte", () => {
   expect(document.activeElement).toBe(reference);
 });
 
+it("garde le sommaire en place pendant la saisie dans le lecteur", () => {
+  const ui = controls();
+  mountReaderChrome(ui, new Viewport(false));
+  ui.outline.open = true;
+  ui.toolbar.inert = true;
+  const note = document.createElement("textarea");
+  ui.layout.append(note);
+  note.focus();
+  note.click();
+  expect(ui.outline.open).toBe(true);
+});
+
 it("garde le sommaire compact ouvert après une correction de progression", () => {
   const ui = controls();
   mountReaderChrome(ui, new Viewport(false));

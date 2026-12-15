@@ -6,6 +6,7 @@ import {
   type BookmarkSelection,
 } from "../domain/bookmarks";
 import type { ReadingIndex, ReadingPosition } from "../domain/progress";
+import { sameBookmarkSelection } from "./bookmark-selection";
 
 const highlightNames = {
   highlight: "reader-bookmark-highlight",
@@ -21,9 +22,19 @@ interface ReaderMark {
 }
 
 interface MarkedRange {
-  id: string;
+  mark: ReaderMark;
   range: Range;
-  size: number;
+}
+
+export interface BookmarkMarkSurface {
+  contents: HTMLElement;
+  markers?: HTMLElement;
+}
+
+interface BookmarkMarkActions {
+  openMarker(id: string): void;
+  activate(contents: HTMLElement, ids: string[]): void;
+  repaint(): void;
 }
 
 export function positionBookmark(
@@ -88,21 +99,20 @@ function interactiveTarget(target: EventTarget | null) {
 }
 
 export function mountBookmarkMarks(
-  contents: HTMLElement,
-  markers: HTMLElement,
-  show: (id: string) => void,
+  surfaces: readonly BookmarkMarkSurface[],
+  actions: BookmarkMarkActions,
   signal: AbortSignal,
 ) {
   let marks: ReaderMark[] = [];
-  let ranges: MarkedRange[] = [];
-  const buttons = new Map<string, HTMLButtonElement>();
+  const states = surfaces.map(({ contents, markers }) => ({
+    contents,
+    markers,
+    ranges: new Map<string, MarkedRange>(),
+    buttons: new Map<string, HTMLButtonElement>(),
+  }));
+  type SurfaceState = (typeof states)[number];
 
-  function showBookmark(event: MouseEvent, id: string) {
-    event.stopPropagation();
-    show(id);
-  }
-
-  function addMarker(mark: ReaderMark) {
+  function addMarker(mark: ReaderMark, markers: HTMLElement) {
     const { id, title, excerpt } = mark.bookmark;
     const button = document.createElement("button");
     button.type = "button";
@@ -112,15 +122,20 @@ export function mountBookmarkMarks(
       `Ouvrir le signet : ${excerpt || title || "Passage"}`,
     );
     button.title = "Ouvrir le signet";
-    button.addEventListener("click", (event) => showBookmark(event, id), {
-      signal,
-    });
+    button.addEventListener(
+      "click",
+      (event) => {
+        event.stopPropagation();
+        actions.openMarker(id);
+      },
+      { signal },
+    );
     markers.append(button);
-    buttons.set(id, button);
     return button;
   }
 
-  function positionMarkers() {
+  function positionMarkers({ contents, markers, buttons }: SurfaceState) {
+    if (!markers) return;
     const origin = markers.getBoundingClientRect();
     const shown = new Set<string>();
     for (const mark of marks) {
@@ -131,7 +146,8 @@ export function mountBookmarkMarks(
       )?.getBoundingClientRect();
       if (!bounds?.height) continue;
       const id = mark.bookmark.id;
-      const button = buttons.get(id) ?? addMarker(mark);
+      const button = buttons.get(id) ?? addMarker(mark, markers);
+      buttons.set(id, button);
       button.style.left = `${Math.max(bounds.left, 22) - origin.left}px`;
       button.style.top = `${bounds.top - origin.top}px`;
       shown.add(id);
@@ -143,6 +159,10 @@ export function mountBookmarkMarks(
     }
   }
 
+  function updateMarkerPositions() {
+    for (const state of states) positionMarkers(state);
+  }
+
   function paint() {
     const groups = {
       highlight: [],
@@ -150,15 +170,17 @@ export function mountBookmarkMarks(
       combined: [],
       quote: [],
     } as Record<keyof typeof highlightNames, Range[]>;
-    ranges = [];
-    for (const { bookmark, selection } of marks) {
-      if (!selection) continue;
-      const range = restoreBookmarkRange(contents, selection);
-      if (!range) continue;
-      groups[highlightType(bookmark)].push(range);
-      ranges.push({ id: bookmark.id, range, size: selection.quote.length });
+    for (const { contents, ranges } of states) {
+      ranges.clear();
+      for (const mark of marks) {
+        const { bookmark, selection } = mark;
+        if (!selection) continue;
+        const range = restoreBookmarkRange(contents, selection);
+        if (!range) continue;
+        groups[highlightType(bookmark)].push(range);
+        ranges.set(bookmark.id, { mark, range });
+      }
     }
-    ranges.sort((left, right) => left.size - right.size);
     for (const kind of Object.keys(
       highlightNames,
     ) as (keyof typeof highlightNames)[])
@@ -167,37 +189,63 @@ export function mountBookmarkMarks(
         groups[kind],
         kind === "combined" ? 1 : 0,
       );
-    positionMarkers();
+    updateMarkerPositions();
+    actions.repaint();
   }
 
-  function clickedText(event: MouseEvent) {
+  function clickedText(event: MouseEvent, { contents, ranges }: SurfaceState) {
     if (event.defaultPrevented || interactiveTarget(event.target)) return;
     if (event.button !== 0 || !document.getSelection()?.isCollapsed) return;
-    const match = ranges.find(({ range }) =>
+    const matches = [...ranges].filter(([, { range }]) =>
       Array.from(range.getClientRects()).some((rect) =>
         rectangleContains(rect, event.clientX, event.clientY),
       ),
     );
-    if (match) showBookmark(event, match.id);
+    if (!matches.length) return;
+    event.stopPropagation();
+    matches.sort(
+      ([, a], [, b]) =>
+        (a.mark.selection?.quote.length ?? 0) -
+        (b.mark.selection?.quote.length ?? 0),
+    );
+    actions.activate(
+      contents,
+      matches.map(([id]) => id),
+    );
   }
 
-  contents.addEventListener("click", clickedText, { signal });
-  contents.addEventListener("toggle", positionMarkers, {
-    signal,
-    capture: true,
-  });
   const resize =
     typeof ResizeObserver === "function"
-      ? new ResizeObserver(positionMarkers)
+      ? new ResizeObserver(updateMarkerPositions)
       : undefined;
-  resize?.observe(contents);
   const observeFragments = new MutationObserver(paint);
-  observeFragments.observe(contents, { childList: true });
+  for (const state of states) {
+    const { contents } = state;
+    contents.addEventListener("click", (event) => clickedText(event, state), {
+      signal,
+    });
+    contents.addEventListener("toggle", () => positionMarkers(state), {
+      signal,
+      capture: true,
+    });
+    resize?.observe(contents);
+    observeFragments.observe(contents, { childList: true });
+  }
 
   return {
     update(next: ReaderMark[]) {
       marks = next;
       paint();
+    },
+    get(contents: HTMLElement, id: string) {
+      return states
+        .find((state) => state.contents === contents)
+        ?.ranges.get(id);
+    },
+    findExact(selection: BookmarkSelection) {
+      return marks.find((mark) =>
+        sameBookmarkSelection(mark.selection, selection),
+      )?.bookmark;
     },
     dispose() {
       resize?.disconnect();

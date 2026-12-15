@@ -166,6 +166,7 @@ function canRead(toolbar: HTMLElement) {
   return (
     document.visibilityState === "visible" &&
     document.hasFocus() &&
+    !toolbar.inert &&
     !toolbar.querySelector(":scope > details[open]")
   );
 }

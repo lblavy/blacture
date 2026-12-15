@@ -1,10 +1,12 @@
 import {
+  type Bookmark,
   type BookmarkEdit,
   type BookmarkRecord,
   type BookmarkSelection,
   type BookmarkTarget,
 } from "../domain/bookmarks";
 import {
+  editBookmark,
   readBookmarks,
   readReadingIndex,
   saveBookmarkAnnotation,
@@ -16,6 +18,7 @@ import {
   mountBookmarkMarks,
   paintHighlight,
   positionBookmark,
+  type BookmarkMarkSurface,
 } from "./bookmark-marks";
 import {
   captureBookmarkSelection,
@@ -28,13 +31,23 @@ import {
   readingViewport,
   scrollReadingBy,
 } from "./viewport";
+import "./bookmark-context.css";
 
 export interface BookmarkAnnotationControls {
   tools: HTMLElement;
   highlight: HTMLButtonElement;
   review: HTMLButtonElement;
+  note: HTMLButtonElement;
+  show: HTMLButtonElement;
+  choices: HTMLElement;
   status: HTMLElement;
   markers: HTMLElement;
+}
+
+export interface BookmarkNoteContext {
+  contents: HTMLElement;
+  target: BookmarkTarget;
+  bookmark?: Bookmark;
 }
 
 interface AnnotationReader {
@@ -44,9 +57,22 @@ interface AnnotationReader {
   target: (selection: BookmarkSelection) => BookmarkTarget | undefined;
   changed: () => void;
   showMark: (id: string) => void;
+  consultation?: BookmarkMarkSurface;
+  openNote?: (source: BookmarkNoteContext) => void;
 }
 
 const visited = "reader-bookmark-visited";
+const activeHighlight = "reader-bookmark-active";
+
+interface PickedSelection {
+  contents: HTMLElement;
+  selection: BookmarkSelection;
+}
+
+interface ActiveMarks {
+  contents: HTMLElement;
+  ids: string[];
+}
 
 function scrollToRange(
   range: Range,
@@ -79,21 +105,38 @@ export function mountBookmarkAnnotations(
   const { contents, header } = reader;
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
+  const surfaces: BookmarkMarkSurface[] = [
+    { contents, markers: controls.markers },
+  ];
+  if (reader.consultation) surfaces.push(reader.consultation);
+  const reviewLabel = controls.review.querySelector(
+    "[data-annotation-review-label]",
+  );
   const marks = mountBookmarkMarks(
-    contents,
-    controls.markers,
-    reader.showMark,
+    surfaces,
+    {
+      openMarker(id) {
+        clearSelection();
+        reader.showMark(id);
+      },
+      activate: activateMarks,
+      repaint: renderActive,
+    },
     listeners.signal,
   );
   let reading: AbortController | undefined;
   let editionKey: string | undefined;
-  let picked: BookmarkSelection | undefined;
-  let pressed: { button: Element; selection: BookmarkSelection } | undefined;
+  let readingMarks: Promise<void> | undefined;
+  let loaded = false;
+  let picked: PickedSelection | undefined;
+  let pressed: { button: Element; picked: PickedSelection } | undefined;
+  let active: ActiveMarks | undefined;
   let revealed: BookmarkSelection | undefined;
   let revealScroll = 0;
   let writing: Promise<void> = Promise.resolve();
   let feedback: number | undefined;
   let toolbarFrame: number | undefined;
+  let reviewing = false;
 
   function displayStatus(message: string, failed = false) {
     window.clearTimeout(feedback);
@@ -107,14 +150,28 @@ export function mountBookmarkAnnotations(
     picked = undefined;
     pressed = undefined;
     revealed = undefined;
+    clearActive();
+    hideToolbar();
+    paintHighlight(visited, []);
+  }
+
+  function clearActive() {
+    active = undefined;
+    paintHighlight(activeHighlight, []);
+    controls.choices.replaceChildren();
+    delete controls.tools.dataset.bookmarkId;
+  }
+
+  function hideToolbar() {
     controls.tools.hidden = true;
     controls.tools.removeAttribute("data-anchored");
-    paintHighlight(visited, []);
+    delete controls.tools.dataset.annotationMode;
   }
 
   function clear() {
     reading?.abort();
     editionKey = undefined;
+    loaded = false;
     clearSelection();
     marks.update([]);
     displayStatus("");
@@ -124,32 +181,171 @@ export function mountBookmarkAnnotations(
     if (controls.tools.hidden || toolbarFrame !== undefined) return;
     toolbarFrame = window.requestAnimationFrame(() => {
       toolbarFrame = undefined;
-      const selection = document.getSelection();
-      if (picked && selection?.rangeCount)
+      positionToolbar();
+    });
+  }
+
+  function positionedMarks() {
+    const current = active;
+    return (
+      current?.ids.flatMap((id) => {
+        const position = marks.get(current.contents, id);
+        return position ? [position] : [];
+      }) ?? []
+    );
+  }
+
+  function positionToolbar() {
+    if (controls.tools.hidden) return;
+    const current = active;
+    if (current) {
+      const visible = positionedMarks().some(({ range }) =>
         positionSelectionToolbar(
           controls.tools,
           header,
-          selection.getRangeAt(0),
-        );
+          range,
+          current.contents,
+        ),
+      );
+      if (!visible) clearSelection();
+      return;
+    }
+    const selection = document.getSelection();
+    if (picked && selection?.rangeCount)
+      positionSelectionToolbar(
+        controls.tools,
+        header,
+        selection.getRangeAt(0),
+        picked.contents,
+      );
+  }
+
+  function setReviewLabel(label: string, accessible: string) {
+    if (reviewLabel) reviewLabel.textContent = label;
+    controls.review.setAttribute("aria-label", accessible);
+  }
+
+  function showToolbar(mode: "selection" | "bookmark" | "overlap") {
+    controls.tools.hidden = false;
+    controls.tools.dataset.annotationMode = mode;
+    controls.tools.setAttribute(
+      "aria-label",
+      mode === "selection" ? "Annoter la sélection" : "Actions du signet",
+    );
+    controls.highlight.hidden = mode !== "selection";
+    controls.review.hidden = mode === "overlap";
+    controls.note.hidden = mode === "overlap" || !reader.openNote;
+    controls.show.hidden = mode !== "bookmark";
+    controls.choices.hidden = mode !== "overlap";
+    scheduleToolbarPosition();
+  }
+
+  function chooseOne(id: string) {
+    if (!active?.ids.includes(id)) return;
+    active.ids = [id];
+    renderActive();
+    const first = controls.note.hidden ? controls.review : controls.note;
+    first.focus({ preventScroll: true });
+  }
+
+  function renderChoices(matches: ReturnType<typeof positionedMarks>) {
+    const label = document.createElement("p");
+    label.textContent = `${matches.length} signets`;
+    const choices = matches.map(({ mark: { bookmark, selection } }) => {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.dataset.bookmarkChoice = bookmark.id;
+      const quote = selection?.quote.trim().replace(/\s+/gu, " ");
+      option.textContent =
+        quote && quote.length > 200
+          ? `${quote.slice(0, 130).trimEnd()}… ${quote.slice(-60).trimStart()}`
+          : quote || bookmark.excerpt || bookmark.title || "Passage";
+      return option;
     });
+    controls.choices.replaceChildren(label, ...choices);
+  }
+
+  function renderActive() {
+    if (!active) return;
+    const positions = positionedMarks();
+    const [position] = positions;
+    if (!position) {
+      clearSelection();
+      return;
+    }
+    if (positions.length > 1) {
+      paintHighlight(activeHighlight, []);
+      renderChoices(positions);
+      showToolbar("overlap");
+      return;
+    }
+    const { bookmark } = position.mark;
+    active.ids = [bookmark.id];
+    controls.tools.dataset.bookmarkId = bookmark.id;
+    controls.note.setAttribute(
+      "aria-label",
+      bookmark.note ? "Modifier la note" : "Ajouter une note",
+    );
+    setReviewLabel(
+      bookmark.toReview ? "Traité" : "À traiter",
+      bookmark.toReview
+        ? "Marquer le signet comme traité"
+        : "Mettre le signet à traiter",
+    );
+    paintHighlight(activeHighlight, [position.range], 3);
+    showToolbar("bookmark");
+  }
+
+  function activateMarks(surface: HTMLElement, ids: string[]) {
+    clearSelection();
+    active = { contents: surface, ids };
+    renderActive();
+  }
+
+  function findSelection(range: Range) {
+    for (const { contents: surface } of surfaces) {
+      const selection = captureBookmarkSelection(surface, range);
+      if (selection) return { contents: surface, selection };
+    }
+    return undefined;
+  }
+
+  function noteLabel(selection: BookmarkSelection) {
+    return marks.findExact(selection)?.note
+      ? "Modifier la note"
+      : "Ajouter une note";
   }
 
   function selectionChanged() {
     const selection = document.getSelection();
     picked = selection?.rangeCount
-      ? captureBookmarkSelection(contents, selection.getRangeAt(0))
+      ? findSelection(selection.getRangeAt(0))
       : undefined;
-    controls.tools.hidden = !picked && !pressed;
-    scheduleToolbarPosition();
+    if (selection && !selection.isCollapsed) clearActive();
+    const saved = picked ?? pressed?.picked;
+    if (saved) {
+      controls.note.setAttribute("aria-label", noteLabel(saved.selection));
+      setReviewLabel("À traiter", "Mettre la sélection à traiter");
+      showToolbar("selection");
+    } else if (!active) hideToolbar();
   }
 
-  async function refresh() {
+  function refresh() {
     const book = reader.book();
-    if (!book) return;
+    if (!book) return Promise.resolve();
     const controller = new AbortController();
     reading?.abort();
     reading = controller;
+    if (editionKey !== book.key) loaded = false;
     editionKey = book.key;
+    readingMarks = loadMarks(book, controller);
+    return readingMarks;
+  }
+
+  async function loadMarks(
+    book: { key: string; manifest: Manifest },
+    controller: AbortController,
+  ) {
     const { editionId, workId } = book.manifest;
     try {
       const records = await readBookmarks(workId, controller.signal);
@@ -158,6 +354,7 @@ export function mountBookmarkAnnotations(
         ? await readReadingIndex(book.key, book.manifest, controller.signal)
         : undefined;
       controller.signal.throwIfAborted();
+      loaded = true;
       marks.update(
         records.flatMap((record) => {
           const mark =
@@ -179,7 +376,7 @@ export function mountBookmarkAnnotations(
   }
 
   function activate(edit: BookmarkEdit, message: string) {
-    const selection = pressed?.selection ?? picked;
+    const selection = (pressed?.picked ?? picked)?.selection;
     if (!selection) return;
     const key = reader.book()?.key;
     const target = reader.target(selection);
@@ -199,6 +396,87 @@ export function mountBookmarkAnnotations(
           );
       }
     });
+  }
+
+  function currentMark() {
+    if (!active || active.ids.length !== 1) return;
+    return marks.get(active.contents, active.ids[0]!)?.mark;
+  }
+
+  function toggleReview() {
+    const mark = currentMark();
+    if (!mark) {
+      activate({ toReview: true }, "Passage ajouté aux signets à traiter.");
+      return;
+    }
+    const book = reader.book();
+    if (!book || reviewing) return;
+    const toReview = !mark.bookmark.toReview;
+    reviewing = true;
+    controls.review.disabled = true;
+    writing = writing.then(async () => {
+      try {
+        await editBookmark(book.manifest.workId, mark.bookmark.id, {
+          toReview,
+        });
+        reader.changed();
+        if (reader.book()?.key === book.key) await refresh();
+      } catch (error) {
+        if (reader.book()?.key === book.key)
+          displayStatus(
+            error instanceof Error ? error.message : "Signet non enregistré.",
+            true,
+          );
+      } finally {
+        reviewing = false;
+        controls.review.disabled = false;
+      }
+    });
+  }
+
+  function openSelectedNote() {
+    const mark = currentMark();
+    const book = reader.book();
+    if (!book) return;
+    if (active && mark?.selection) {
+      startNote(active.contents, mark.selection, mark.bookmark);
+      return;
+    }
+    const selection = pressed?.picked ?? picked;
+    if (!selection) return;
+    if (loaded || !readingMarks) {
+      startNote(selection.contents, selection.selection);
+      return;
+    }
+    void readingMarks.then(() => {
+      const current = pressed?.picked ?? picked;
+      if (reader.book()?.key === book.key && loaded && current === selection)
+        startNote(selection.contents, selection.selection);
+    });
+  }
+
+  function startNote(
+    surface: HTMLElement,
+    selection: BookmarkSelection,
+    existing?: Bookmark,
+  ) {
+    const target = reader.target(selection);
+    if (!target || !reader.openNote) return;
+    const bookmark = existing ?? marks.findExact(selection);
+    clearSelection();
+    document.getSelection()?.removeAllRanges();
+    reader.openNote({
+      contents: surface,
+      target,
+      ...(bookmark ? { bookmark } : {}),
+    });
+  }
+
+  function openBookmark() {
+    const current = currentMark();
+    if (!current) return;
+    clearSelection();
+    reader.showMark(current.bookmark.id);
   }
 
   function reveal(selection: BookmarkSelection) {
@@ -237,14 +515,15 @@ export function mountBookmarkAnnotations(
 
   document.addEventListener("selectionchange", selectionChanged, options);
   document.addEventListener("pointerup", releaseAction, options);
-  listenReadingScroll(
-    contents,
-    () => {
-      clearVisitedAfterScroll();
-      scheduleToolbarPosition();
-    },
-    listeners.signal,
-  );
+  for (const { contents: surface } of surfaces)
+    listenReadingScroll(
+      surface,
+      () => {
+        if (surface === contents) clearVisitedAfterScroll();
+        scheduleToolbarPosition();
+      },
+      listeners.signal,
+    );
   window.addEventListener("resize", scheduleToolbarPosition, options);
   window.visualViewport?.addEventListener(
     "scroll",
@@ -263,7 +542,7 @@ export function mountBookmarkAnnotations(
       if (!picked || !(event.target instanceof Element)) return;
       const button = event.target.closest("button");
       if (!button) return;
-      pressed = { button, selection: picked };
+      pressed = { button, picked };
       event.preventDefault();
     },
     options,
@@ -281,9 +560,33 @@ export function mountBookmarkAnnotations(
     () => activate({ highlighted: true }, "Passage surligné."),
     options,
   );
-  controls.review.addEventListener(
+  controls.review.addEventListener("click", toggleReview, options);
+  controls.note.addEventListener("click", openSelectedNote, options);
+  controls.show.addEventListener("click", openBookmark, options);
+  controls.choices.addEventListener(
     "click",
-    () => activate({ toReview: true }, "Passage ajouté aux signets à traiter."),
+    ({ target }) => {
+      const choice =
+        target instanceof Element &&
+        target.closest<HTMLElement>("[data-bookmark-choice]");
+      if (choice && choice.dataset.bookmarkChoice)
+        chooseOne(choice.dataset.bookmarkChoice);
+    },
+    options,
+  );
+  document.addEventListener(
+    "click",
+    ({ target }) => {
+      if (active && target instanceof Node && !controls.tools.contains(target))
+        clearSelection();
+    },
+    options,
+  );
+  document.addEventListener(
+    "keydown",
+    ({ key }) => {
+      if (key === "Escape" && active) clearSelection();
+    },
     options,
   );
 
@@ -294,7 +597,7 @@ export function mountBookmarkAnnotations(
     clear,
     clearSelection,
     reveal,
-    current: () => picked ?? revealed,
+    current: () => picked?.selection ?? revealed,
     settled: () => writing,
     dispose() {
       clear();

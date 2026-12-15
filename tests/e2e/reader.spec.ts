@@ -163,6 +163,7 @@ test("Chrome fills and resizes the outline and keeps the preference after reload
   const divider = page.getByRole("separator", { name: "Largeur du sommaire" });
   const initial = (await outline.boundingBox())!.width;
   const { x, y, width, height } = (await divider.boundingBox())!;
+  assert.ok(width >= 7 && width <= 9);
   await page.mouse.move(x + width / 2, y + height / 2);
   await page.mouse.down();
   await page.mouse.move(x + width / 2 + 90, y + height / 2, { steps: 4 });

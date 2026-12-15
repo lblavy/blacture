@@ -1,0 +1,115 @@
+#reader-note-editor {
+  position: fixed;
+  inset: auto;
+  inset-inline-start: var(--note-viewport-left);
+  inset-block-start: var(--note-viewport-top);
+  inline-size: var(--note-viewport-width);
+  block-size: var(--note-viewport-height);
+  z-index: 1;
+}
+
+.reader-layout:has(> #reader-note-editor:not([hidden]))
+  > :is(#reader-comparison-panes, #reader-toc-panel:not([open])) {
+  visibility: hidden;
+}
+
+body:has(#reader-note-editor:not([hidden])) {
+  overflow-y: hidden;
+}
+
+.bookmark-note-panes {
+  display: grid;
+  grid-template-rows:
+    minmax(0, var(--reader-primary-share, 1fr))
+    var(--reader-divider-size)
+    minmax(0, var(--reader-consultation-share, 1fr));
+  block-size: 100%;
+  padding: 0.15rem;
+}
+
+#reader-note-passage {
+  overflow-x: initial;
+}
+
+#reader-note-passage-status:empty,
+#reader-note-status:empty {
+  display: none;
+}
+
+#reader-note-excerpt {
+  padding-inline-start: 0.6rem;
+  border-inline-start: 2px solid var(--accent);
+  overflow-wrap: anywhere;
+}
+
+::highlight(reader-note-passage) {
+  background-color: var(--bookmark-mark);
+  color: var(--bookmark-mark-text);
+}
+
+.bookmark-note-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.bookmark-note-input-wrap {
+  position: relative;
+  flex: 1;
+  display: flex;
+  min-block-size: 2.75rem;
+}
+
+#reader-note-input {
+  flex: 1;
+  inline-size: 100%;
+  padding: 0.55rem 5.85rem 0.55rem 0.6rem;
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius, 0.35rem);
+  background: var(--paper);
+  font: inherit;
+  resize: none;
+}
+
+.bookmark-note-actions {
+  position: absolute;
+  inset-inline-end: 0.15rem;
+  inset-block-end: 0.15rem;
+  display: flex;
+}
+
+.bookmark-note-actions > button {
+  display: grid;
+  place-items: center;
+  inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+  border: 1px solid transparent;
+}
+
+.bookmark-note-actions > button:is(:hover, :focus-visible) {
+  background: var(--warm-white);
+  border-color: var(--border);
+}
+
+.bookmark-note-actions svg {
+  inline-size: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#reader-note-status {
+  margin: 0;
+}
+
+#reader-note-discard {
+  align-self: flex-start;
+}

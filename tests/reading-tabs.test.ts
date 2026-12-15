@@ -33,6 +33,7 @@ function fixture(reloadedBook?: string) {
   const records = new Map<string, ReadingTab>();
   const reader = {
     captureTab: vi.fn(),
+    finishNoteBeforeLeaving: vi.fn().mockResolvedValue(true),
     showTab: vi.fn().mockResolvedValue(undefined),
     showTabLibrary: vi.fn().mockResolvedValue(undefined),
   };
@@ -88,6 +89,43 @@ function fixture(reloadedBook?: string) {
 }
 
 describe("reading tabs", () => {
+  it("waits for the note save before activating another tab", async () => {
+    const { tabs, reader, pick } = fixture();
+    await tabs.open(book("A"));
+    let finish!: (saved: boolean) => void;
+    reader.finishNoteBeforeLeaving.mockReturnValueOnce(
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    pick("Bibliothèque").click();
+    await vi.waitFor(() =>
+      expect(reader.finishNoteBeforeLeaving).toHaveBeenCalledTimes(2),
+    );
+    expect(reader.showTabLibrary).not.toHaveBeenCalled();
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+    finish(true);
+    await tabs.settled();
+    expect(pick("Bibliothèque").getAttribute("aria-current")).toBe("page");
+  });
+
+  it.each(["switch", "close", "open"] as const)(
+    "keeps the active book if the note blocks a tab %s",
+    async (action) => {
+      const { tabs, reader, pick, records } = fixture();
+      await tabs.open(book("A"));
+      reader.finishNoteBeforeLeaving.mockResolvedValue(false);
+      if (action === "switch") pick("Bibliothèque").click();
+      else if (action === "close") pick("Fermer l’onglet A").click();
+      else await tabs.open(book("B"));
+      await tabs.settled();
+      expect(pick("A").getAttribute("aria-current")).toBe("page");
+      expect([...records.keys()]).toEqual(["A"]);
+      expect(reader.showTabLibrary).not.toHaveBeenCalled();
+    },
+  );
+
   it("reactivates an existing book and keeps the pinned library tab", async () => {
     const { tabs, reader, pick, change } = fixture();
     await tabs.open(book("A"));

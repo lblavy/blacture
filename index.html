@@ -510,8 +510,21 @@
               <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                 <path d="M5 21V4m0 1h13l-3 4 3 4H5" />
               </svg>
-              À traiter
+              <span data-annotation-review-label>À traiter</span>
             </button>
+            <button type="button" id="reader-selection-note">Note</button>
+            <button
+              type="button"
+              id="reader-selection-bookmark"
+              aria-label="Ouvrir dans Signets"
+              title="Ouvrir dans Signets"
+              hidden
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M6 4h12v17l-6-4-6 4V4Z" />
+              </svg>
+            </button>
+            <div id="reader-selection-choices" hidden></div>
           </div>
           <p id="reader-annotation-status" role="status"></p>
         </div>
@@ -769,10 +782,14 @@
                 <p id="reader-progress-error" role="status"></p>
                 <article
                   id="fragment-preview"
+                  class="reader-text"
                   aria-label="Contenu de l’ouvrage"
                   tabindex="-1"
                 ></article>
-                <div id="reader-bookmark-markers"></div>
+                <div
+                  id="reader-bookmark-markers"
+                  class="reader-bookmark-markers"
+                ></div>
                 <nav
                   class="fragment-actions"
                   aria-label="Navigation dans l’ouvrage"
@@ -811,12 +828,89 @@
                 <p id="reader-comparison-status" role="status"></p>
                 <article
                   id="reader-comparison-content"
+                  class="reader-text"
                   aria-label="Contenu du passage consulté"
+                  tabindex="-1"
                 ></article>
+                <div
+                  id="reader-consultation-bookmark-markers"
+                  class="reader-bookmark-markers"
+                ></div>
               </div>
             </section>
           </div>
           <div class="reader-scenery" aria-hidden="true"></div>
+          <section id="reader-note-editor" aria-label="Note de lecture" hidden>
+            <div id="reader-note-panes" class="bookmark-note-panes">
+              <div
+                id="reader-note-viewport"
+                class="bookmark-note-passage reader-column"
+                data-reader-scroll-pane
+                tabindex="0"
+                aria-label="Passage annoté"
+              >
+                <div class="reader-consultation-sheet">
+                  <p id="reader-note-passage-status" role="status"></p>
+                  <p id="reader-note-excerpt" hidden></p>
+                  <article
+                    id="reader-note-passage"
+                    class="reader-text"
+                  ></article>
+                </div>
+              </div>
+              <div
+                id="reader-note-divider"
+                class="reader-comparison-divider"
+                role="separator"
+                aria-label="Hauteur du passage"
+                aria-controls="reader-note-viewport"
+                aria-orientation="horizontal"
+                tabindex="0"
+              ></div>
+              <div class="bookmark-note-fields">
+                <div class="bookmark-note-input-wrap">
+                  <label for="reader-note-input" class="visually-hidden"
+                    >Note</label
+                  >
+                  <textarea id="reader-note-input" rows="3"></textarea>
+                  <div class="bookmark-note-actions">
+                    <button
+                      type="button"
+                      id="reader-note-done"
+                      aria-label="Terminé"
+                      title="Terminé"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path d="m5 12 4 4L19 6" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      id="reader-note-close"
+                      aria-label="Fermer la note"
+                      title="Fermer la note"
+                    >
+                      <svg
+                        viewBox="0 0 24 24"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path d="m6 6 12 12M18 6 6 18" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <p id="reader-note-status" role="status"></p>
+                <button type="button" id="reader-note-discard" hidden>
+                  Quitter sans enregistrer
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       </section>
     </main>

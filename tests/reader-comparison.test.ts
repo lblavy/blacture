@@ -109,6 +109,7 @@ function setup() {
     mainTools: [
       get<HTMLDetailsElement>("reader-search"),
       get<HTMLButtonElement>("reader-skim"),
+      get<HTMLDetailsElement>("reader-bookmarks"),
     ],
   };
   const controller = mountReadingComparison(
@@ -358,6 +359,23 @@ it("shares typography and activates the main view for existing reading tools", a
   await controller.beforeReaderChange();
   expect(controls.secondary.hidden).toBe(true);
   expect(reader.restoreComparisonPrimary).not.toHaveBeenCalled();
+});
+
+it("keeps the consulted pane visible when opening a bookmark from its text", () => {
+  const { controls } = setup();
+  chooseLayout(controls, "single");
+  const bookmarks = controls.mainTools[2] as HTMLDetailsElement;
+  bookmarks.setAttribute("data-keep-comparison-view", "");
+  bookmarks.open = true;
+  bookmarks.dispatchEvent(new Event("toggle"));
+  expect(controls.secondary.dataset.comparisonActive).toBe("true");
+  expect(bookmarks.hasAttribute("data-keep-comparison-view")).toBe(false);
+
+  bookmarks.open = false;
+  bookmarks.dispatchEvent(new Event("toggle"));
+  bookmarks.open = true;
+  bookmarks.dispatchEvent(new Event("toggle"));
+  expect(controls.primary.dataset.comparisonActive).toBe("true");
 });
 
 it("reports an unavailable comparison passage and leaves the main view usable", async () => {

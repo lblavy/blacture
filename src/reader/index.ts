@@ -14,6 +14,10 @@ import {
   type BookmarkAnnotationControls,
 } from "./bookmark-annotations";
 import {
+  mountBookmarkNoteEditor,
+  type BookmarkNoteEditorControls,
+} from "./bookmark-note-editor";
+import {
   mountBookmarkPanel,
   type BookmarkPanelControls,
 } from "./bookmark-panel";
@@ -79,6 +83,8 @@ interface ReaderControls {
   progress: ProgressControls;
   bookmarks: BookmarkPanelControls;
   annotation?: BookmarkAnnotationControls;
+  consultationAnnotations?: { contents: HTMLElement; markers: HTMLElement };
+  noteEditor?: BookmarkNoteEditorControls;
   search: BookSearchControls;
   skim: HTMLButtonElement;
   history?: { back: HTMLButtonElement; forward: HTMLButtonElement };
@@ -88,6 +94,7 @@ interface ReaderControls {
   onTabSkimming?: () => void;
   onComparisonReaderChanged?: (key: string | undefined) => void;
   onComparisonPrimaryPosition?: () => void;
+  captureComparisonViewport?: () => (() => void) | undefined;
 }
 
 export interface ReaderTabView {
@@ -185,6 +192,8 @@ export function startReader(
   let lastPrimaryPosition: ReadingTabPosition | undefined;
   let searchOrigin: PassageHistoryPoint | undefined;
   let searchArrived = false;
+  let historyWaitingForNote = false;
+  let restoreNotePosition: (() => void) | undefined;
 
   function publishTabRoute(key: string | undefined) {
     if (key === publishedTabRoute) return;
@@ -202,12 +211,72 @@ export function startReader(
     ({ sections }, modes) => outline.setProgress(sections, modes),
     journalChanged,
   );
+  function createNoteEditor() {
+    if (!controls.noteEditor) return;
+    return mountBookmarkNoteEditor(controls.noteEditor, {
+      typography: controls.contents,
+      changed: annotationsChanged,
+      openChanged: noteModeChanged,
+      passageChanged: selectOutline,
+    });
+  }
+  const noteEditor = createNoteEditor();
+
+  function rememberNotePosition() {
+    const panes = [controls.contents];
+    if (controls.consultationAnnotations)
+      panes.push(controls.consultationAnnotations.contents);
+    const widths = panes.map((pane) => pane.getBoundingClientRect().width);
+    const restore =
+      controls.captureComparisonViewport?.() ??
+      captureComparisonResizePosition();
+    return () => {
+      if (
+        panes.some(
+          (pane, index) =>
+            Math.abs(pane.getBoundingClientRect().width - widths[index]!) > 1,
+        )
+      )
+        restore?.();
+    };
+  }
+
+  function noteModeChanged(open: boolean) {
+    controls.progress.toolbar.inert = open || controls.panel.inert;
+    if (open) restoreNotePosition = rememberNotePosition();
+    else {
+      restoreNotePosition?.();
+      restoreNotePosition = undefined;
+      selectOutline();
+    }
+    controls.contents.dispatchEvent(new Event(readerLayoutChanged));
+    if (!open && historyWaitingForNote) {
+      historyWaitingForNote = false;
+      queueMicrotask(() => void synchronize());
+    }
+  }
+
+  async function finishNoteBeforeLeaving() {
+    const pendingHistory = historyWaitingForNote;
+    historyWaitingForNote = false;
+    const saved = (await noteEditor?.close(false)) ?? true;
+    if (!saved) historyWaitingForNote ||= pendingHistory;
+    return saved;
+  }
   const bookmarks = mountBookmarkPanel(controls.bookmarks, {
     book: () => book,
     reading: ({ key, manifest }, signal) =>
       progress.bookmarkReading(key, manifest, signal),
     current: ({ key }, index) => bookmarkTarget(key, index),
     jump: jumpFromBookmark,
+    ...(noteEditor && {
+      openNote(source) {
+        const returnFocus =
+          (comparisonOutline && controls.consultationAnnotations?.contents) ||
+          controls.contents;
+        noteEditor.open({ ...source, returnFocus });
+      },
+    }),
     changed() {
       void annotations?.panelChanged();
       journalChanged?.();
@@ -220,13 +289,36 @@ export function startReader(
       header,
       book: () => book,
       target: selectionTarget,
-      showMark: (id) => void bookmarks.showMark(id),
-      changed() {
-        void bookmarks.refresh();
-        void annotations?.refresh();
-        journalChanged?.();
+      showMark(id) {
+        if (!controls.bookmarks.panel.open)
+          controls.bookmarks.panel.setAttribute(
+            "data-keep-comparison-view",
+            "",
+          );
+        void bookmarks.showMark(id);
       },
+      ...(controls.consultationAnnotations && {
+        consultation: controls.consultationAnnotations,
+      }),
+      ...(noteEditor && {
+        openNote({ contents: source, target, bookmark }) {
+          if (!book) return;
+          noteEditor.open({
+            book,
+            target,
+            returnFocus: source,
+            ...(bookmark && { existing: bookmark }),
+          });
+        },
+      }),
+      changed: annotationsChanged,
     });
+
+  function annotationsChanged() {
+    void bookmarks.refresh();
+    void annotations?.refresh();
+    journalChanged?.();
+  }
   const search = mountBookSearchPanel(controls.search, {
     source: () =>
       book && {
@@ -287,9 +379,13 @@ export function startReader(
       !ready || !(comparisonHistory?.canForward ?? passageHistory.canMove(1));
   }
 
-  function selectOutline() {
+  function selectOutline(consultedFragment?: string) {
     if (!displayed) return;
-    const fragment = comparisonOutline?.fragmentId ?? displayed.fragment;
+    const fragment =
+      consultedFragment ??
+      noteEditor?.currentFragment() ??
+      comparisonOutline?.fragmentId ??
+      displayed.fragment;
     const section = displayed.book.lookup.get(fragment)?.section;
     if (section) outline.select(section);
   }
@@ -480,7 +576,12 @@ export function startReader(
   }
 
   function showScrolledPosition(fragment: string) {
-    if (!displayed || controls.panel.inert || fragment === displayed.fragment)
+    if (
+      !displayed ||
+      controls.panel.inert ||
+      noteEditor?.isOpen() ||
+      fragment === displayed.fragment
+    )
       return;
     const navigation = displayed.book;
     const position = navigation.lookup.get(fragment);
@@ -642,7 +743,7 @@ export function startReader(
     await render(restored, [], false);
   }
 
-  function synchronize(fromSearch = false, tab?: ReaderTabView) {
+  function synchronize(fromSearch = false, tab?: ReaderTabView): Promise<void> {
     if (controls.panel.inert) return rendering;
     const hash = location.hash;
     const route = parseReaderRoute(hash);
@@ -650,10 +751,18 @@ export function startReader(
     const recover = !tab && route ? shouldRestoreSkimmedRoute(route) : false;
     const entry = hash + JSON.stringify(nextTrail) + (recover ? "skim" : "");
     if (tab || entry !== lastEntry) {
+      const waiting = finishNoteForHistory();
+      if (waiting) return waiting;
       lastEntry = entry;
       rendering = renderEntry(route, nextTrail, fromSearch, recover, tab);
     }
     return rendering;
+  }
+
+  function finishNoteForHistory() {
+    if (!noteEditor?.isOpen()) return;
+    historyWaitingForNote = true;
+    return noteEditor.close(false).then(() => {});
   }
 
   function renderEntry(
@@ -984,6 +1093,7 @@ export function startReader(
   }
 
   function goToFragment(fragment: string) {
+    if (noteEditor?.jumpTo(fragment)) return;
     if (comparisonOutline) comparisonOutline.jump(fragment);
     else if (book) void navigatePassage({ book: book.key, fragment });
   }
@@ -1158,6 +1268,7 @@ export function startReader(
   return {
     open,
     captureTab,
+    finishNoteBeforeLeaving,
     showTab,
     showTabLibrary: () => navigate(),
     comparisonSnapshot,
@@ -1175,6 +1286,7 @@ export function startReader(
         progress.settled(),
         bookmarks.settled(),
         annotations?.settled(),
+        noteEditor?.settled(),
       ]);
     },
     preservePositionForReload() {
@@ -1210,7 +1322,7 @@ export function startReader(
       let resumeProgress: (() => void) | undefined;
       function release() {
         controls.panel.inert = false;
-        controls.progress.toolbar.inert = false;
+        controls.progress.toolbar.inert = noteEditor?.isOpen() ?? false;
         reloadPosition = undefined;
         resumeProgress?.();
         void synchronize();
@@ -1229,6 +1341,7 @@ export function startReader(
         preferencesSettled(),
         bookmarks.settled(),
         annotations?.settled(),
+        noteEditor?.settled(),
       ]);
       for (const result of results) {
         if (result.status === "rejected") {
@@ -1244,6 +1357,7 @@ export function startReader(
       pendingResume?.abort();
       bookmarks.dispose();
       annotations?.dispose();
+      noteEditor?.dispose();
       search.dispose();
       flow.dispose();
       progress.dispose();
