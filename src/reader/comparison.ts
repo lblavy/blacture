@@ -1,8 +1,9 @@
+import type { ReadingPosition } from "../domain/progress";
 import type { ReadingTabPosition } from "../domain/reading-tabs";
 import { setStatusMessage } from "../status-message";
-import type { Manifest } from "../storage";
+import { readManifest, type Manifest } from "../storage";
 import { mountComparisonSplit } from "./comparison-split";
-import type { startReader } from "./index";
+import type { CrossBookPane, startReader } from "./index";
 import { createPassageHistory } from "./passage-history";
 import { createReadingFlow } from "./reading-flow";
 import { readerLayoutChanged } from "./reading-observer";
@@ -12,11 +13,13 @@ import {
   focusPosition,
   getDestination,
   isPlainClick,
+  openContainingDetails,
   prepareReferences,
 } from "./references";
 import { captureTabPosition, restoreTabPosition } from "./tab-position";
 
 type Layout = "single" | "side" | "stack";
+type SplitLayout = Exclude<Layout, "single">;
 type View = "primary" | "secondary";
 
 interface ComparisonControls {
@@ -42,53 +45,131 @@ interface ComparisonControls {
 }
 
 interface ComparisonSession {
-  manifest: Manifest;
-  order: string[];
-  titles: Map<string, string>;
+  primaryManifest: Manifest;
+  primaryTitles: Map<string, string>;
+  secondaryManifest: Manifest;
+  secondaryOrder: string[];
+  secondaryTitles: Map<string, string>;
+  crossBook: boolean;
   primary: ReadingTabPosition;
   secondary: ReadingTabPosition;
   secondaryAnchor: string | undefined;
   visible: string;
   history: ReturnType<typeof createPassageHistory>;
+  searchOrigin?: ReadingTabPosition;
+  searchResult?: ReadingTabPosition;
+}
+
+interface ComparisonPage {
+  manifest: Manifest;
+  position: ReadingTabPosition;
+  anchor?: string | undefined;
+}
+
+interface CrossBookLifecycle {
+  startCrossBook: () => boolean;
+  finishCrossBook: (
+    destination?: ReadingTabPosition,
+    readerChanging?: boolean,
+  ) => Promise<void> | void;
 }
 
 function isLayout(value: string | undefined): value is Layout {
   return value === "single" || value === "side" || value === "stack";
 }
 
-function createSession(
-  manifest: Manifest,
-  position: ReadingTabPosition,
-): ComparisonSession {
-  return {
-    manifest,
-    order: manifest.sections.flatMap((section) => section.fragmentIds),
-    titles: new Map(
-      manifest.sections.flatMap(({ title, fragmentIds }) =>
-        fragmentIds.map((fragment) => [fragment, title] as const),
-      ),
+function fragmentTitles(manifest: Manifest) {
+  return new Map(
+    manifest.sections.flatMap(({ title, fragmentIds }) =>
+      fragmentIds.map((fragment) => [fragment, title] as const),
     ),
-    primary: position,
-    secondary: position,
+  );
+}
+
+function createSession(
+  primary: ComparisonPage,
+  secondary = primary,
+): ComparisonSession {
+  const crossBook =
+    primary.position.editionKey !== secondary.position.editionKey;
+  const primaryTitles = fragmentTitles(primary.manifest);
+  return {
+    primaryManifest: primary.manifest,
+    primaryTitles,
+    secondaryManifest: secondary.manifest,
+    secondaryOrder: secondary.manifest.sections.flatMap(
+      (section) => section.fragmentIds,
+    ),
+    secondaryTitles: crossBook
+      ? fragmentTitles(secondary.manifest)
+      : primaryTitles,
+    crossBook,
+    primary: primary.position,
+    secondary: secondary.position,
     secondaryAnchor: undefined,
-    visible: position.fragmentId,
+    visible: secondary.position.fragmentId,
     history: createPassageHistory(),
   };
 }
 
-function sectionTitle(session: ComparisonSession, fragment: string) {
-  return session.titles.get(fragment) || session.manifest.title;
+function passagePosition(
+  editionKey: string,
+  fragmentId: string,
+): ReadingTabPosition {
+  return {
+    editionKey,
+    fragmentId,
+    blockHeight: 0,
+    offsetPx: 0,
+    offsetRatio: 0,
+  };
+}
+
+async function readComparisonPage(
+  position: ReadingTabPosition,
+  signal: AbortSignal,
+  anchor?: string,
+) {
+  const manifest = await readManifest(position.editionKey, signal);
+  if (!manifest) return;
+  const order = manifest.sections.flatMap((section) => section.fragmentIds);
+  const first = order[0];
+  if (first === undefined) return;
+  if (order.includes(position.fragmentId))
+    return { manifest, position, anchor };
+  return { manifest, position: passagePosition(position.editionKey, first) };
+}
+
+function savedReference(view: HTMLElement, anchor?: string, block?: string) {
+  if (anchor) {
+    const id = `consultation-${anchor}`;
+    const node = Array.from(
+      view.querySelectorAll<HTMLElement>("[id], [data-reader-reference]"),
+    ).find(
+      (element) =>
+        element.id === id || element.dataset.readerReference === anchor,
+    );
+    if (node) return { node, target: { anchor: node.id || anchor } };
+  }
+  if (!block) return;
+  const node = Array.from(
+    view.querySelectorAll<HTMLElement>("[data-block-id]"),
+  ).find((element) => element.dataset.blockId === block);
+  return node ? { node, target: { block } } : undefined;
 }
 
 export function mountReadingComparison(
   controls: ComparisonControls,
   reader: ReturnType<typeof startReader>,
+  lifecycle?: CrossBookLifecycle,
 ) {
   let session: ComparisonSession | undefined;
   let active: View = "primary";
   let layout: Layout = "single";
   let operation = 0;
   let loadingSecondary = false;
+  let pendingCrossBook: AbortController | undefined;
+  const hiddenTools = new Map<HTMLElement, HTMLElement["hidden"]>();
   const flow = createReadingFlow(
     controls.secondaryContents,
     controls.header,
@@ -147,7 +228,7 @@ export function mountReadingComparison(
     return captureTabPosition(
       controls.secondaryContents,
       controls.header,
-      current.primary.editionKey,
+      current.secondary.editionKey,
       current.visible,
       flow.hasExplicitPosition(),
     );
@@ -162,30 +243,51 @@ export function mountReadingComparison(
 
   function displayTitles() {
     if (!session) return;
-    const primary = sectionTitle(session, session.primary.fragmentId);
-    const secondary = sectionTitle(session, session.visible);
+    const primaryBook = session.primaryManifest.title;
+    const secondaryBook = session.secondaryManifest.title;
+    const primary =
+      session.primaryTitles.get(session.primary.fragmentId) || primaryBook;
+    const secondary =
+      session.secondaryTitles.get(session.visible) || secondaryBook;
     controls.title.textContent = secondary;
-    controls.primaryTab.textContent = primary;
-    controls.secondaryTab.textContent = secondary;
-    controls.primaryTab.title = primary;
-    controls.secondaryTab.title = secondary;
-    controls.primaryTab.setAttribute("aria-label", `Lecture · ${primary}`);
-    controls.secondaryTab.setAttribute(
-      "aria-label",
-      `Consultation · ${secondary}`,
+    setViewTitle(
+      controls.primaryTab,
+      primary,
+      "Lecture",
+      session.crossBook ? primaryBook : undefined,
+    );
+    setViewTitle(
+      controls.secondaryTab,
+      secondary,
+      "Consultation",
+      session.crossBook ? secondaryBook : undefined,
     );
     const other = active === "primary" ? secondary : primary;
     controls.switchView.setAttribute("aria-label", `Afficher ${other}`);
     controls.switchView.title = `Afficher ${other}`;
   }
 
+  function setViewTitle(
+    button: HTMLButtonElement,
+    title: string,
+    role: string,
+    book?: string,
+  ) {
+    button.textContent = book ?? title;
+    button.title = book ? `${book} · ${title}` : title;
+    button.setAttribute(
+      "aria-label",
+      book ? button.title : `${role} · ${title}`,
+    );
+  }
+
   function publishTarget() {
     const current = session;
     controls.resume.disabled =
       !current ||
-      active !== "secondary" ||
-      loadingSecondary ||
-      !flow.get(current.visible);
+      (active === "primary"
+        ? !current.crossBook
+        : loadingSecondary || !flow.get(current.visible));
     if (!current || active === "primary") {
       reader.setComparisonOutline();
       reader.setComparisonHistory();
@@ -193,6 +295,12 @@ export function mountReadingComparison(
     }
     reader.setComparisonOutline({
       fragmentId: current.visible,
+      ...(current.crossBook
+        ? {
+            editionKey: current.secondary.editionKey,
+            manifest: current.secondaryManifest,
+          }
+        : {}),
       jump: (fragment) => void jump(fragment),
     });
     reader.setComparisonHistory({
@@ -225,26 +333,64 @@ export function mountReadingComparison(
       String(active === "secondary"),
     );
     displayTitles();
+    if (session?.crossBook)
+      reader.setCrossBookTools(
+        comparisonTools(session),
+        active === "secondary",
+      );
     publishTarget();
     resetReadingMeasurement();
   }
 
   function reflectLayout(value: Layout | "normal") {
+    const crossBook = session?.crossBook === true;
     controls.layoutMenu.dataset.layout = value;
+    controls.layoutMenu.toggleAttribute(
+      "data-cross-book-comparison",
+      crossBook,
+    );
+    controls.layout.toggleAttribute("data-cross-book-comparison", crossBook);
+    controls.switchView.hidden = crossBook;
+    labelButton(
+      controls.resume,
+      crossBook ? "Ouvrir ce passage dans son onglet" : "Reprendre ici",
+    );
     for (const button of controls.layoutMenu.querySelectorAll<HTMLButtonElement>(
       "[data-comparison-option]",
-    ))
-      button.setAttribute(
-        "aria-pressed",
-        String(button.dataset.comparisonOption === value),
-      );
+    )) {
+      const option = button.dataset.comparisonOption;
+      button.setAttribute("aria-pressed", String(option === value));
+      if (option === "single") button.hidden = crossBook;
+      if (option === "normal")
+        labelButton(button, crossBook ? "Fermer la comparaison" : "Normal");
+    }
+  }
+
+  function labelButton(button: HTMLButtonElement, label: string) {
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+
+  function hideCrossBookTools() {
+    for (const tool of controls.mainTools) {
+      if (tool instanceof HTMLDetailsElement) tool.open = false;
+      else {
+        hiddenTools.set(tool, tool.hidden);
+        tool.hidden = true;
+      }
+    }
+  }
+
+  function restoreCrossBookTools() {
+    for (const [tool, wasHidden] of hiddenTools) tool.hidden = wasHidden;
+    hiddenTools.clear();
   }
 
   function configure(current: ComparisonSession, fragment: DocumentFragment) {
     prepareReferences(
       fragment,
-      current.primary.editionKey,
-      current.manifest.destinations,
+      current.secondary.editionKey,
+      current.secondaryManifest.destinations,
     );
     // Both views can show the same fragment, with different DOM identifiers.
     for (const element of fragment.querySelectorAll<HTMLElement>("[id]"))
@@ -254,30 +400,47 @@ export function mountReadingComparison(
   function placeSecondary(
     view: HTMLElement,
     position: ReadingTabPosition,
-    anchor?: string,
+    anchor: string | undefined,
+    focus: boolean,
   ) {
-    if (restoreTabPosition(view, controls.header, position)) return;
+    const reference = savedReference(view, anchor, position.blockId);
+    if (reference) openContainingDetails(reference.node);
+    if (restoreTabPosition(view, controls.header, position)) return true;
     const heading =
       view.querySelector<HTMLElement>("h1,h2,h3,h4,h5,h6") ?? view;
-    const target = anchor ? `consultation-${anchor}` : undefined;
-    if (active === "secondary") {
+    if (focus) {
       focusPosition(view, heading, {
         book: position.editionKey,
-        ...(target ? { anchor: target } : {}),
+        ...reference?.target,
       });
-      return;
-    }
-    const reference =
-      target &&
-      [...view.querySelectorAll<HTMLElement>("[id]")].find(
-        ({ id }) => id === target,
-      );
-    (reference || heading).scrollIntoView?.({
-      block: reference ? "center" : "start",
-    });
+    } else
+      (reference?.node ?? heading).scrollIntoView?.({
+        block: reference ? "center" : "start",
+      });
+    return reference !== undefined;
   }
 
-  async function showSecondary(position: ReadingTabPosition, anchor?: string) {
+  async function restoreSecondaryViewport(
+    view: HTMLElement,
+    position: ReadingTabPosition,
+    anchor: string | undefined,
+    request: number,
+    keepFocus: boolean | undefined,
+  ) {
+    const focus = !keepFocus && active === "secondary";
+    if (!placeSecondary(view, position, anchor, focus)) return;
+    const grew = await flow.fillRestoredViewport(
+      position.offsetPx < 0 ? -1 : 1,
+    );
+    if (grew && request === operation)
+      placeSecondary(view, position, anchor, focus);
+  }
+
+  async function showSecondary(
+    position: ReadingTabPosition,
+    anchor?: string,
+    keepFocus?: true,
+  ) {
     const current = session;
     if (!current) return false;
     const request = ++operation;
@@ -287,7 +450,7 @@ export function mountReadingComparison(
       const view = await flow.open(
         position.editionKey,
         position.fragmentId,
-        current.order,
+        current.secondaryOrder,
         (fragment) => configure(current, fragment),
       );
       if (!view || request !== operation || session !== current) return false;
@@ -295,7 +458,14 @@ export function mountReadingComparison(
       current.secondary = position;
       current.secondaryAnchor = anchor;
       if (shown("secondary")) {
-        placeSecondary(view, position, anchor);
+        await restoreSecondaryViewport(
+          view,
+          position,
+          anchor,
+          request,
+          keepFocus,
+        );
+        if (request !== operation) return false;
         flow.recordPosition(position.fragmentId);
         flow.reflow();
         current.secondary = captureSecondary(current);
@@ -320,16 +490,13 @@ export function mountReadingComparison(
     }
   }
 
-  async function jump(fragment: string, anchor?: string) {
+  async function jump(fragment: string, anchor?: string, blockId?: string) {
     const current = session;
-    if (!current || !current.titles.has(fragment)) return;
+    if (!current || !current.secondaryTitles.has(fragment)) return;
     const origin = captureSecondary(current);
-    const position: ReadingTabPosition = {
-      editionKey: current.primary.editionKey,
-      fragmentId: fragment,
-      blockHeight: 0,
-      offsetPx: 0,
-      offsetRatio: 0,
+    const position = {
+      ...passagePosition(current.secondary.editionKey, fragment),
+      blockId,
     };
     if ((await showSecondary(position, anchor)) && current === session) {
       current.history.record(
@@ -338,6 +505,60 @@ export function mountReadingComparison(
       );
       publishTarget();
     }
+  }
+
+  function comparisonTools(current: ComparisonSession): CrossBookPane {
+    const key = current.secondary.editionKey;
+    async function show(position: ReadingPosition, keepFocus: boolean) {
+      if (session !== current) return;
+      const { fragmentId, anchor, blockId } = position;
+      if (keepFocus) {
+        current.searchOrigin ??= captureSecondary(current);
+        if (current.visible !== fragmentId || !flow.get(fragmentId)) {
+          const opened = await showSecondary(
+            passagePosition(key, fragmentId),
+            undefined,
+            true,
+          );
+          if (!opened) return;
+        }
+      } else await jump(fragmentId, anchor, blockId);
+      if (session === current) return flow.get(fragmentId);
+      return undefined;
+    }
+    return {
+      key,
+      manifest: current.secondaryManifest,
+      contents: controls.secondaryContents,
+      column: controls.secondary,
+      sheet: controls.secondarySheet,
+      current: () => current.visible,
+      preferCurrent: flow.hasExplicitPosition,
+      show,
+      includeFollowing: flow.includeFollowing,
+      positionChanged: (fragment) => flow.recordPosition(fragment),
+      searchResult(fragment) {
+        flow.recordPosition(fragment);
+        current.searchResult = captureSecondary(current);
+      },
+      commitSearch() {
+        const { searchOrigin, searchResult } = current;
+        delete current.searchOrigin;
+        delete current.searchResult;
+        if (!searchOrigin || !searchResult || current !== session) return;
+        current.history.record(
+          { position: searchOrigin, trail: [] },
+          { position: searchResult, trail: [] },
+        );
+        publishTarget();
+      },
+      typographyChanged() {
+        flow.recordPosition();
+        controls.secondaryContents.dispatchEvent(
+          new Event(readerLayoutChanged),
+        );
+      },
+    };
   }
 
   function followHistory(direction: -1 | 1) {
@@ -367,7 +588,12 @@ export function mountReadingComparison(
 
   function changeLayout(value: Layout) {
     const current = session;
-    if (!current || layout === value) return;
+    if (
+      !current ||
+      layout === value ||
+      (current.crossBook && value === "single")
+    )
+      return;
     remember(current);
     layout = value;
     setViewState();
@@ -377,17 +603,83 @@ export function mountReadingComparison(
   function start(value: Layout) {
     const snapshot = reader.comparisonSnapshot();
     if (!snapshot) return;
-    session = createSession(snapshot.manifest, snapshot.position);
+    const current = createSession(snapshot);
+    reveal(current, value);
+    restoreVisible(current);
+  }
+
+  function reveal(current: ComparisonSession, value: Layout) {
+    session = current;
     layout = value;
-    active = "secondary";
+    active = current.crossBook ? "primary" : "secondary";
     controls.primary.setAttribute("data-reader-scroll-pane", "");
     controls.secondary.hidden = false;
     controls.viewControls.hidden = false;
+    if (current.crossBook) hideCrossBookTools();
     setViewState();
-    restoreVisible(session);
   }
 
-  async function close(restore = true) {
+  async function openCrossBook(
+    position: ReadingTabPosition,
+    value: SplitLayout,
+    signal?: AbortSignal,
+    anchor?: string,
+  ) {
+    const source = reader.comparisonSnapshot()?.position.editionKey;
+    if (!source || source === position.editionKey || session?.crossBook)
+      return false;
+    cancelCrossBookOpening();
+    const request = new AbortController();
+    pendingCrossBook = request;
+    const opening = signal
+      ? AbortSignal.any([signal, request.signal])
+      : request.signal;
+    try {
+      const target = await readComparisonPage(position, opening, anchor);
+      return target
+        ? await showCrossBook(source, target, value, opening)
+        : false;
+    } catch {
+      return false;
+    } finally {
+      if (pendingCrossBook === request) pendingCrossBook = undefined;
+    }
+  }
+
+  function cancelCrossBookOpening() {
+    pendingCrossBook?.abort();
+  }
+
+  function crossBookSource(source: string, signal: AbortSignal) {
+    const snapshot = reader.comparisonSnapshot();
+    return !signal.aborted && snapshot?.position.editionKey === source
+      ? snapshot
+      : undefined;
+  }
+
+  async function showCrossBook(
+    source: string,
+    target: ComparisonPage,
+    value: SplitLayout,
+    signal: AbortSignal,
+  ) {
+    if (signal.aborted) return false;
+    if (session) await close();
+    const primary = crossBookSource(source, signal);
+    if (!primary || !lifecycle?.startCrossBook()) return false;
+    const current = createSession(primary, target);
+    reveal(current, value);
+    const [opened] = await Promise.all([
+      showSecondary(current.secondary, target.anchor),
+      reader.restoreComparisonPrimary(current.primary),
+    ]).catch(() => [false]);
+    if (session !== current) return false;
+    if (opened && !signal.aborted) return true;
+    await close();
+    return false;
+  }
+
+  async function close(restore = true, destination?: ReadingTabPosition) {
     const current = session;
     if (!current) return;
     if (restore) remember(current);
@@ -406,12 +698,21 @@ export function mountReadingComparison(
     delete controls.secondary.dataset.comparisonActive;
     controls.primary.removeAttribute("data-reader-scroll-pane");
     controls.primary.removeAttribute("data-reader-scroll-inactive");
+    setStatusMessage(controls.status, "");
+    if (current.crossBook) {
+      restoreCrossBookTools();
+      reader.setCrossBookTools();
+      copyTypography();
+    }
     publishTarget();
     resetReadingMeasurement();
-    if (restore) await reader.restoreComparisonPrimary(current.primary);
+    if (current.crossBook)
+      await lifecycle?.finishCrossBook(destination, !restore);
+    else if (restore) await reader.restoreComparisonPrimary(current.primary);
   }
 
   function copyTypography() {
+    if (session?.crossBook) return;
     for (const name of ["data-font-family", "data-line-spacing"]) {
       const value = controls.primaryContents.getAttribute(name);
       if (value) controls.secondaryContents.setAttribute(name, value);
@@ -432,8 +733,14 @@ export function mountReadingComparison(
   controls.primaryTab.addEventListener("click", () => select("primary"));
   controls.secondaryTab.addEventListener("click", () => select("secondary"));
   controls.resume.addEventListener("click", async () => {
-    if (!session) return;
-    const position = captureSecondary(session);
+    const current = session;
+    if (!current || controls.resume.disabled) return;
+    const position =
+      active === "primary"
+        ? reader.comparisonSnapshot()?.position
+        : captureSecondary(current);
+    if (!position) return;
+    if (current.crossBook) return close(true, position);
     await close();
     await reader.adoptComparisonPosition(position);
   });
@@ -443,10 +750,15 @@ export function mountReadingComparison(
         ? target.closest<HTMLElement>("[data-comparison-option]")
         : null;
     const value = button?.dataset.comparisonOption;
-    if (value === "normal") void close();
-    else if (!isLayout(value)) return;
+    if (value === "normal") {
+      cancelCrossBookOpening();
+      void close();
+    } else if (!isLayout(value)) return;
     else if (session) changeLayout(value);
-    else start(value);
+    else {
+      cancelCrossBookOpening();
+      start(value);
+    }
     controls.layoutMenu.open = false;
     controls.layoutMenu
       .querySelector("summary")
@@ -464,7 +776,7 @@ export function mountReadingComparison(
       tool.addEventListener("toggle", () => {
         const keepView = tool.hasAttribute("data-keep-comparison-view");
         tool.removeAttribute("data-keep-comparison-view");
-        if (tool.open && !keepView) select("primary");
+        if (tool.open && !keepView && !session?.crossBook) select("primary");
       });
     else
       tool.addEventListener("click", () => select("primary"), {
@@ -477,7 +789,7 @@ export function mountReadingComparison(
     event.preventDefault();
     if (link.dataset.targetAnchor !== undefined) {
       const destination = getDestination(
-        session.manifest.destinations,
+        session.secondaryManifest.destinations,
         link.dataset.targetAnchor,
       );
       if (destination) void jump(destination.fragmentId, destination.elementId);
@@ -505,7 +817,16 @@ export function mountReadingComparison(
   });
   copyTypography();
   return {
-    beforeReaderChange: () => close(false),
+    openCrossBook,
+    comparedEdition: () =>
+      session?.crossBook ? session.secondary.editionKey : undefined,
+    async closeCrossBook() {
+      if (session?.crossBook) await close();
+    },
+    beforeReaderChange() {
+      cancelCrossBookOpening();
+      return close(false);
+    },
     captureViewport: () => (session ? captureResizePositions() : undefined),
     primaryPositionChanged() {
       if (!session || !shown("primary")) return;

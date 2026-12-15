@@ -79,6 +79,12 @@ Le menu de disposition, signalé par une flèche, ouvre en mode **Normal** à la
 
 En **Côte à côte** et en **Haut / bas**, une poignée règle la largeur ou la hauteur des deux volets (B50). Elle répond à la souris, au toucher et aux flèches du clavier dans son axe. Les volets se partagent initialement l’espace à parts égales. Chaque disposition mémorise sa proportion sur l’appareil et la borne selon la place disponible pour garder les deux volets lisibles. Le redimensionnement conserve les passages visibles et le volet actif. La poignée est absente en **Normal** et en **Bascule**.
 
+**Comparaison entre ouvrages (B38).** Dans le menu des dispositions, **Comparer avec un autre ouvrage** propose les autres onglets ouverts, puis les ouvrages de la bibliothèque disponibles sur l’appareil. Les deux volets partent des positions ouvertes ou de la dernière lecture disponible. Ils défilent indépendamment, et le sommaire suit l’ouvrage du volet actif. La comparaison s’ouvre en **Haut / bas** en vue étroite et en **Côte à côte** en vue large. La même poignée permet de partager l’espace.
+
+Les deux volets sont en consultation temporaire. Le défilement et les sauts préservent les positions enregistrées et la progression. **Fermer la comparaison** revient au passage de départ. **Ouvrir ce passage dans son onglet** ouvre ou réutilise l’onglet du volet actif à sa position précise et reprend le suivi à partir de là. Le parcours fonctionne hors ligne avec les ouvrages présents sur l’appareil.
+
+En comparaison entre ouvrages, **Rechercher**, **Signets** et **Texte** suivent le volet actif. La recherche et les signets ouvrent leurs destinations dans ce volet. Les réglages de texte s’appliquent à l’ouvrage actif et le suivent dans son onglet sur le même appareil. Les deux volets d’un même ouvrage partagent ses réglages de texte.
+
 ## 3. Progression
 
 **F07 — Détection automatique (confirmé).** Enregistrer les portions de contenu éditorial effectivement parcourues lors de la lecture. Le suivi couvre le texte, les images, les listes, les tableaux et les autres éléments éditoriaux, y compris dans une rubrique composée uniquement d’une image. Le défilement normal fait avancer le suivi sans pause imposée sur chaque élément. Un saut, un déplacement rapide ou une fin de section affichée laisse les portions intermédiaires sautées à parcourir. Suspendre le suivi quand la fenêtre est en arrière-plan, masquée ou l’appareil verrouillé. Les unités suivies restent stables malgré les changements de police, d’écran ou de plateforme.

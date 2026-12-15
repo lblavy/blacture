@@ -27,14 +27,35 @@ export interface ReadingPreferenceControls {
   sheet: HTMLElement;
 }
 
+interface PreferenceSurface {
+  contents: HTMLElement;
+  column: HTMLElement;
+  sheet: HTMLElement;
+  positionAdjusted?: (() => void) | undefined;
+}
+
+export interface ReadingPreferenceTarget extends PreferenceSurface {
+  workId: string;
+}
+
+interface PreferencePane extends PreferenceSurface {
+  workId: string | undefined;
+}
+
 interface Preference<Value> {
   control: HTMLInputElement | HTMLSelectElement;
   defaultValue: Value;
-  read(): Promise<Value>;
-  save(value: Value): Promise<void>;
+  read(workId?: string): Promise<Value>;
+  save(value: Value, workId?: string): Promise<void>;
   selection(): Value | undefined;
-  render(value: Value): void;
+  render(value: Value, pane: PreferenceSurface): void;
+  describe?(value: Value): void;
   label: string;
+}
+
+interface PreferenceState<Value> {
+  value: Value;
+  revision: number;
 }
 
 interface ReadingAnchor {
@@ -69,10 +90,12 @@ function restoreAnchor({ element, fraction, viewportY }: ReadingAnchor) {
 }
 
 function observeAvailableWidth(
-  { column, widthSetting }: ReadingPreferenceControls,
+  widthSetting: HTMLElement,
   signal?: AbortSignal,
 ) {
+  let column: HTMLElement | undefined;
   function update() {
+    if (!column) return;
     const rootSize =
       Number.parseFloat(getComputedStyle(document.documentElement).fontSize) ||
       16;
@@ -80,13 +103,24 @@ function observeAvailableWidth(
       column.getBoundingClientRect().width <= columnWidths.narrow * rootSize;
     if (widthSetting.hidden !== hidden) widthSetting.hidden = hidden;
   }
-  update();
-  if (typeof ResizeObserver === "undefined") return;
-  const observer = new ResizeObserver(update);
-  observer.observe(column);
-  signal?.addEventListener("abort", () => observer.disconnect(), {
+  const observer =
+    typeof ResizeObserver === "undefined"
+      ? undefined
+      : new ResizeObserver(update);
+  signal?.addEventListener("abort", () => observer?.disconnect(), {
     once: true,
   });
+  return (next: HTMLElement) => {
+    if (column === next) return;
+    observer?.disconnect();
+    column = next;
+    observer?.observe(column);
+    update();
+  };
+}
+
+function scopeArgument(workId: string | undefined): [] | [string] {
+  return workId === undefined ? [] : [workId];
 }
 
 export function mountReadingPreferences(
@@ -106,6 +140,34 @@ export function mountReadingPreferences(
   let writing = Promise.resolve();
   let writeFailure: Error | undefined;
   const listenerOptions = signal ? { signal } : undefined;
+  const primary: PreferencePane = {
+    workId: undefined,
+    contents,
+    column: controls.column,
+    sheet: controls.sheet,
+    positionAdjusted,
+  };
+  let secondary: ReadingPreferenceTarget | undefined;
+  let active: PreferencePane = primary;
+  const refreshers: ((discarded?: HTMLElement) => void)[] = [];
+  const watchWidth = observeAvailableWidth(controls.widthSetting, signal);
+  watchWidth(primary.column);
+
+  function setTargets(
+    primaryWorkId?: string,
+    nextSecondary?: ReadingPreferenceTarget,
+    activePane: "primary" | "secondary" = "primary",
+  ) {
+    const discarded =
+      secondary?.contents !== nextSecondary?.contents
+        ? secondary?.contents
+        : undefined;
+    primary.workId = primaryWorkId;
+    secondary = nextSecondary;
+    active = activePane === "secondary" && secondary ? secondary : primary;
+    watchWidth(active.column);
+    for (const refresh of refreshers) refresh(discarded);
+  }
 
   function bind<Value>({
     control,
@@ -114,57 +176,88 @@ export function mountReadingPreferences(
     save,
     selection,
     render,
+    describe,
     label,
   }: Preference<Value>) {
     const readFailure = `Impossible de relire ${label}.`;
     const saveFailure = `Impossible d’enregistrer ${label}.`;
-    let revision = 0;
-    let applied: Value | undefined;
-    function apply(value: Value) {
-      control.value = String(value);
-      if (applied === value) return;
-      const anchor = captureAnchor(contents, toolbar);
-      render(value);
-      applied = value;
+    const states = new Map<string | undefined, PreferenceState<Value>>();
+    const applied = new WeakMap<HTMLElement, Value>();
+
+    function apply(pane: PreferencePane) {
+      const { value } = stateFor(pane.workId);
+      if (pane === active) {
+        control.value = String(value);
+        describe?.(value);
+      }
+      if (applied.get(pane.contents) === value) return;
+      const anchor = captureAnchor(pane.contents, toolbar);
+      render(value, pane);
+      applied.set(pane.contents, value);
       if (anchor) restoreAnchor(anchor);
-      positionAdjusted?.();
+      pane.positionAdjusted?.();
     }
 
-    function currentVersion(version: number) {
-      return revision === version && !signal?.aborted;
+    function refresh(discarded?: HTMLElement) {
+      if (discarded) applied.delete(discarded);
+      apply(primary);
+      if (secondary) apply(secondary);
+    }
+
+    function isCurrent(state: PreferenceState<Value>, revision: number) {
+      return state.revision === revision && !signal?.aborted;
+    }
+
+    function stateFor(workId: string | undefined) {
+      const existing = states.get(workId);
+      if (existing) return existing;
+      const state = {
+        value: states.get(undefined)?.value ?? defaultValue,
+        revision: 0,
+      };
+      states.set(workId, state);
+      void read(...scopeArgument(workId)).then(
+        (value) => {
+          if (!isCurrent(state, 0)) return;
+          state.value = value;
+          refresh();
+        },
+        () => {
+          if (active.workId === workId && isCurrent(state, 0))
+            setStatusMessage(status, readFailure, true);
+        },
+      );
+      return state;
     }
 
     function change(persist: boolean) {
       const value = selection();
       if (value === undefined) return;
-      const latest = ++revision;
-      apply(value);
+      const { workId } = active;
+      const state = stateFor(workId);
+      state.value = value;
+      const latest = ++state.revision;
+      apply(active);
       if (!persist) return;
       writing = writing
-        .then(() => save(value))
+        .then(() => save(value, ...scopeArgument(workId)))
         .then(() => {
           if (
-            currentVersion(latest) &&
+            active.workId === workId &&
+            isCurrent(state, latest) &&
             [readFailure, saveFailure].includes(status.textContent ?? "")
           )
             setStatusMessage(status, "");
         })
         .catch(() => {
           writeFailure = new Error(saveFailure);
-          if (currentVersion(latest))
+          if (active.workId === workId && isCurrent(state, latest))
             setStatusMessage(status, saveFailure, true);
         });
     }
 
-    apply(defaultValue);
-    void read().then(
-      (value) => {
-        if (currentVersion(0)) apply(value);
-      },
-      () => {
-        if (currentVersion(0)) setStatusMessage(status, readFailure, true);
-      },
-    );
+    refreshers.push(refresh);
+    refresh();
     control.addEventListener("input", () => change(false), listenerOptions);
     control.addEventListener("change", () => change(true), listenerOptions);
   }
@@ -172,14 +265,14 @@ export function mountReadingPreferences(
   function bindAppearance<Key extends AppearanceKey>(
     key: Key,
     label: string,
-    render: (value: ReaderAppearance[Key]) => void,
+    render: (value: ReaderAppearance[Key], pane: PreferenceSurface) => void,
   ) {
     const control = controls[key];
     bind({
       control,
       defaultValue: defaultReaderAppearance[key],
-      read: () => readReaderAppearance(key),
-      save: (value) => saveReaderAppearance(key, value),
+      read: (...scope) => readReaderAppearance(key, ...scope),
+      save: (value, ...scope) => saveReaderAppearance(key, value, ...scope),
       selection: () => {
         const value = control.value;
         return isReaderAppearanceValue(key, value) ? value : undefined;
@@ -193,34 +286,36 @@ export function mountReadingPreferences(
     control: controls.fontSize,
     defaultValue: defaultFontSize,
     read: readFontSize,
-    save: (value) => saveFontSize(value),
+    save: (...args) => saveFontSize(...args),
     selection: () => {
       const value = controls.fontSize.valueAsNumber;
       return isFontSize(value) ? value : undefined;
     },
-    render: (value) => {
+    describe(value) {
       controls.fontSize.setAttribute("aria-valuetext", `${value} pixels`);
+    },
+    render(value, { contents }) {
       contents.style.setProperty("--reader-font-size", `${value / 16}rem`);
     },
     label: "la taille du texte",
   });
-  bindAppearance("fontFamily", "la police", (value) => {
+  bindAppearance("fontFamily", "la police", (value, { contents }) => {
     contents.dataset.fontFamily = value;
   });
-  bindAppearance("textWidth", "la largeur du texte", (value) => {
-    controls.sheet.style.setProperty(
+  bindAppearance("textWidth", "la largeur du texte", (value, { sheet }) => {
+    sheet.style.setProperty(
       "--reader-sheet-max-width",
       `${columnWidths[value]}rem`,
     );
   });
-  bindAppearance("lineSpacing", "l’interligne", (value) => {
+  bindAppearance("lineSpacing", "l’interligne", (value, { contents }) => {
     contents.dataset.lineSpacing = value;
   });
-  observeAvailableWidth(controls, signal);
-
-  return async () => {
+  async function settled() {
     const before = writeFailure;
     await writing;
     if (writeFailure !== before) throw writeFailure;
-  };
+  }
+
+  return Object.assign(settled, { setTargets });
 }

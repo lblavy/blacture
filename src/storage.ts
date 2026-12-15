@@ -2319,19 +2319,50 @@ export function isFontSize(value: unknown): value is FontSize {
   return fontSizes.some((size) => size === value);
 }
 
-export async function readFontSize(): Promise<FontSize> {
-  const value: unknown = await read("preferences", (store) =>
-    store.get("font-size"),
-  );
-  if (value === "small") return 16;
-  if (value === "large") return 24;
-  return isFontSize(value) ? value : defaultFontSize;
+function readerPreferenceKey(key: string, workId?: string) {
+  return workId === undefined ? key : ["reader-work", workId, key];
 }
 
-export function saveFontSize(size: FontSize): Promise<void> {
-  return transact(["preferences"], "readwrite", (tx) => {
-    tx.objectStore("preferences").put(size, "font-size");
+async function readReaderPreference<Value>(
+  key: string,
+  workId: string | undefined,
+  decode: (value: unknown) => Value | undefined,
+) {
+  if (workId !== undefined) {
+    const stored = await read("preferences", (store) =>
+      store.get(readerPreferenceKey(key, workId)),
+    );
+    const value = decode(stored);
+    if (value !== undefined) return value;
+  }
+  return decode(await read("preferences", (store) => store.get(key)));
+}
+
+function saveReaderPreference<Value>(
+  key: string,
+  value: Value,
+  workId?: string,
+) {
+  return transact<void>(["preferences"], "readwrite", (tx) => {
+    tx.objectStore("preferences").put(value, readerPreferenceKey(key, workId));
   });
+}
+
+function decodeFontSize(value: unknown): FontSize | undefined {
+  if (value === "small") return 16;
+  if (value === "large") return 24;
+  return isFontSize(value) ? value : undefined;
+}
+
+export async function readFontSize(workId?: string): Promise<FontSize> {
+  return (
+    (await readReaderPreference("font-size", workId, decodeFontSize)) ??
+    defaultFontSize
+  );
+}
+
+export function saveFontSize(size: FontSize, workId?: string): Promise<void> {
+  return saveReaderPreference("font-size", size, workId);
 }
 
 export function isReaderAppearanceValue<Key extends keyof ReaderAppearance>(
@@ -2343,22 +2374,21 @@ export function isReaderAppearanceValue<Key extends keyof ReaderAppearance>(
 
 export async function readReaderAppearance<Key extends keyof ReaderAppearance>(
   key: Key,
+  workId?: string,
 ): Promise<ReaderAppearance[Key]> {
-  const value: unknown = await read("preferences", (store) =>
-    store.get(`reader-${key}`),
+  return (
+    (await readReaderPreference(`reader-${key}`, workId, (value) =>
+      isReaderAppearanceValue(key, value) ? value : undefined,
+    )) ?? defaultReaderAppearance[key]
   );
-  return isReaderAppearanceValue(key, value)
-    ? value
-    : defaultReaderAppearance[key];
 }
 
 export function saveReaderAppearance<Key extends keyof ReaderAppearance>(
   key: Key,
   value: ReaderAppearance[Key],
+  workId?: string,
 ): Promise<void> {
-  return transact(["preferences"], "readwrite", (tx) => {
-    tx.objectStore("preferences").put(value, `reader-${key}`);
-  });
+  return saveReaderPreference(`reader-${key}`, value, workId);
 }
 
 export function claimStoragePersistenceAttempt(signal?: AbortSignal) {

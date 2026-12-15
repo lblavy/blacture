@@ -1,5 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
+import * as comparison from "../src/reader/comparison";
+import * as bookPicker from "../src/reader/comparison-book-picker";
+import {
+  listBooks,
+  readManifest,
+  readReadingTabs,
+  type Manifest,
+} from "../src/storage";
 import type { DrivePanelNotice } from "../src/sync/drive-panel";
 
 const {
@@ -46,6 +54,131 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
   vi.clearAllMocks();
+});
+
+it("prepares the local book chooser and restores an anchored position when comparing", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  const capture = vi
+    .spyOn(bookPicker, "mountComparisonBookPicker")
+    .mockReturnValue({ close: vi.fn() });
+  const mountComparison = comparison.mountReadingComparison;
+  const openCrossBook = vi.fn().mockResolvedValue(true);
+  const closeCrossBook = vi.fn().mockResolvedValue(undefined);
+  const comparedEdition = vi.fn();
+  const mount = vi
+    .spyOn(comparison, "mountReadingComparison")
+    .mockImplementation((...args) => ({
+      ...mountComparison(...args),
+      openCrossBook,
+      comparedEdition,
+      closeCrossBook,
+    }));
+  const manifest = vi.spyOn(await import("../src/storage"), "readManifest");
+  const first = {
+    key: '["A","one"]',
+    title: "A",
+    resourceBytes: 0,
+    firstFragmentId: "intro-a",
+  };
+  const second = {
+    key: '["B","one"]',
+    title: "B",
+    resourceBytes: 0,
+    firstFragmentId: "intro-b",
+  };
+  const position = {
+    editionKey: first.key,
+    fragmentId: "chapter",
+    blockHeight: 20,
+    offsetPx: 4,
+    offsetRatio: 0.2,
+  };
+  vi.mocked(listBooks).mockResolvedValue([first, second]);
+  vi.mocked(readReadingTabs).mockResolvedValue([
+    { workId: "A", opening: "one", position },
+  ]);
+  const comparisonResumePosition = vi.fn().mockResolvedValue({
+    fragmentId: "previous",
+    anchor: "quoted",
+    blockId: "paragraph",
+  });
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ refreshAfterSync, comparisonResumePosition });
+  manifest.mockResolvedValue({
+    sections: [{ title: "Chapitre A", fragmentIds: ["chapter"] }],
+  } as Manifest);
+  try {
+    await import("../src/main");
+    const actions = capture.mock.calls[0]![1];
+    const candidates = await actions.listCandidates();
+    expect(candidates).toEqual([
+      {
+        editionKey: first.key,
+        title: "A",
+        isOpen: true,
+        section: "Chapitre A",
+      },
+      { editionKey: second.key, title: "B", isOpen: false },
+    ]);
+    const signal = new AbortController().signal;
+    await actions.choose(candidates[0]!, signal);
+    expect(openCrossBook).toHaveBeenLastCalledWith(
+      position,
+      "stack",
+      signal,
+      undefined,
+    );
+    await actions.choose(candidates[1]!, signal);
+    expect(openCrossBook).toHaveBeenLastCalledWith(
+      {
+        editionKey: second.key,
+        fragmentId: "previous",
+        blockId: "paragraph",
+        blockHeight: 0,
+        offsetPx: 0,
+        offsetRatio: 0,
+      },
+      "stack",
+      signal,
+      "quoted",
+    );
+    comparisonResumePosition.mockResolvedValueOnce(undefined);
+    await actions.choose(candidates[1]!, signal);
+    expect(openCrossBook).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        editionKey: second.key,
+        fragmentId: "intro-b",
+      }),
+      "stack",
+      signal,
+      undefined,
+    );
+    openCrossBook.mockResolvedValueOnce(false);
+    await expect(actions.choose(candidates[0]!, signal)).rejects.toThrow(
+      "Impossible d’ouvrir",
+    );
+    await expect(
+      actions.choose({ ...candidates[1]!, editionKey: "removed" }, signal),
+    ).rejects.toThrow("indisponible");
+
+    comparedEdition.mockReturnValue(second.key);
+    manifest.mockResolvedValueOnce(undefined);
+    start.mock.calls[0]![1].organized();
+    await vi.waitFor(() => expect(closeCrossBook).toHaveBeenCalledOnce());
+    expect(readManifest).toHaveBeenLastCalledWith(second.key);
+    expect(document.querySelector("#reader-status")?.textContent).toContain(
+      "retiré de la bibliothèque",
+    );
+  } finally {
+    capture.mockRestore();
+    mount.mockRestore();
+    manifest.mockRestore();
+    vi.mocked(listBooks).mockResolvedValue([]);
+    vi.mocked(readReadingTabs).mockResolvedValue([]);
+  }
 });
 
 it("mounts the import screen and registers offline support in production", async () => {

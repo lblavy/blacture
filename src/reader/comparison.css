@@ -58,12 +58,93 @@
   top: calc(100% + 0.25rem);
   inset-inline-start: var(--page-gutter);
   z-index: 3;
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: max-content;
+  max-inline-size: calc(100vw - var(--page-gutter) - var(--page-gutter));
   gap: 0.3rem;
   padding: 0.45rem;
   border: 1px solid var(--border);
   border-radius: var(--panel-radius, 0.45rem);
   background: var(--warm-white);
+}
+
+#reader-compare-book-trigger {
+  grid-column: 1 / -1;
+  margin-block-start: 0.15rem;
+}
+
+#reader-comparison-layout[data-cross-book-comparison]
+  .reader-comparison-layout-options {
+  grid-template-columns: repeat(3, 2.75rem);
+}
+
+#reader-comparison-layout[data-cross-book-comparison]
+  #reader-compare-book-trigger {
+  display: none;
+}
+
+#reader-compare-book-dialog {
+  width: min(calc(100% - 1.5rem), 32rem);
+  max-height: min(85dvh, 36rem);
+  padding: clamp(0.75rem, 3vw, 1.25rem);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius, 0.75rem);
+  color: var(--ink);
+  background: var(--warm-white);
+  overflow-wrap: anywhere;
+}
+
+#reader-compare-book-dialog::backdrop {
+  background: #262a2559;
+}
+
+.reader-compare-book-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.reader-compare-book-heading h2 {
+  margin: 0.4rem 0;
+  font-size: 1.2rem;
+}
+
+#reader-compare-book-dialog h3 {
+  margin: 0.85rem 0 0.35rem;
+  font-size: 1rem;
+}
+
+#reader-compare-book-dialog ul {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#reader-compare-book-dialog li button {
+  width: 100%;
+  min-height: 2.75rem;
+  text-align: start;
+}
+
+#reader-compare-book-dialog small {
+  display: block;
+  color: var(--muted);
+}
+
+#reader-compare-book-show-library {
+  margin-block-start: 0.75rem;
+}
+
+#reader-compare-book-status:empty {
+  margin: 0;
+}
+
+#reader-compare-book-status[data-error] {
+  color: var(--accent-strong);
 }
 
 :is(
@@ -94,6 +175,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#reader-toc[data-consultation-outline] .outline-progress-toggle {
+  visibility: hidden;
 }
 
 .reader-comparison-panes {
@@ -278,6 +363,18 @@ body:has(.reader-layout[data-comparison-layout]) {
 
   .reader-comparison-tabs {
     display: none;
+  }
+
+  #reader-toolbar:has(#reader-comparison-layout[data-cross-book-comparison])
+    .reader-comparison-tabs {
+    display: flex;
+    flex: 1;
+  }
+
+  #reader-toolbar:has(#reader-comparison-layout[data-cross-book-comparison])
+    .reader-comparison-tabs
+    button {
+    flex: 1;
   }
 
   .reader-comparison-layout-options {

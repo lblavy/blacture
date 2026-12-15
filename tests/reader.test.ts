@@ -235,6 +235,173 @@ describe("lecteur local", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([false, true])(
+    "restores the original tab and its reading mode after comparing two books (skimming: %s)",
+    async (skimming) => {
+      const { book, entry } = await skimFixture();
+      const controls = makeControls();
+      const onTabSkimming = vi.fn();
+      reader = startReader({ ...controls, onTabSkimming });
+      expect(reader.startCrossBookComparison()).toBe(false);
+      await reader.open(entry);
+      await reader.settleReading();
+      const initial = reader.captureTab();
+      const originalProgress = await storage.readProgress(entry.key);
+      if (skimming) controls.skim.click();
+      const previewOrigin = reader.captureTab();
+      expect(reader.startCrossBookComparison()).toBe(true);
+      expect(reader.startCrossBookComparison()).toBe(false);
+      expect(onTabSkimming).toHaveBeenLastCalledWith();
+      expect(history.state.blactureCompare).toBe(entry.key);
+      controls.skim.click();
+      expect(controls.skim.getAttribute("aria-pressed")).toBe("true");
+
+      controls.next.click();
+      await reader.settleReading();
+      expect(reader.comparisonSnapshot()?.position.fragmentId).toBe(
+        book.fragments[1]?.id,
+      );
+      expect(reader.captureTab()).toEqual(previewOrigin);
+      expect(await storage.readProgress(entry.key)).toEqual(originalProgress);
+
+      await reader.finishCrossBookComparison();
+      await reader.settleReading();
+      expect(reader.isComparingBooks()).toBe(false);
+      expect(reader.captureTab()?.position.fragmentId).toBe(
+        initial?.position.fragmentId,
+      );
+      expect(reader.captureTab()?.skimming).toBe(skimming);
+      expect(history.state.blactureCompare).toBeUndefined();
+      expect((await storage.readProgress(entry.key)).last).toEqual(
+        originalProgress.last,
+      );
+    },
+  );
+
+  it("routes the comparison outline to the other edition without changing the open book", async () => {
+    const { entry } = await skimFixture();
+    const controls = makeControls();
+    controls.outlinePanel.open = true;
+    reader = startReader(controls);
+    await reader.open(entry);
+    const initialHash = location.hash;
+    const jump = vi.fn();
+    const foreign = sample("Livre comparé");
+    reader.setComparisonOutline({
+      editionKey: "other-book",
+      manifest: foreign,
+      fragmentId: "child-a",
+      jump,
+    });
+    expect(controls.outline.hasAttribute("data-consultation-outline")).toBe(
+      true,
+    );
+    const current = controls.outline.querySelector<HTMLButtonElement>(
+      '[aria-current="location"]',
+    )!;
+    expect(current.textContent).toBe("Même titre");
+    current.click();
+    expect(jump).toHaveBeenCalledExactlyOnceWith("child-a");
+    expect(location.hash).toBe(initialHash);
+
+    reader.setComparisonOutline();
+    expect(controls.outline.hasAttribute("data-consultation-outline")).toBe(
+      false,
+    );
+    expect(controls.outline.textContent).toContain("Chapitre initial");
+  });
+
+  it("routes the search and bookmark commands to the active comparison edition", async () => {
+    const { entry } = await skimFixture();
+    const foreign = sample("Livre consulté");
+    for (const fragment of foreign.fragments) {
+      fragment.blockIds = [fragment.id];
+      fragment.html = fragment.html.replace(
+        "<p>",
+        `<p data-block-id="${fragment.id}">`,
+      );
+    }
+    const second = await saveEdition(foreign);
+    await storage.addBookmark(foreign.workId, {
+      editionId: foreign.editionId,
+      sectionId: "sibling",
+      title: "Rubrique du signet",
+      excerpt: "Repère du second livre",
+      position: { fragmentId: "sibling-a" },
+    });
+    const controls = makeControls();
+    const contents = document.createElement("article");
+    contents.innerHTML = "<p>Texte de la note.</p>";
+    const pane = {
+      key: second.key,
+      manifest: foreign,
+      contents,
+      column: document.createElement("div"),
+      sheet: document.createElement("div"),
+      show: vi.fn().mockResolvedValue(contents),
+      current: () => "child-a",
+      preferCurrent: () => false,
+      includeFollowing: vi.fn().mockResolvedValue(undefined),
+      positionChanged: vi.fn(),
+      searchResult: vi.fn(),
+      commitSearch: vi.fn(),
+      typographyChanged: vi.fn(),
+    };
+    reader = startReader(controls);
+    await reader.open(entry);
+    expect(reader.startCrossBookComparison()).toBe(true);
+    const primaryHash = location.hash;
+    reader.setCrossBookTools(pane, true);
+    const rectangles = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getClientRects",
+    );
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [],
+    });
+    try {
+      const { panel, field, count, close } = controls.search;
+      panel.open = true;
+      panel.dispatchEvent(new Event("toggle"));
+      field.value = "Texte de la note";
+      field.dispatchEvent(new Event("input"));
+      await vi.waitFor(() =>
+        expect(pane.searchResult).toHaveBeenCalledWith("child-a"),
+      );
+      expect(count.textContent).toBe("1/1");
+      expect(pane.show).toHaveBeenCalledWith({ fragmentId: "child-a" }, true);
+      close.click();
+
+      controls.bookmarks.panel.open = true;
+      await vi.waitFor(() =>
+        expect(controls.bookmarks.list.textContent).toContain(
+          "Repère du second livre",
+        ),
+      );
+      controls.bookmarks.list
+        .querySelector<HTMLButtonElement>(".bookmark-open")!
+        .click();
+      await vi.waitFor(() =>
+        expect(pane.show).toHaveBeenCalledWith(
+          { fragmentId: "sibling-a" },
+          false,
+        ),
+      );
+      expect(location.hash).toBe(primaryHash);
+
+      reader.setCrossBookTools(pane, false);
+      expect(controls.search.field.value).toBe("");
+      expect(controls.bookmarks.list.textContent).toBe("");
+      reader.setCrossBookTools(pane, true);
+      expect(controls.search.field.value).toBe("Texte de la note");
+    } finally {
+      if (rectangles)
+        Object.defineProperty(Range.prototype, "getClientRects", rectangles);
+      else Reflect.deleteProperty(Range.prototype, "getClientRects");
+    }
+  });
+
   it("retrouve le passage et le feuilletage en revenant dans un onglet", async () => {
     const { entry } = await skimFixture();
     const controls = makeControls();
@@ -1194,7 +1361,10 @@ describe("lecteur local", () => {
     );
     controls.fontSize.value = "24";
     controls.fontSize.dispatchEvent(new Event("change"));
-    await vi.waitFor(async () => expect(await readFontSize()).toBe(24));
+    await vi.waitFor(async () =>
+      expect(await readFontSize("Œuvre #1")).toBe(24),
+    );
+    expect(await readFontSize()).toBe(16);
     expect(controls.contents.style.getPropertyValue("--reader-font-size")).toBe(
       "1.5rem",
     );
@@ -1225,7 +1395,7 @@ describe("lecteur local", () => {
     const release = await reader.prepareUpdate();
     expect(controls.panel.inert).toBe(true);
     expect(controls.progress.toolbar.inert).toBe(true);
-    expect(await readFontSize()).toBe(24);
+    expect(await readFontSize(book.workId)).toBe(24);
     release();
     expect(controls.panel.inert).toBe(false);
     expect(controls.progress.toolbar.inert).toBe(false);

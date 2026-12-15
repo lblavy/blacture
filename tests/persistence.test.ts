@@ -388,6 +388,25 @@ describe("publication atomique d’une édition", () => {
     expect(await readFontSize()).toBe(24);
   });
 
+  it("conserve la typographie de chaque ouvrage avec les préférences historiques en repli", async () => {
+    await saveFontSize(24);
+    await saveReaderAppearance("lineSpacing", "airy");
+    await saveFontSize(16, "second");
+    await saveReaderAppearance("fontFamily", "sans-serif", "second");
+    await saveReaderAppearance("lineSpacing", "tight", "second");
+
+    expect(await readFontSize("first")).toBe(24);
+    expect(await readFontSize("second")).toBe(16);
+    expect(await readFontSize()).toBe(24);
+    expect(await readReaderAppearance("fontFamily", "first")).toBe("serif");
+    expect(await readReaderAppearance("fontFamily", "second")).toBe(
+      "sans-serif",
+    );
+    expect(await readReaderAppearance("lineSpacing", "first")).toBe("airy");
+    expect(await readReaderAppearance("lineSpacing", "second")).toBe("tight");
+    expect(await readReaderAppearance("lineSpacing")).toBe("airy");
+  });
+
   it("retrouve le catalogue, le manifeste, un fragment et ses ressources après réouverture", async () => {
     const source = book();
     const entry = await saveEdition(source);

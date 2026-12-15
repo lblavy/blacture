@@ -19,6 +19,7 @@ import {
   paintHighlight,
   positionBookmark,
   type BookmarkMarkSurface,
+  type ReaderMark,
 } from "./bookmark-marks";
 import {
   captureBookmarkSelection,
@@ -50,13 +51,21 @@ export interface BookmarkNoteContext {
   bookmark?: Bookmark;
 }
 
+interface AnnotationBook {
+  key: string;
+  manifest: Manifest;
+}
+
 interface AnnotationReader {
   contents: HTMLElement;
   header: HTMLElement;
-  book: () => { key: string; manifest: Manifest } | undefined;
-  target: (selection: BookmarkSelection) => BookmarkTarget | undefined;
+  book: (contents?: HTMLElement) => AnnotationBook | undefined;
+  target: (
+    selection: BookmarkSelection,
+    contents: HTMLElement,
+  ) => BookmarkTarget | undefined;
   changed: () => void;
-  showMark: (id: string) => void;
+  showMark: (id: string, contents: HTMLElement) => void;
   consultation?: BookmarkMarkSurface;
   openNote?: (source: BookmarkNoteContext) => void;
 }
@@ -115,9 +124,9 @@ export function mountBookmarkAnnotations(
   const marks = mountBookmarkMarks(
     surfaces,
     {
-      openMarker(id) {
+      openMarker(surface, id) {
         clearSelection();
-        reader.showMark(id);
+        reader.showMark(id, surface);
       },
       activate: activateMarks,
       repaint: renderActive,
@@ -125,14 +134,14 @@ export function mountBookmarkAnnotations(
     listeners.signal,
   );
   let reading: AbortController | undefined;
-  let editionKey: string | undefined;
+  let contextKey: string | undefined;
   let readingMarks: Promise<void> | undefined;
-  let loaded = false;
+  const loaded = new Set<string>();
+  const paintedMarks = new Map<HTMLElement, ReaderMark[]>();
   let picked: PickedSelection | undefined;
   let pressed: { button: Element; picked: PickedSelection } | undefined;
   let active: ActiveMarks | undefined;
-  let revealed: BookmarkSelection | undefined;
-  let revealScroll = 0;
+  let revealed: (PickedSelection & { scroll: number }) | undefined;
   let writing: Promise<void> = Promise.resolve();
   let feedback: number | undefined;
   let toolbarFrame: number | undefined;
@@ -170,10 +179,11 @@ export function mountBookmarkAnnotations(
 
   function clear() {
     reading?.abort();
-    editionKey = undefined;
-    loaded = false;
+    contextKey = undefined;
+    loaded.clear();
     clearSelection();
-    marks.update([]);
+    paintedMarks.clear();
+    marks.update(paintedMarks);
     displayStatus("");
   }
 
@@ -304,14 +314,15 @@ export function mountBookmarkAnnotations(
 
   function findSelection(range: Range) {
     for (const { contents: surface } of surfaces) {
+      if (!reader.book(surface)) continue;
       const selection = captureBookmarkSelection(surface, range);
       if (selection) return { contents: surface, selection };
     }
     return undefined;
   }
 
-  function noteLabel(selection: BookmarkSelection) {
-    return marks.findExact(selection)?.note
+  function noteLabel({ contents: surface, selection }: PickedSelection) {
+    return marks.findExact(surface, selection)?.note
       ? "Modifier la note"
       : "Ajouter une note";
   }
@@ -324,62 +335,88 @@ export function mountBookmarkAnnotations(
     if (selection && !selection.isCollapsed) clearActive();
     const saved = picked ?? pressed?.picked;
     if (saved) {
-      controls.note.setAttribute("aria-label", noteLabel(saved.selection));
+      controls.note.setAttribute("aria-label", noteLabel(saved));
       setReviewLabel("À traiter", "Mettre la sélection à traiter");
       showToolbar("selection");
     } else if (!active) hideToolbar();
   }
 
-  function refresh() {
-    const book = reader.book();
-    if (!book) return Promise.resolve();
-    const controller = new AbortController();
+  function bookContext() {
+    const paneBooks = surfaces.map(({ contents: surface }) => ({
+      surface,
+      book: reader.book(surface),
+    }));
+    const key = JSON.stringify(paneBooks.map(({ book }) => book?.key));
+    return { paneBooks, key };
+  }
+
+  function refresh({ paneBooks, key } = bookContext()) {
     reading?.abort();
+    const controller = new AbortController();
     reading = controller;
-    if (editionKey !== book.key) loaded = false;
-    editionKey = book.key;
-    readingMarks = loadMarks(book, controller);
+    if (key !== contextKey) {
+      if (contextKey !== undefined) clearSelection();
+      contextKey = key;
+      loaded.clear();
+      paintedMarks.clear();
+      marks.update(paintedMarks);
+    }
+    const requests = new Map<string, Promise<ReaderMark[] | undefined>>();
+    const paneMarks = paneBooks.map(async ({ surface, book }) => {
+      if (!book) return undefined;
+      let request = requests.get(book.key);
+      if (!request) {
+        request = loadMarks(book, controller.signal);
+        requests.set(book.key, request);
+      }
+      return { surface, key: book.key, positions: await request };
+    });
+    readingMarks = Promise.all(paneMarks).then((next) => {
+      if (controller.signal.aborted) return;
+      for (const pane of next) {
+        if (!pane?.positions) continue;
+        paintedMarks.set(pane.surface, pane.positions);
+        loaded.add(pane.key);
+      }
+      marks.update(paintedMarks);
+    });
     return readingMarks;
   }
 
-  async function loadMarks(
-    book: { key: string; manifest: Manifest },
-    controller: AbortController,
-  ) {
+  async function loadMarks(book: AnnotationBook, signal: AbortSignal) {
     const { editionId, workId } = book.manifest;
     try {
-      const records = await readBookmarks(workId, controller.signal);
+      const records = await readBookmarks(workId, signal);
       const old = records.some((record) => markNeedsIndex(record, editionId));
       const index = old
-        ? await readReadingIndex(book.key, book.manifest, controller.signal)
+        ? await readReadingIndex(book.key, book.manifest, signal)
         : undefined;
-      controller.signal.throwIfAborted();
-      loaded = true;
-      marks.update(
-        records.flatMap((record) => {
-          const mark =
-            !record.deleted && positionBookmark(record, editionId, index);
-          return mark ? [mark] : [];
-        }),
-      );
+      signal.throwIfAborted();
+      return records.flatMap((record) => {
+        const mark =
+          !record.deleted && positionBookmark(record, editionId, index);
+        return mark ? [mark] : [];
+      });
     } catch (error) {
-      if (!controller.signal.aborted)
+      if (!signal.aborted)
         displayStatus(
           error instanceof Error ? error.message : "Signets indisponibles.",
           true,
         );
+      return undefined;
     }
   }
 
   function open() {
-    if (reader.book()?.key !== editionKey) void refresh();
+    const current = bookContext();
+    if (current.key !== contextKey) void refresh(current);
   }
 
   function activate(edit: BookmarkEdit, message: string) {
-    const selection = (pressed?.picked ?? picked)?.selection;
-    if (!selection) return;
-    const key = reader.book()?.key;
-    const target = reader.target(selection);
+    const current = pressed?.picked ?? picked;
+    if (!current) return;
+    const key = reader.book(current.contents)?.key;
+    const target = reader.target(current.selection, current.contents);
     clearSelection();
     if (!key || !target) return;
     document.getSelection()?.removeAllRanges();
@@ -409,7 +446,7 @@ export function mountBookmarkAnnotations(
       activate({ toReview: true }, "Passage ajouté aux signets à traiter.");
       return;
     }
-    const book = reader.book();
+    const book = reader.book(active?.contents);
     if (!book || reviewing) return;
     const toReview = !mark.bookmark.toReview;
     reviewing = true;
@@ -420,7 +457,7 @@ export function mountBookmarkAnnotations(
           toReview,
         });
         reader.changed();
-        if (reader.book()?.key === book.key) await refresh();
+        await refresh();
       } catch (error) {
         if (reader.book()?.key === book.key)
           displayStatus(
@@ -436,21 +473,25 @@ export function mountBookmarkAnnotations(
 
   function openSelectedNote() {
     const mark = currentMark();
-    const book = reader.book();
-    if (!book) return;
     if (active && mark?.selection) {
       startNote(active.contents, mark.selection, mark.bookmark);
       return;
     }
     const selection = pressed?.picked ?? picked;
     if (!selection) return;
-    if (loaded || !readingMarks) {
+    const book = reader.book(selection.contents);
+    if (!book) return;
+    if (loaded.has(book.key) || !readingMarks) {
       startNote(selection.contents, selection.selection);
       return;
     }
     void readingMarks.then(() => {
       const current = pressed?.picked ?? picked;
-      if (reader.book()?.key === book.key && loaded && current === selection)
+      if (
+        reader.book(selection.contents)?.key === book.key &&
+        loaded.has(book.key) &&
+        current === selection
+      )
         startNote(selection.contents, selection.selection);
     });
   }
@@ -460,9 +501,9 @@ export function mountBookmarkAnnotations(
     selection: BookmarkSelection,
     existing?: Bookmark,
   ) {
-    const target = reader.target(selection);
+    const target = reader.target(selection, surface);
     if (!target || !reader.openNote) return;
-    const bookmark = existing ?? marks.findExact(selection);
+    const bookmark = existing ?? marks.findExact(surface, selection);
     clearSelection();
     document.getSelection()?.removeAllRanges();
     reader.openNote({
@@ -474,24 +515,28 @@ export function mountBookmarkAnnotations(
 
   function openBookmark() {
     const current = currentMark();
-    if (!current) return;
+    const surface = active?.contents;
+    if (!current || !surface) return;
     clearSelection();
-    reader.showMark(current.bookmark.id);
+    reader.showMark(current.bookmark.id, surface);
   }
 
-  function reveal(selection: BookmarkSelection) {
-    const range = restoreBookmarkRange(contents, selection);
-    if (!range || !scrollToRange(range, contents, header)) return false;
+  function reveal(selection: BookmarkSelection, surface = contents) {
+    const range = restoreBookmarkRange(surface, selection);
+    if (!range || !scrollToRange(range, surface, header)) return false;
     paintHighlight(visited, [range], 2);
-    revealed = selection;
-    revealScroll = readingScrollOffset(contents);
+    revealed = {
+      contents: surface,
+      selection,
+      scroll: readingScrollOffset(surface),
+    };
     return true;
   }
 
-  function clearVisitedAfterScroll() {
+  function clearVisitedAfterScroll(surface: HTMLElement) {
     if (
-      revealed &&
-      Math.abs(revealScroll - readingScrollOffset(contents)) > 8
+      revealed?.contents === surface &&
+      Math.abs(revealed.scroll - readingScrollOffset(surface)) > 8
     ) {
       revealed = undefined;
       paintHighlight(visited, []);
@@ -519,7 +564,7 @@ export function mountBookmarkAnnotations(
     listenReadingScroll(
       surface,
       () => {
-        if (surface === contents) clearVisitedAfterScroll();
+        clearVisitedAfterScroll(surface);
         scheduleToolbarPosition();
       },
       listeners.signal,
@@ -597,7 +642,12 @@ export function mountBookmarkAnnotations(
     clear,
     clearSelection,
     reveal,
-    current: () => picked?.selection ?? revealed,
+    current: (surface?: HTMLElement) => {
+      const current = picked ?? revealed;
+      return !surface || current?.contents === surface
+        ? current?.selection
+        : undefined;
+    },
     settled: () => writing,
     dispose() {
       clear();

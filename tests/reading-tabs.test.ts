@@ -33,6 +33,7 @@ function fixture(reloadedBook?: string) {
   const records = new Map<string, ReadingTab>();
   const reader = {
     captureTab: vi.fn(),
+    isComparingBooks: vi.fn().mockReturnValue(false),
     finishNoteBeforeLeaving: vi.fn().mockResolvedValue(true),
     showTab: vi.fn().mockResolvedValue(undefined),
     showTabLibrary: vi.fn().mockResolvedValue(undefined),
@@ -89,6 +90,78 @@ function fixture(reloadedBook?: string) {
 }
 
 describe("reading tabs", () => {
+  it("lists comparison candidates and uses the saved viewport of open tabs", async () => {
+    const { tabs, reader, pick } = fixture();
+    await tabs.open(book("B"));
+    reader.captureTab.mockReturnValue({ position: position("B", 210) });
+    await tabs.open(book("A"));
+
+    expect(await tabs.comparisonBooks()).toEqual([
+      { entry: book("B"), isOpen: true, position: position("B", 210) },
+    ]);
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+  });
+
+  it.each([true, false])(
+    "continues at the exact comparison destination in a tab (already open: %s)",
+    async (alreadyOpen) => {
+      const { tabs, reader, pick, records, change } = fixture();
+      if (alreadyOpen) await tabs.open(book("B"));
+      await tabs.open(book("A"));
+      reader.captureTab.mockReturnValue({ position: position("A", 91) });
+      const destination = position("B", 340);
+
+      expect(await tabs.openAt(destination)).toBe(true);
+      expect(pick("B").getAttribute("aria-current")).toBe("page");
+      expect(reader.showTab).toHaveBeenLastCalledWith(book("B"), {
+        position: destination,
+      });
+      expect(records.get("A")?.position).toEqual(position("A", 91));
+      expect(records.get("B")?.position).toEqual(destination);
+      expect(
+        change.mock.calls.filter(
+          ([edit]) => edit.kind === "open" && edit.workId === "B",
+        ),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("keeps the active tab when adoption can no longer use the original comparison", async () => {
+    const { tabs, reader, pick, change } = fixture();
+    await tabs.open(book("A"));
+    change.mockClear();
+
+    expect(await tabs.openAt(position("B", 250), book("B").key)).toBe(false);
+    expect(await tabs.openAt(position("removed", 250), book("A").key)).toBe(
+      false,
+    );
+    reader.finishNoteBeforeLeaving.mockResolvedValue(false);
+    expect(await tabs.openAt(position("B", 250), book("A").key)).toBe(false);
+
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+    expect(pick("B")).toBeUndefined();
+    expect(change).not.toHaveBeenCalled();
+  });
+
+  it("does not refresh the shared tab use while comparing two books", async () => {
+    const { tabs, reader, contents, pick, records, change } = fixture();
+    await tabs.open(book("A"));
+    records.set("B", { workId: "B", opening: "B" });
+    records.delete("A");
+    await tabs.refresh();
+    reader.isComparingBooks.mockReturnValue(true);
+    contents.dispatchEvent(new WheelEvent("wheel", { deltaY: 40 }));
+    pick("B").click();
+    await tabs.settled();
+
+    expect(pick("A")).toBeUndefined();
+    expect(
+      change.mock.calls.some(
+        ([edit]) => edit.kind === "use" && edit.workId === "A",
+      ),
+    ).toBe(false);
+  });
+
   it("waits for the note save before activating another tab", async () => {
     const { tabs, reader, pick } = fixture();
     await tabs.open(book("A"));

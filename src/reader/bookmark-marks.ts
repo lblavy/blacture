@@ -15,7 +15,7 @@ const highlightNames = {
   quote: "reader-bookmark-quote",
 };
 
-interface ReaderMark {
+export interface ReaderMark {
   bookmark: Bookmark;
   position: ReadingPosition;
   selection?: BookmarkSelection;
@@ -32,7 +32,7 @@ export interface BookmarkMarkSurface {
 }
 
 interface BookmarkMarkActions {
-  openMarker(id: string): void;
+  openMarker(contents: HTMLElement, id: string): void;
   activate(contents: HTMLElement, ids: string[]): void;
   repaint(): void;
 }
@@ -103,7 +103,7 @@ export function mountBookmarkMarks(
   actions: BookmarkMarkActions,
   signal: AbortSignal,
 ) {
-  let marks: ReaderMark[] = [];
+  let marks = new Map<HTMLElement, ReaderMark[]>();
   const states = surfaces.map(({ contents, markers }) => ({
     contents,
     markers,
@@ -112,7 +112,15 @@ export function mountBookmarkMarks(
   }));
   type SurfaceState = (typeof states)[number];
 
-  function addMarker(mark: ReaderMark, markers: HTMLElement) {
+  function marksFor(contents: HTMLElement) {
+    return marks.get(contents) ?? [];
+  }
+
+  function addMarker(
+    mark: ReaderMark,
+    markers: HTMLElement,
+    contents: HTMLElement,
+  ) {
     const { id, title, excerpt } = mark.bookmark;
     const button = document.createElement("button");
     button.type = "button";
@@ -126,7 +134,7 @@ export function mountBookmarkMarks(
       "click",
       (event) => {
         event.stopPropagation();
-        actions.openMarker(id);
+        actions.openMarker(contents, id);
       },
       { signal },
     );
@@ -138,7 +146,7 @@ export function mountBookmarkMarks(
     if (!markers) return;
     const origin = markers.getBoundingClientRect();
     const shown = new Set<string>();
-    for (const mark of marks) {
+    for (const mark of marksFor(contents)) {
       if (mark.bookmark.selection) continue;
       const bounds = markerAnchor(
         contents,
@@ -146,7 +154,7 @@ export function mountBookmarkMarks(
       )?.getBoundingClientRect();
       if (!bounds?.height) continue;
       const id = mark.bookmark.id;
-      const button = buttons.get(id) ?? addMarker(mark, markers);
+      const button = buttons.get(id) ?? addMarker(mark, markers, contents);
       buttons.set(id, button);
       button.style.left = `${Math.max(bounds.left, 22) - origin.left}px`;
       button.style.top = `${bounds.top - origin.top}px`;
@@ -172,7 +180,7 @@ export function mountBookmarkMarks(
     } as Record<keyof typeof highlightNames, Range[]>;
     for (const { contents, ranges } of states) {
       ranges.clear();
-      for (const mark of marks) {
+      for (const mark of marksFor(contents)) {
         const { bookmark, selection } = mark;
         if (!selection) continue;
         const range = restoreBookmarkRange(contents, selection);
@@ -233,7 +241,7 @@ export function mountBookmarkMarks(
   }
 
   return {
-    update(next: ReaderMark[]) {
+    update(next: Map<HTMLElement, ReaderMark[]>) {
       marks = next;
       paint();
     },
@@ -242,8 +250,8 @@ export function mountBookmarkMarks(
         .find((state) => state.contents === contents)
         ?.ranges.get(id);
     },
-    findExact(selection: BookmarkSelection) {
-      return marks.find((mark) =>
+    findExact(contents: HTMLElement, selection: BookmarkSelection) {
+      return marksFor(contents).find((mark) =>
         sameBookmarkSelection(mark.selection, selection),
       )?.bookmark;
     },

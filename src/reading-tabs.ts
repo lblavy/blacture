@@ -21,6 +21,7 @@ interface TabControls {
 interface TabActions {
   reader: {
     captureTab(): ReaderTabView | undefined;
+    isComparingBooks?(): boolean;
     finishNoteBeforeLeaving(): Promise<boolean>;
     showTab(entry: CatalogEntry, saved?: ReaderTabView): Promise<void>;
     showTabLibrary(): Promise<void>;
@@ -311,7 +312,7 @@ export function mountReadingTabs(
     history.replaceState({ ...history.state, blactureTab: workId }, "");
   }
 
-  async function showActive() {
+  async function showActive(destination?: ReaderTabView) {
     rendering = true;
     touchStart = undefined;
     pendingUse = undefined;
@@ -324,7 +325,7 @@ export function mountReadingTabs(
         activate(library);
         await reader.showTabLibrary();
       } else {
-        await reader.showTab(entry, savedView(record));
+        await reader.showTab(entry, destination ?? savedView(record));
         viewingOpening = record.opening;
         rememberView();
         if (record.position || savedViews.get(record.workId)?.view.skimming)
@@ -389,6 +390,52 @@ export function mountReadingTabs(
       changed();
       await showActive();
     });
+  }
+
+  async function comparisonBooks() {
+    await queue;
+    const books = await catalog();
+    return books.flatMap((entry) => {
+      const workId = workOf(entry.key);
+      if (workId === active.workId) return [];
+      const record = records.get(workId);
+      const position = savedView(record)?.position;
+      return [
+        {
+          entry,
+          isOpen: Boolean(record),
+          ...(position?.editionKey === entry.key ? { position } : {}),
+        },
+      ];
+    });
+  }
+
+  async function openAt(position: ReadingTabPosition, fromEdition?: string) {
+    const at = Date.now();
+    const workId = workOf(position.editionKey);
+    let opened = false;
+    await run(async () => {
+      if (fromEdition && entryFor(active)?.key !== fromEdition) return;
+      const entry = (await catalog()).find(
+        ({ key }) => key === position.editionKey,
+      );
+      if (!entry || !(await reader.finishNoteBeforeLeaving())) return;
+      await saveCurrent();
+      entries.set(workId, entry);
+      const record = records.get(workId);
+      const history = savedView(record)?.history;
+      const next = record
+        ? [...records.values()]
+        : await change({ kind: "open", workId, at });
+      selectBookTab(workId);
+      updateTabs(next);
+      if (!record) changed();
+      const destination = { position, ...(history ? { history } : {}) };
+      await showActive(destination);
+      await saveUse(at, destination);
+      opened = true;
+    });
+    return opened;
   }
 
   function refresh() {
@@ -464,7 +511,8 @@ export function mountReadingTabs(
   }
 
   function recordScrollGesture() {
-    if (rendering || frozen || !viewingOpening) return;
+    if (rendering || frozen || !viewingOpening || reader.isComparingBooks?.())
+      return;
     pendingUse = Date.now();
     positionChanged();
   }
@@ -547,6 +595,8 @@ export function mountReadingTabs(
 
   return {
     open,
+    openAt,
+    comparisonBooks,
     browse,
     routeChanged,
     refresh,

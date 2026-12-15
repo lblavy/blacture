@@ -147,6 +147,7 @@ export function createOutline(
   let current: string | undefined;
   let statuses: Readonly<Record<string, SectionProgress>> = {};
   let modes: ProgressState["modes"] = {};
+  let markSection = changeReadingMode;
 
   function show(sections: ImportedSection[]) {
     children.clear();
@@ -315,7 +316,7 @@ export function createOutline(
     check.addEventListener("click", () => {
       const mode = statuses[id]?.status === "complete" ? "unread" : "read";
       if (mode === "unread" && !confirmBranchReset(id, title)) return;
-      changeReadingMode?.(id, mode);
+      markSection?.(id, mode);
     });
     const mark = document.createElement("span");
     mark.className = "outline-progress-mark";
@@ -362,7 +363,7 @@ export function createOutline(
     button.textContent = "↺";
     button.title = `Rétablir le suivi automatique de ${title}`;
     button.setAttribute("aria-label", button.title);
-    button.addEventListener("click", () => changeReadingMode?.(id, "auto"));
+    button.addEventListener("click", () => markSection?.(id, "auto"));
     return button;
   }
 
@@ -434,7 +435,7 @@ export function createOutline(
     const state = statuses[id];
     const status = state?.status ?? "unstarted";
     if (mark.dataset.status !== status) mark.dataset.status = status;
-    setCheckState(check, state, Boolean(changeReadingMode));
+    setCheckState(check, state, Boolean(markSection));
     setResetState(reset, check, modes[id]);
     const percentLabel =
       state?.status === "partial"
@@ -457,7 +458,15 @@ export function createOutline(
       renderProgress(id, progress);
   }
 
-  return { show, select, setProgress };
+  function setReadOnly(value: boolean) {
+    const next = value ? undefined : changeReadingMode;
+    if (markSection === next) return;
+    markSection = next;
+    for (const [id, progress] of shownTree.indicators)
+      renderProgress(id, progress);
+  }
+
+  return { show, select, setProgress, setReadOnly };
 }
 
 function setResetState(

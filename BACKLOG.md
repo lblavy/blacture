@@ -12,7 +12,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 |---|---|---|---|---|---|---|
 | B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
 | B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
-| B38 | Comparaison entre ouvrages | À faire | — | — | — | Différé, fréquence et intérêt des comparaisons à confirmer |
 | B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, difficultés récurrentes à confirmer à l’usage |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
@@ -26,6 +25,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
 | B35 | Copie d’un passage avec son contexte | Rejeté | XS à S | — | — | Nouveau ticket si un besoin concret apparaît à l’usage |
+| B38 | Comparaison entre ouvrages | Terminé | M | Moyenne | Moyen | 0.8.19 approuvée par le propriétaire, commandes sur le volet actif |
 | B42 | Ergonomie de la prise de notes sur mobile | Terminé | L | Élevée | Moyen | Éditeur intégré et finitions 0.8.17 approuvés par le propriétaire |
 | B50 | Redimensionnement des volets de comparaison | Terminé | M | Moyenne | Moyen | Souris, clavier et tactile simulé vérifiés en 0.8.13 |
 | B44 | Historique et comparaison dans un ouvrage | Terminé | L | Élevée | Moyen | Parcours validés sur Windows et Android, finitions du bandeau et du voile en 0.8.11 |
@@ -1134,6 +1134,22 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Contrôles 0.8.13.** Les tests de régression reproduisent l’absence de poignée, la zone vide au-delà des passages courts et la réactivation d’un onglet fermé à distance par un geste sur le séparateur. Les corrections sont vérifiées par la QA et la revue indépendantes. `npm run quality` réussit avec 964 tests Vitest, 93,10 % de couverture des lignes et 85,70 % des branches. Les 30 scénarios Chrome passent sur le ZIP extrait. Ils contrôlent notamment les positions pendant le glisser, les bornes, le rechargement des ratios distincts et le préchargement des passages après agrandissement. Le scénario à 320 px s’exécute hors ligne dans Chrome avec simulation tactile. Le ZIP de distribution contient 31 fichiers vérifiés par SHA-256 et passe Gitleaks.
 
+### B38 — Comparaison entre ouvrages (EV-08)
+
+**Statut** Terminé le 15 décembre 2026 après approbation par le propriétaire de la 0.8.19. Effort M, complexité et risque moyens.
+
+**Décisions** Depuis le menu de disposition, choisir un ouvrage à comparer parmi les autres onglets ou dans la bibliothèque locale. Ouvrir les deux positions de départ, avec **Haut / bas** en vue étroite et **Côte à côte** en vue large. La poignée règle le partage de l’espace. Le sommaire et les renvois suivent le volet actif. La lecture se fait en consultation temporaire dans les deux volets. **Fermer la comparaison** revient à la position de départ et **Ouvrir ce passage dans son onglet** reprend la lecture au passage du volet actif.
+
+**Acceptation** Comparer deux ouvrages prépositionnés puis un ouvrage déjà ouvert et un ouvrage choisi dans la bibliothèque. Vérifier les sommaires, les renvois, l’ajustement du séparateur, l’absence d’acquis pendant la consultation et les deux façons de revenir à la lecture. Tester en vue large et en vue étroite hors ligne.
+
+**Contrôles 0.8.18.** `npm run quality` réussit avec 1 013 tests Vitest, 92,84 % des lignes et 85,14 % des branches couvertes. Les 40 scénarios Chrome passent sur le ZIP extrait, dont quatre parcours B38 et les régressions du split dans un même livre, des onglets et des notes. La revue indépendante a vérifié la reprise au bloc ou au renvoi, le défilement en limite de fragment et les titres en vue étroite. Le build de distribution et le contrôle des secrets réussissent. Les 32 fichiers du ZIP correspondent au build par SHA-256.
+
+**Ajustement 0.8.19.** La recherche, les signets et les réglages de texte suivent le volet actif. La recherche inscrit sa destination finale dans l’historique de ce volet. Les surlignages et notes utilisent l’ouvrage de leur passage. Chaque ouvrage conserve ses réglages de texte sur l’appareil et les retrouve dans son onglet.
+
+**Contrôles 0.8.19.** `npm run quality` réussit avec 1 020 tests Vitest, 92,76 % des lignes et 85,10 % des branches couvertes. Les huit scénarios B38 et 36 scénarios de régression sont validés dans Chrome sur le ZIP extrait. Le test d’apparence vérifie désormais qu’un autre ouvrage conserve ses réglages par défaut. La revue indépendante a vérifié l’association des signets et des préférences à leur ouvrage. Les 32 fichiers du ZIP correspondent au build par SHA-256 et passent le contrôle des secrets.
+
+**Validation de clôture** Le propriétaire approuve la comparaison entre ouvrages et ses commandes par volet. Les scénarios automatisés comprennent une vue tactile étroite dans Chrome. Le retour de clôture ne précise pas les appareils utilisés.
+
 ## Évolutions différées à réévaluer
 
 Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les questions à instruire. L’effort, la complexité et le risque seront estimés après confirmation de l’usage. Les orientations techniques restent à comparer au cadre local-first existant et aux outils qui satisfont déjà le besoin.
@@ -1149,12 +1165,6 @@ Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les qu
 **Statut** À faire, différé. Réévaluer si la recherche textuelle présente des limites répétées sur un corpus suffisamment riche.
 
 **Piste** Retrouver des passages sourcés lorsque le lecteur se souvient de l’idée mais pas des mots. Comparer la recherche textuelle de B20/B36, sémantique et éventuellement hybride sur des requêtes concrètes. Évaluer la précision multilingue et spécialisée, la stabilité des références, la latence, le stockage et la maintenance d’un index sur les deux appareils. La récupération de passages peut fonctionner indépendamment d’un modèle génératif. Une base vectorielle distante est hors du cadre actuel.
-
-### B38 — Comparaison entre ouvrages (EV-08)
-
-**Statut** À faire, différé. Réévaluer si la sélection de sources pour des comparaisons fréquentes devient fastidieuse et si la bibliothèque couvre la matière recherchée. Les usages actuels de GPT, des corpus spécialisés et de la recherche externe satisfont les comparaisons occasionnelles.
-
-**Piste** Sélection explicite de passages pour examiner convergences et divergences, avec références vérifiables et ouverture des textes. Distinguer les propos des auteurs, leur interprétation et l’apport des sources externes. Évaluer ce que couvrent déjà les onglets de B33 et la copie manuelle d’extraits, voire B41 si celui-ci répond à un besoin propre. L’accès à des sources externes et le mécanisme de synthèse restent à définir si l’intérêt est établi.
 
 ### B39 — Rapprochements sémantiques entre ouvrages (EV-09)
 

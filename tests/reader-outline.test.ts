@@ -54,6 +54,30 @@ function titles(nav: HTMLElement) {
   );
 }
 
+it("keeps navigation and protects reading progress during cross-book consultation", () => {
+  const view = outline();
+  view.show([section("Chapitre")]);
+  view.setProgress({
+    Chapitre: { status: "partial", percent: 35, remainingWeight: 0 },
+  });
+  const check = view.nav.querySelector<HTMLButtonElement>('[role="checkbox"]')!;
+  const navigate = view.nav.querySelector<HTMLButtonElement>(
+    ".outline-navigation",
+  )!;
+
+  view.setReadOnly(true);
+  check.click();
+  navigate.click();
+  expect(check.disabled).toBe(true);
+  expect(navigate.textContent).toBe("Chapitre (35 %)");
+  expect(view.markRead).not.toHaveBeenCalled();
+  expect(view.goTo).toHaveBeenCalledExactlyOnceWith("Chapitre-fragment");
+
+  view.setReadOnly(false);
+  check.click();
+  expect(view.markRead).toHaveBeenCalledExactlyOnceWith("Chapitre", "read");
+});
+
 it("ouvre le champ du filtre à la demande puis le masque et restaure le sommaire", () => {
   const view = outline();
   document.body.append(view.panel);

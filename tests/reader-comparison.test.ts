@@ -2,13 +2,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import page from "../index.html?raw";
 import { mountReadingComparison } from "../src/reader/comparison";
 import type { startReader } from "../src/reader";
-import type { Manifest } from "../src/storage";
+import { readManifest, type Manifest } from "../src/storage";
+
+vi.mock("../src/storage", () => ({ readManifest: vi.fn() }));
 
 const flow = vi.hoisted(() => ({
   open: vi.fn(),
   get: vi.fn(),
   clear: vi.fn(),
   reflow: vi.fn(),
+  fillRestoredViewport: vi.fn().mockResolvedValue(false),
   recordPosition: vi.fn(),
   hasExplicitPosition: vi.fn().mockReturnValue(true),
   onVisible: vi.fn(),
@@ -43,6 +46,24 @@ const manifest = {
   },
 } as unknown as Manifest;
 
+const foreignManifest = {
+  title: "Manuel",
+  sections: [
+    { title: "L’entrée", fragmentIds: ["foreign-first"] },
+    { title: "L’exemple", fragmentIds: ["foreign-second"] },
+  ],
+  destinations: {
+    return: { fragmentId: "foreign-second", elementId: "foreign-target" },
+  },
+} as unknown as Manifest;
+
+const foreignPosition = {
+  ...position,
+  editionKey: "foreign-book",
+  fragmentId: "foreign-first",
+  blockId: "foreign-first-block",
+};
+
 function setup() {
   document.body.innerHTML = new DOMParser().parseFromString(
     page,
@@ -61,9 +82,18 @@ function setup() {
       const fragment = document.createDocumentFragment();
       const heading = document.createElement("h3");
       heading.textContent = id;
-      heading.id = id === "second" ? "return-target" : "first-target";
+      heading.id =
+        id === "foreign-second"
+          ? "foreign-target"
+          : id === "second"
+            ? "return-target"
+            : "first-target";
       heading.dataset.blockId = `${id}-block`;
-      fragment.append(heading);
+      const paragraph = document.createElement("p");
+      paragraph.id = `${id}-quotation`;
+      paragraph.dataset.blockId = `${id}-quote`;
+      paragraph.scrollIntoView = vi.fn();
+      fragment.append(heading, paragraph);
       configure(fragment);
       const view = document.createElement("div");
       view.dataset.readerFragment = id;
@@ -85,6 +115,7 @@ function setup() {
     restoreComparisonPrimary: vi.fn().mockResolvedValue(undefined),
     setComparisonOutline: vi.fn(),
     setComparisonHistory: vi.fn(),
+    setCrossBookTools: vi.fn(),
     adoptComparisonPosition: vi.fn().mockResolvedValue(undefined),
   };
   const controls = {
@@ -112,11 +143,22 @@ function setup() {
       get<HTMLDetailsElement>("reader-bookmarks"),
     ],
   };
+  const lifecycle = {
+    startCrossBook: vi.fn().mockReturnValue(true),
+    finishCrossBook: vi.fn().mockResolvedValue(undefined),
+  };
   const controller = mountReadingComparison(
     controls,
     reader as unknown as ReturnType<typeof startReader>,
+    lifecycle,
   );
-  return { controls, controller, reader, restoreComparisonResizePosition };
+  return {
+    controls,
+    controller,
+    reader,
+    restoreComparisonResizePosition,
+    lifecycle,
+  };
 }
 
 afterEach(() => {
@@ -415,4 +457,262 @@ it("keeps the pending history destination across a disposition change", async ()
   release();
   await vi.waitFor(() => expect(controls.title.textContent).toBe("Le début"));
   expect(reader.setComparisonHistory.mock.lastCall![0].canForward).toBe(true);
+});
+
+it("uses the second book for its own fragment order, outline and references", async () => {
+  const { controls, controller, reader, lifecycle } = setup();
+  vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+
+  expect(await controller.openCrossBook(foreignPosition, "stack")).toBe(true);
+  expect(lifecycle.startCrossBook).toHaveBeenCalledOnce();
+  expect(controls.layout.dataset.comparisonLayout).toBe("stack");
+  expect(flow.open).toHaveBeenCalledWith(
+    "foreign-book",
+    "foreign-first",
+    ["foreign-first", "foreign-second"],
+    expect.any(Function),
+  );
+  chooseLayout(controls, "single");
+  expect(controls.layout.dataset.comparisonLayout).toBe("stack");
+  controls.secondaryTab.click();
+  expect(reader.setComparisonOutline.mock.lastCall?.[0]).toMatchObject({
+    editionKey: "foreign-book",
+    manifest: foreignManifest,
+    fragmentId: "foreign-first",
+  });
+  const reference = document.createElement("a");
+  reference.dataset.targetAnchor = "return";
+  controls.secondaryContents.append(reference);
+  reference.click();
+  await vi.waitFor(() => {
+    expect(
+      controls.secondaryContents.querySelector("#consultation-foreign-target"),
+    ).not.toBeNull();
+    expect(controls.resume.disabled).toBe(false);
+  });
+  expect(reader.adoptComparisonPosition).not.toHaveBeenCalled();
+  controls.resume.click();
+  await vi.waitFor(() =>
+    expect(lifecycle.finishCrossBook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        editionKey: "foreign-book",
+        fragmentId: "foreign-second",
+      }),
+      false,
+    ),
+  );
+  expect(controls.secondary.hidden).toBe(true);
+});
+
+it("can leave without taking over either comparison position or open the first pane explicitly", async () => {
+  const { controls, controller, reader, lifecycle } = setup();
+  vi.mocked(readManifest).mockResolvedValue(foreignManifest);
+  controls.mainTools[1]!.hidden = true;
+
+  await controller.openCrossBook(foreignPosition, "side");
+  expect(controls.mainTools.map((tool) => tool.hidden)).toEqual([
+    false,
+    true,
+    false,
+  ]);
+  expect(reader.setCrossBookTools).toHaveBeenLastCalledWith(
+    expect.objectContaining({ key: foreignPosition.editionKey }),
+    false,
+  );
+  controls.secondaryTab.click();
+  expect(reader.setCrossBookTools).toHaveBeenLastCalledWith(
+    expect.objectContaining({ key: foreignPosition.editionKey }),
+    true,
+  );
+  expect(controls.switchView.hidden).toBe(true);
+  expect(controls.resume.title).toBe("Ouvrir ce passage dans son onglet");
+  reader.restoreComparisonPrimary.mockClear();
+  chooseLayout(controls, "normal");
+  expect(lifecycle.finishCrossBook).toHaveBeenCalledWith(undefined, false);
+  expect(reader.restoreComparisonPrimary).not.toHaveBeenCalled();
+  expect(controls.mainTools.map((tool) => tool.hidden)).toEqual([
+    false,
+    true,
+    false,
+  ]);
+  expect(controls.switchView.hidden).toBe(false);
+  expect(controls.resume.title).toBe("Reprendre ici");
+
+  await controller.openCrossBook(foreignPosition, "side");
+  const changed = { ...position, fragmentId: "second" };
+  reader.comparisonSnapshot.mockReturnValue({ manifest, position: changed });
+  controls.primaryTab.click();
+  expect(controls.resume.disabled).toBe(false);
+  controls.resume.click();
+  expect(lifecycle.finishCrossBook).toHaveBeenLastCalledWith(changed, false);
+  expect(reader.adoptComparisonPosition).not.toHaveBeenCalled();
+});
+
+it("ignores a pending second-book load when leaving the reader", async () => {
+  const { controls, controller, lifecycle } = setup();
+  let release: (manifest: Manifest) => void = () => {};
+  vi.mocked(readManifest).mockReturnValueOnce(
+    new Promise<Manifest>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const opening = controller.openCrossBook(foreignPosition, "side");
+  await controller.beforeReaderChange();
+  release(foreignManifest);
+  await expect(opening).resolves.toBe(false);
+  expect(controls.secondary.hidden).toBe(true);
+  expect(lifecycle.startCrossBook).not.toHaveBeenCalled();
+});
+
+it("keeps the existing reader when the picker cancels before the second book is ready", async () => {
+  const { controls, controller, lifecycle } = setup();
+  const picker = new AbortController();
+  let release: (manifest: Manifest) => void = () => {};
+  vi.mocked(readManifest).mockReturnValueOnce(
+    new Promise<Manifest>((resolve) => {
+      release = resolve;
+    }),
+  );
+  const opening = controller.openCrossBook(
+    foreignPosition,
+    "side",
+    picker.signal,
+  );
+  picker.abort();
+  release(foreignManifest);
+  await expect(opening).resolves.toBe(false);
+  expect(controls.secondary.hidden).toBe(true);
+  expect(lifecycle.startCrossBook).not.toHaveBeenCalled();
+});
+
+it("falls back from a stale position and closes cleanly if the replacement passage cannot load", async () => {
+  const { controls, controller, lifecycle } = setup();
+  vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+  flow.open.mockRejectedValueOnce(new Error("Unavailable"));
+
+  await expect(
+    controller.openCrossBook(
+      {
+        ...foreignPosition,
+        fragmentId: "obsolete",
+      },
+      "side",
+    ),
+  ).resolves.toBe(false);
+  expect(flow.open).toHaveBeenCalledWith(
+    "foreign-book",
+    "foreign-first",
+    ["foreign-first", "foreign-second"],
+    expect.any(Function),
+  );
+  expect(lifecycle.startCrossBook).toHaveBeenCalledOnce();
+  expect(lifecycle.finishCrossBook).toHaveBeenCalledWith(undefined, false);
+  expect(controls.secondary.hidden).toBe(true);
+  expect(controls.layout.dataset.comparisonLayout).toBeUndefined();
+});
+
+it.each([
+  ["an authored anchor", "foreign-first-quotation", undefined],
+  ["a saved block without a measured offset", undefined, "foreign-first-quote"],
+])(
+  "reveals %s without focusing the secondary pane on open",
+  async (_label, anchor, blockId) => {
+    const { controls, controller } = setup();
+    vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+    const opener = controls.layoutMenu.querySelector("summary")!;
+    opener.focus();
+
+    await expect(
+      controller.openCrossBook(
+        {
+          ...foreignPosition,
+          blockId,
+          blockHeight: 0,
+        },
+        "side",
+        undefined,
+        anchor,
+      ),
+    ).resolves.toBe(true);
+
+    const paragraph = controls.secondaryContents.querySelector("p")!;
+    expect(paragraph.scrollIntoView).toHaveBeenCalledWith({ block: "center" });
+    expect(document.activeElement).toBe(opener);
+  },
+);
+
+it("reapplies the second book destination after neighboring content extends the scroll area", async () => {
+  const { controls, controller } = setup();
+  vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+  flow.fillRestoredViewport.mockResolvedValueOnce(true);
+
+  await expect(
+    controller.openCrossBook(
+      {
+        ...foreignPosition,
+        blockId: "foreign-first-quote",
+        blockHeight: 0,
+      },
+      "side",
+    ),
+  ).resolves.toBe(true);
+
+  const paragraph = controls.secondaryContents.querySelector("p")!;
+  expect(flow.fillRestoredViewport).toHaveBeenLastCalledWith(1);
+  expect(paragraph.scrollIntoView).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the saved offset within a block inside initially collapsed details", async () => {
+  const { controls, controller } = setup();
+  vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+  const open = flow.open.getMockImplementation()!;
+  flow.open.mockImplementationOnce(async (...args) => {
+    const view = await open(...args);
+    const paragraph = view.querySelector("p")!;
+    const details = document.createElement("details");
+    view.append(details);
+    details.append(paragraph);
+    vi.spyOn(paragraph, "getBoundingClientRect").mockImplementation(() =>
+      details.open ? new DOMRect(0, 100, 200, 200) : new DOMRect(),
+    );
+    return view;
+  });
+
+  expect(
+    await controller.openCrossBook(
+      { ...foreignPosition, blockId: "foreign-first-quote" },
+      "side",
+    ),
+  ).toBe(true);
+  expect(controls.secondaryContents.querySelector("details")?.open).toBe(true);
+  expect(controls.secondary.scrollTop).toBe(120);
+});
+
+it("only closes comparisons with a second edition and restores the reading view", async () => {
+  const { controls, controller, lifecycle } = setup();
+  chooseLayout(controls, "stack");
+  expect(controller.comparedEdition()).toBeUndefined();
+  await controller.closeCrossBook();
+  expect(controls.layout.dataset.comparisonLayout).toBe("stack");
+  expect(lifecycle.finishCrossBook).not.toHaveBeenCalled();
+
+  await expect(controller.openCrossBook(position, "stack")).resolves.toBe(
+    false,
+  );
+  vi.mocked(readManifest).mockResolvedValueOnce(undefined);
+  await expect(
+    controller.openCrossBook(foreignPosition, "stack"),
+  ).resolves.toBe(false);
+  expect(controls.layout.dataset.comparisonLayout).toBe("stack");
+
+  vi.mocked(readManifest).mockResolvedValueOnce(foreignManifest);
+  expect(await controller.openCrossBook(foreignPosition, "stack")).toBe(true);
+  expect(controller.comparedEdition()).toBe(foreignPosition.editionKey);
+  await controller.closeCrossBook();
+  expect(controller.comparedEdition()).toBeUndefined();
+  expect(lifecycle.finishCrossBook).toHaveBeenCalledExactlyOnceWith(
+    undefined,
+    false,
+  );
+  expect(controls.layout.dataset.comparisonLayout).toBeUndefined();
 });

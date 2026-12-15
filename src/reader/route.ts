@@ -41,12 +41,14 @@ export function readerHistoryState(
   points: ReturnPoint[],
   skimmingBook: string | undefined,
   tab: string | undefined = undefined,
+  comparingBooks = false,
 ) {
   if (!route) return null;
   return {
     blactureReturn: { book: route.book, points },
     ...(skimmingBook === route.book ? { blactureSkim: route.book } : {}),
     ...(tab ? { blactureTab: tab } : {}),
+    ...(comparingBooks ? { blactureCompare: route.book } : {}),
   };
 }
 

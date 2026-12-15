@@ -267,8 +267,9 @@ test("Chrome keeps the reading passage stable while appearance changes and resto
       return element.naturalWidth;
     })) > 0,
   );
-  assert.equal((await layout(otherArticle)).family, custom.family);
-  assert.equal((await layout(otherArticle)).lineHeight, custom.lineHeight);
+  const otherAppearance = await layout(otherArticle);
+  assert.equal(otherAppearance.family, original.family);
+  assert.equal(otherAppearance.lineHeight, original.lineHeight);
   await otherArticle
     .getByRole("link", { name: "Note du balcon", exact: true })
     .tap();

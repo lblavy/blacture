@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mountReadingPreferences } from "../src/reader/preferences";
 import {
+  readFontSize,
   readReaderAppearance,
   saveFontSize,
   saveReaderAppearance,
@@ -268,4 +269,94 @@ it("masque la largeur lorsque la colonne se rétrécit et retrouve le choix", ()
   resized();
   expect(widthSetting.hidden).toBe(false);
   expect(textWidth.value).toBe("wide");
+});
+
+it("présente et enregistre les réglages de chaque ouvrage sur son seul volet", async () => {
+  vi.mocked(readFontSize).mockImplementation(async (workId) =>
+    workId === "second" ? 16 : 20,
+  );
+  const { settled, contents, slider, textWidth, lineSpacing, fontFamily } =
+    reader();
+  const second = {
+    workId: "second",
+    contents: document.createElement("article"),
+    column: document.createElement("div"),
+    sheet: document.createElement("div"),
+    positionAdjusted: vi.fn(),
+  };
+  try {
+    settled.setTargets("first", second, "secondary");
+    await vi.waitFor(() => expect(slider.value).toBe("16"));
+    const edits = [
+      [slider, "24"],
+      [fontFamily, "sans-serif"],
+      [lineSpacing, "airy"],
+      [textWidth, "wide"],
+    ] as const;
+    for (const [field, value] of edits) {
+      field.value = value;
+      field.dispatchEvent(new Event("change"));
+    }
+    expect(second.contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1.5rem",
+    );
+    expect(second.contents.dataset.fontFamily).toBe("sans-serif");
+    expect(second.contents.dataset.lineSpacing).toBe("airy");
+    expect(
+      second.sheet.style.getPropertyValue("--reader-sheet-max-width"),
+    ).toBe("55rem");
+    expect(contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1.25rem",
+    );
+    expect(contents.dataset.fontFamily).toBe("serif");
+    expect(contents.dataset.lineSpacing).toBe("standard");
+    expect(second.positionAdjusted).toHaveBeenCalled();
+
+    settled.setTargets("first", second, "primary");
+    expect(slider.value).toBe("20");
+    expect(fontFamily.value).toBe("serif");
+    expect(second.contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1.5rem",
+    );
+    await settled();
+    expect(saveFontSize).toHaveBeenCalledExactlyOnceWith(24, "second");
+    expect(vi.mocked(saveReaderAppearance).mock.calls).toEqual([
+      ["fontFamily", "sans-serif", "second"],
+      ["lineSpacing", "airy", "second"],
+      ["textWidth", "wide", "second"],
+    ]);
+
+    settled.setTargets("second");
+    expect(slider.value).toBe("24");
+    expect(contents.dataset.fontFamily).toBe("sans-serif");
+    expect(contents.dataset.lineSpacing).toBe("airy");
+  } finally {
+    vi.mocked(readFontSize).mockResolvedValue(20);
+  }
+});
+
+it("ignore le retour tardif des réglages d’un volet déjà remplacé", async () => {
+  let finish: (value: 16) => void = () => {};
+  vi.mocked(readFontSize).mockImplementation((workId) =>
+    workId === "slow"
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Promise.resolve(20),
+  );
+  const { settled, contents, slider } = reader();
+  try {
+    settled.setTargets("slow");
+    settled.setTargets("now");
+    enlarge(slider);
+    finish(16);
+    await settled();
+    expect(slider.value).toBe("24");
+    expect(contents.style.getPropertyValue("--reader-font-size")).toBe(
+      "1.5rem",
+    );
+    expect(saveFontSize).toHaveBeenCalledExactlyOnceWith(24, "now");
+  } finally {
+    vi.mocked(readFontSize).mockResolvedValue(20);
+  }
 });

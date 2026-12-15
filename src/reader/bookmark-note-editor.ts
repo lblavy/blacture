@@ -24,6 +24,7 @@ export interface BookmarkNoteSource {
   target: BookmarkTarget;
   existing?: Pick<Bookmark, "id" | "note">;
   returnFocus?: HTMLElement;
+  typography?: HTMLElement;
 }
 
 export interface BookmarkNoteEditorControls {
@@ -311,7 +312,7 @@ export function mountBookmarkNoteEditor(
     excerpt.hidden = !excerpt.textContent;
     setStatusMessage(status, "");
     setStatusMessage(passageStatus, "Chargement du passage…");
-    copyTypography(typography, passage);
+    copyTypography(source.typography ?? typography, passage);
     showEditor(true);
     fitViewport();
     setSplit("stack");

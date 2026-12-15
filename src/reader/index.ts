@@ -123,6 +123,8 @@ interface DisplayedPosition {
 interface ComparisonOutlineTarget {
   fragmentId: string;
   jump: (fragmentId: string) => void;
+  editionKey?: string;
+  manifest?: Manifest;
 }
 
 interface ComparisonHistoryTarget {
@@ -130,6 +132,25 @@ interface ComparisonHistoryTarget {
   canForward: boolean;
   back: () => void;
   forward: () => void;
+}
+
+export interface CrossBookPane {
+  key: string;
+  manifest: Manifest;
+  contents: HTMLElement;
+  column: HTMLElement;
+  sheet: HTMLElement;
+  current(): string;
+  preferCurrent(): boolean;
+  show(
+    position: ReadingPosition,
+    keepFocus: boolean,
+  ): Promise<HTMLElement | undefined>;
+  includeFollowing(fragment: string): Promise<unknown>;
+  positionChanged(fragment: string): void;
+  searchResult(fragment: string): void;
+  commitSearch(): void;
+  typographyChanged(): void;
 }
 
 function buildNavigation(key: string, manifest: Manifest): BookNavigation {
@@ -188,7 +209,16 @@ export function startReader(
   let publishedTabRoute: string | undefined;
   let comparisonBook: string | undefined;
   let comparisonOutline: ComparisonOutlineTarget | undefined;
+  let outlineNavigation: BookNavigation | undefined;
+  let primaryOutlineProgress:
+    Parameters<ReturnType<typeof createOutline>["setProgress"]> | undefined;
   let comparisonHistory: ComparisonHistoryTarget | undefined;
+  let crossBookOrigin: ReaderTabView | undefined;
+  let secondaryTools:
+    { pane: CrossBookPane; navigation: BookNavigation } | undefined;
+  let toolsInSecondary = false;
+  let comparisonBookmarkJump = 0;
+  const comparisonSearches = new Map<string, BookSearchSnapshot>();
   let lastPrimaryPosition: ReadingTabPosition | undefined;
   let searchOrigin: PassageHistoryPoint | undefined;
   let searchArrived = false;
@@ -208,7 +238,10 @@ export function startReader(
   );
   const progress = createProgressSession(
     controls.progress,
-    ({ sections }, modes) => outline.setProgress(sections, modes),
+    ({ sections }, modes) => {
+      primaryOutlineProgress = [sections, modes];
+      if (outlineNavigation === book) outline.setProgress(sections, modes);
+    },
     journalChanged,
   );
   function createNoteEditor() {
@@ -264,7 +297,7 @@ export function startReader(
     return saved;
   }
   const bookmarks = mountBookmarkPanel(controls.bookmarks, {
-    book: () => book,
+    book: activeToolBook,
     reading: ({ key, manifest }, signal) =>
       progress.bookmarkReading(key, manifest, signal),
     current: ({ key }, index) => bookmarkTarget(key, index),
@@ -272,9 +305,12 @@ export function startReader(
     ...(noteEditor && {
       openNote(source) {
         const returnFocus =
-          (comparisonOutline && controls.consultationAnnotations?.contents) ||
+          activeSecondary()?.contents ||
+          (!secondaryTools &&
+            comparisonOutline &&
+            controls.consultationAnnotations?.contents) ||
           controls.contents;
-        noteEditor.open({ ...source, returnFocus });
+        noteEditor.open({ ...source, returnFocus, typography: returnFocus });
       },
     }),
     changed() {
@@ -287,9 +323,10 @@ export function startReader(
     mountBookmarkAnnotations(controls.annotation, {
       contents: controls.contents,
       header,
-      book: () => book,
+      book: annotationBook,
       target: selectionTarget,
-      showMark(id) {
+      showMark(id, source) {
+        if (annotationBook(source)?.key !== activeToolBook()?.key) return;
         if (!controls.bookmarks.panel.open)
           controls.bookmarks.panel.setAttribute(
             "data-keep-comparison-view",
@@ -302,11 +339,13 @@ export function startReader(
       }),
       ...(noteEditor && {
         openNote({ contents: source, target, bookmark }) {
-          if (!book) return;
+          const annotatedBook = annotationBook(source);
+          if (!annotatedBook) return;
           noteEditor.open({
-            book,
+            book: annotatedBook,
             target,
             returnFocus: source,
+            typography: source,
             ...(bookmark && { existing: bookmark }),
           });
         },
@@ -320,28 +359,78 @@ export function startReader(
     journalChanged?.();
   }
   const search = mountBookSearchPanel(controls.search, {
-    source: () =>
-      book && {
-        key: book.key,
-        order: book.order,
-        current: displayed?.fragment,
-      },
-    jump: jumpFromSearch,
+    source: searchSource,
+    jump: jumpInActivePane,
     clearHighlight: clearSearchHighlight,
   });
 
+  function activeSecondary() {
+    return toolsInSecondary ? secondaryTools?.pane : undefined;
+  }
+
+  function activeToolBook() {
+    return toolsInSecondary ? secondaryTools?.navigation : book;
+  }
+
+  function annotationBook(contents?: HTMLElement) {
+    if (!contents) return activeToolBook();
+    if (contents === secondaryTools?.pane.contents)
+      return secondaryTools.navigation;
+    return book;
+  }
+
+  function searchSource() {
+    const navigation = activeToolBook();
+    return (
+      navigation && {
+        key: navigation.key,
+        order: navigation.order,
+        current: activeSecondary()?.current() ?? displayed?.fragment,
+      }
+    );
+  }
+
+  function setCrossBookTools(pane?: CrossBookPane, selected = false) {
+    if (pane?.key === secondaryTools?.pane.key && selected === toolsInSecondary)
+      return;
+    const previousSearch = search.snapshot();
+    if (previousSearch)
+      comparisonSearches.set(previousSearch.key, previousSearch);
+    activeSecondary()?.commitSearch();
+    search.reset();
+    annotations?.clearSelection();
+    bookmarks.close();
+    setSecondaryToolTarget(pane);
+    toolsInSecondary = selected;
+    refreshPreferenceTargets();
+    restoreComparisonSearch();
+    annotations?.open();
+  }
+
+  function setSecondaryToolTarget(pane: CrossBookPane | undefined) {
+    if (!pane) secondaryTools = undefined;
+    else if (pane.key !== secondaryTools?.pane.key)
+      secondaryTools = {
+        pane,
+        navigation: buildNavigation(pane.key, pane.manifest),
+      };
+  }
+
+  function restoreComparisonSearch() {
+    const key = activeToolBook()?.key;
+    const remembered = key && comparisonSearches.get(key);
+    if (remembered) search.restore(remembered);
+  }
+
   function bookmarkTarget(key: string, index: ReadingIndex) {
-    const navigation = book;
+    const navigation = activeToolBook();
     if (!navigation || navigation.key !== key || !displayed) return;
-    const selection = annotations?.current();
-    if (selection) return selectionTarget(selection);
+    const pane = activeSecondary();
+    const scope = bookmarkScope(pane, displayed.fragment);
+    const selection = annotations?.current(secondaryTools && scope.contents);
+    if (selection) return selectionTarget(selection, pane?.contents);
     return visibleBookmarkTarget(
-      {
-        contents: controls.contents,
-        toolbar: header,
-        currentFragment: displayed.fragment,
-        preferCurrent: flow.hasExplicitPosition(),
-      },
+      scope,
       index,
       navigation.manifest.editionId,
       (fragment) => {
@@ -352,8 +441,27 @@ export function startReader(
     );
   }
 
-  function selectionTarget(selection: BookmarkSelection) {
-    const navigation = book;
+  function bookmarkScope(pane: CrossBookPane | undefined, fragment: string) {
+    return pane
+      ? {
+          contents: pane.contents,
+          toolbar: header,
+          currentFragment: pane.current(),
+          preferCurrent: pane.preferCurrent(),
+        }
+      : {
+          contents: controls.contents,
+          toolbar: header,
+          currentFragment: fragment,
+          preferCurrent: flow.hasExplicitPosition(),
+        };
+  }
+
+  function selectionTarget(
+    selection: BookmarkSelection,
+    contents?: HTMLElement,
+  ) {
+    const navigation = annotationBook(contents);
     const id = navigation?.lookup.get(selection.start.fragmentId)?.section;
     if (!navigation || !id || controls.panel.inert) return;
     return selectedBookmarkTarget(selection, navigation.manifest.editionId, {
@@ -386,13 +494,31 @@ export function startReader(
       noteEditor?.currentFragment() ??
       comparisonOutline?.fragmentId ??
       displayed.fragment;
-    const section = displayed.book.lookup.get(fragment)?.section;
+    const section = outlineNavigation?.lookup.get(fragment)?.section;
     if (section) outline.select(section);
   }
 
   function setComparisonOutline(target?: ComparisonOutlineTarget) {
     comparisonOutline = target;
+    const { editionKey, manifest } = target ?? {};
+    if (editionKey && manifest) {
+      if (outlineNavigation?.key !== editionKey)
+        showOutline(buildNavigation(editionKey, manifest));
+    } else if (outlineNavigation !== book) {
+      showOutline(book);
+    }
     selectOutline();
+  }
+
+  function showOutline(navigation: BookNavigation | undefined) {
+    outlineNavigation = navigation;
+    controls.outline.toggleAttribute(
+      "data-consultation-outline",
+      navigation !== book,
+    );
+    outline.show(navigation?.manifest.sections ?? []);
+    if (navigation === book && primaryOutlineProgress)
+      outline.setProgress(...primaryOutlineProgress);
   }
 
   function setComparisonHistory(target?: ComparisonHistoryTarget) {
@@ -403,7 +529,7 @@ export function startReader(
   function prepareComparison(key: string | undefined) {
     if (key === comparisonBook) return;
     comparisonBook = key;
-    comparisonOutline = undefined;
+    setComparisonOutline();
     comparisonHistory = undefined;
     controls.onComparisonReaderChanged?.(key);
   }
@@ -446,9 +572,11 @@ export function startReader(
     annotations?.clear();
     displayed = undefined;
     book = undefined;
+    refreshPreferenceTargets();
     trail = [];
     flow.clear();
-    outline.show([]);
+    primaryOutlineProgress = undefined;
+    showOutline(undefined);
     controls.panel.hidden = true;
     controls.library.hidden = false;
     setStatusMessage(controls.status, "");
@@ -465,7 +593,8 @@ export function startReader(
       annotations?.clear();
       book = undefined;
       controls.heading.textContent = "Lecture";
-      outline.show([]);
+      primaryOutlineProgress = undefined;
+      showOutline(undefined);
       flow.clear();
     }
     if (tab) setSkimming(tab.skimming ? route.book : undefined);
@@ -487,8 +616,9 @@ export function startReader(
     signal.throwIfAborted();
     if (manifest?.schemaVersion !== 1) return undefined;
     book = buildNavigation(key, manifest);
+    refreshPreferenceTargets();
     controls.heading.textContent = manifest.title;
-    outline.show(manifest.sections);
+    showOutline(book);
     return book;
   }
 
@@ -705,7 +835,12 @@ export function startReader(
 
   function toggleSkimming() {
     const route = parseReaderRoute(location.hash);
-    if (!route || route.book !== displayed?.book.key || controls.panel.inert)
+    if (
+      !route ||
+      route.book !== displayed?.book.key ||
+      controls.panel.inert ||
+      crossBookOrigin
+    )
       return;
     const active = skimmingBook === undefined;
     if (active) controls.onTabSkimming?.();
@@ -805,6 +940,7 @@ export function startReader(
       returnPoints,
       skimmingBook,
       retainedTab(route),
+      Boolean(crossBookOrigin && route?.book === skimmingBook),
     );
     const withinSkimming = route && route.book === skimmingBook;
     if (fromSearch || withinSkimming) history.replaceState(state, "", url);
@@ -902,6 +1038,18 @@ export function startReader(
     });
   }
 
+  function jumpInActivePane(
+    key: string,
+    query: string,
+    match: BookSearchMatch,
+    signal: AbortSignal,
+  ) {
+    const pane = activeSecondary();
+    return pane?.key === key
+      ? searchInComparisonPane(pane, query, match, signal)
+      : jumpFromSearch(key, query, match, signal);
+  }
+
   async function jumpFromSearch(
     key: string,
     query: string,
@@ -921,6 +1069,20 @@ export function startReader(
     return true;
   }
 
+  async function searchInComparisonPane(
+    pane: CrossBookPane,
+    query: string,
+    match: BookSearchMatch,
+    signal: AbortSignal,
+  ) {
+    if (controls.panel.inert || signal.aborted) return false;
+    const view = await pane.show({ fragmentId: match.fragmentId }, true);
+    if (!view || signal.aborted || activeSecondary() !== pane) return false;
+    if (!revealSearchMatch(view, query, match, header)) return false;
+    pane.searchResult(match.fragmentId);
+    return true;
+  }
+
   function focusBookmarkPosition(route: ReaderRoute, fragmentId: string) {
     const view = flow.get(fragmentId);
     if (view && location.hash === readerHash(route) && trail.length === 0) {
@@ -936,8 +1098,41 @@ export function startReader(
     position: ReadingPosition,
     selection?: BookmarkSelection,
   ) {
+    const pane = activeSecondary();
+    if (pane?.key === key)
+      return revealComparisonBookmark(pane, position, selection);
     const route = readingRoute(key, position);
     return recordPassageJump(route, () => revealBookmark(route, selection));
+  }
+
+  async function revealComparisonBookmark(
+    pane: CrossBookPane,
+    position: ReadingPosition,
+    selection?: BookmarkSelection,
+  ) {
+    const opening = ++comparisonBookmarkJump;
+    annotations?.clearSelection();
+    const view = await pane.show(position, false);
+    if (!view || !selection || !annotations || activeSecondary() !== pane)
+      return;
+    await pane.includeFollowing(selection.end.fragmentId);
+    if (
+      comparisonBookmarkIsCurrent(pane, position.fragmentId, opening) &&
+      annotations.reveal(selection, pane.contents)
+    )
+      pane.positionChanged(position.fragmentId);
+  }
+
+  function comparisonBookmarkIsCurrent(
+    pane: CrossBookPane,
+    fragment: string,
+    opening: number,
+  ) {
+    return (
+      opening === comparisonBookmarkJump &&
+      activeSecondary() === pane &&
+      pane.current() === fragment
+    );
   }
 
   async function revealBookmark(
@@ -1001,6 +1196,7 @@ export function startReader(
   }
 
   function captureTab(): ReaderTabView | undefined {
+    if (crossBookOrigin) return crossBookOrigin;
     const snapshot = comparisonSnapshot();
     if (!snapshot) return;
     const searchState = search.snapshot();
@@ -1016,6 +1212,43 @@ export function startReader(
         ? { anchor: { fragmentId: snapshot.position.fragmentId, id: anchor } }
         : {}),
     };
+  }
+
+  function startCrossBookComparison() {
+    const origin = captureTab();
+    const route = parseReaderRoute(location.hash);
+    if (
+      crossBookOrigin ||
+      !origin ||
+      route?.book !== origin.position.editionKey
+    )
+      return false;
+    controls.onTabSkimming?.();
+    crossBookOrigin = origin;
+    setSkimming(route.book);
+    outline.setReadOnly(true);
+    annotations?.clear();
+    history.replaceState(
+      readerHistoryState(route, trail, route.book, retainedTab(route), true),
+      "",
+    );
+    return true;
+  }
+
+  async function finishCrossBookComparison(readerChanging = false) {
+    const origin = crossBookOrigin;
+    if (!origin) return;
+    crossBookOrigin = undefined;
+    comparisonSearches.clear();
+    progress.pause();
+    outline.setReadOnly(false);
+    passageHistory.restore(origin.history);
+    if (readerChanging) {
+      setSkimming(origin.skimming ? origin.position.editionKey : undefined);
+      return;
+    }
+    if (origin.search) search.restore(origin.search);
+    await restoreTabView(origin);
   }
 
   async function restoreComparisonPrimary(position: ReadingTabPosition) {
@@ -1087,6 +1320,7 @@ export function startReader(
       saved.trail ?? [],
       saved.skimming ? editionKey : undefined,
       retainedTab(route),
+      Boolean(crossBookOrigin),
     );
     history.replaceState(state, "", readerHash(route));
     return synchronize(false, saved);
@@ -1212,13 +1446,16 @@ export function startReader(
   controls.search.panel.addEventListener(
     "toggle",
     () => {
-      if (!controls.search.panel.open) commitSearchPassage();
+      if (controls.search.panel.open) return;
+      activeSecondary()?.commitSearch();
+      commitSearchPassage();
     },
     { signal: listeners.signal },
   );
   window.addEventListener(
     "popstate",
     () => {
+      if (crossBookOrigin) controls.onComparisonReaderChanged?.(undefined);
       void synchronize();
     },
     { signal: listeners.signal },
@@ -1244,6 +1481,22 @@ export function startReader(
       },
     },
   );
+
+  function refreshPreferenceTargets() {
+    const pane = secondaryTools?.pane;
+    preferencesSettled.setTargets(
+      book?.manifest.workId,
+      pane && {
+        workId: pane.manifest.workId,
+        contents: pane.contents,
+        column: pane.column,
+        sheet: pane.sheet,
+        positionAdjusted: pane.typographyChanged,
+      },
+      toolsInSecondary ? "secondary" : "primary",
+    );
+  }
+
   void synchronize();
 
   async function refreshAfterSync() {
@@ -1268,6 +1521,10 @@ export function startReader(
   return {
     open,
     captureTab,
+    isComparingBooks: () => Boolean(crossBookOrigin),
+    startCrossBookComparison,
+    finishCrossBookComparison,
+    comparisonResumePosition: progress.lastPosition,
     finishNoteBeforeLeaving,
     showTab,
     showTabLibrary: () => navigate(),
@@ -1277,6 +1534,7 @@ export function startReader(
     restoreComparisonPrimary,
     setComparisonOutline,
     setComparisonHistory,
+    setCrossBookTools,
     adoptComparisonPosition,
     refreshAfterSync,
     setBookMode: progress.setBookMode,

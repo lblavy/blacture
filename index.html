@@ -248,6 +248,14 @@
                   <path d="M3 12h18" />
                 </svg>
               </button>
+              <button
+                type="button"
+                id="reader-compare-book-trigger"
+                aria-haspopup="dialog"
+                aria-controls="reader-compare-book-dialog"
+              >
+                Comparer avec un autre ouvrage
+              </button>
             </div>
           </details>
           <div
@@ -622,6 +630,45 @@
             <button value="replace">Remplacer l’édition</button>
           </div>
         </form>
+      </dialog>
+      <dialog
+        id="reader-compare-book-dialog"
+        aria-labelledby="reader-compare-book-heading"
+        closedby="any"
+      >
+        <header class="reader-compare-book-heading">
+          <h2 id="reader-compare-book-heading">
+            Comparer avec un autre ouvrage
+          </h2>
+          <button type="button" id="reader-compare-book-close" autofocus>
+            Fermer
+          </button>
+        </header>
+        <p id="reader-compare-book-status" role="status"></p>
+        <section
+          id="reader-compare-book-tabs"
+          aria-labelledby="reader-compare-book-tabs-heading"
+          hidden
+        >
+          <h3 id="reader-compare-book-tabs-heading">Onglets ouverts</h3>
+          <ul></ul>
+        </section>
+        <button
+          type="button"
+          id="reader-compare-book-show-library"
+          aria-controls="reader-compare-book-library"
+          hidden
+        >
+          Choisir dans la bibliothèque
+        </button>
+        <section
+          id="reader-compare-book-library"
+          aria-labelledby="reader-compare-book-library-heading"
+          hidden
+        >
+          <h3 id="reader-compare-book-library-heading">Bibliothèque</h3>
+          <ul></ul>
+        </section>
       </dialog>
       <dialog
         id="settings-dialog"

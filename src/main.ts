@@ -10,11 +10,18 @@ import { mountReadingTabs } from "./reading-tabs";
 import { startReader } from "./reader";
 import { mountReaderChrome } from "./reader/chrome";
 import { mountReadingComparison } from "./reader/comparison";
+import { mountComparisonBookPicker } from "./reader/comparison-book-picker";
 import { isSkimmedEntry, parseReaderRoute } from "./reader/route";
 import { mountReaderSplit } from "./reader/split-pane";
 import { setStatusMessage } from "./status-message";
 import { startStoragePersistence } from "./storage-persistence";
-import { changeReadingTabs, listBooks, readReadingTabs } from "./storage";
+import {
+  changeReadingTabs,
+  listBooks,
+  readManifest,
+  readReadingTabs,
+  type CatalogEntry,
+} from "./storage";
 import type { startDriveController } from "./sync/drive-controller";
 import {
   driveSyncActivityLabels,
@@ -197,11 +204,13 @@ const navigation = performance.getEntriesByType("navigation")[0] as
 const reloadedBook =
   navigation?.type === "reload" &&
   initialRoute &&
-  !isSkimmedEntry(history.state, initialRoute.book)
+  (!isSkimmedEntry(history.state, initialRoute.book) ||
+    history.state?.blactureCompare === initialRoute.book)
     ? initialRoute.book
     : undefined;
 const comparisonLifecycle: {
   current?: ReturnType<typeof mountReadingComparison>;
+  picker?: ReturnType<typeof mountComparisonBookPicker>;
 } = {};
 const reader = startReader(
   {
@@ -286,8 +295,10 @@ const reader = startReader(
       back: element<HTMLButtonElement>("reader-history-back"),
       forward: element<HTMLButtonElement>("reader-history-forward"),
     },
-    onComparisonReaderChanged: () =>
-      comparisonLifecycle.current?.beforeReaderChange(),
+    onComparisonReaderChanged: () => {
+      comparisonLifecycle.picker?.close(false);
+      comparisonLifecycle.current?.beforeReaderChange();
+    },
     onComparisonPrimaryPosition: () =>
       comparisonLifecycle.current?.primaryPositionChanged(),
     captureComparisonViewport: () =>
@@ -329,6 +340,21 @@ comparisonLifecycle.current = mountReadingComparison(
     ],
   },
   reader,
+  {
+    startCrossBook: reader.startCrossBookComparison,
+    async finishCrossBook(destination, readerChanging) {
+      const origin = reader.captureTab()?.position.editionKey;
+      await reader.finishCrossBookComparison(readerChanging);
+      if (!destination) return;
+      const opened = await tabs.openAt(destination, origin);
+      if (!opened && reader.captureTab()?.position.editionKey === origin)
+        setStatusMessage(
+          element("reader-status"),
+          "Impossible d’ouvrir ce passage dans son onglet.",
+          true,
+        );
+    },
+  },
 );
 const tabs = mountReadingTabs(
   {
@@ -354,19 +380,109 @@ const tabs = mountReadingTabs(
   reloadedBook,
 );
 
+comparisonLifecycle.picker = mountComparisonBookPicker(
+  {
+    trigger: element<HTMLButtonElement>("reader-compare-book-trigger"),
+    menu: element<HTMLDetailsElement>("reader-comparison-layout"),
+    dialog: element<HTMLDialogElement>("reader-compare-book-dialog"),
+    openTabs: element("reader-compare-book-tabs"),
+    library: element("reader-compare-book-library"),
+    showLibrary: element<HTMLButtonElement>("reader-compare-book-show-library"),
+    status: element("reader-compare-book-status"),
+    close: element<HTMLButtonElement>("reader-compare-book-close"),
+  },
+  {
+    async listCandidates() {
+      const candidates = await tabs.comparisonBooks();
+      return Promise.all(
+        candidates.map(async ({ entry, isOpen, position }) => {
+          const fragmentId = position?.fragmentId;
+          const manifest = fragmentId
+            ? await readManifest(entry.key).catch(() => undefined)
+            : undefined;
+          const section =
+            fragmentId &&
+            manifest?.sections.find(({ fragmentIds }) =>
+              fragmentIds.includes(fragmentId),
+            )?.title;
+          return {
+            editionKey: entry.key,
+            title: entry.title,
+            isOpen,
+            ...(section ? { section } : {}),
+          };
+        }),
+      );
+    },
+    async choose({ editionKey }, signal) {
+      const match = (await tabs.comparisonBooks()).find(
+        ({ entry }) => entry.key === editionKey,
+      );
+      signal.throwIfAborted();
+      if (!match) throw new Error("Ouvrage indisponible sur cet appareil.");
+      const { position, anchor } = match.position
+        ? { position: match.position, anchor: undefined }
+        : await comparisonPosition(match.entry, signal);
+      signal.throwIfAborted();
+      const layout =
+        outlinePanel.parentElement === readerLayout ? "side" : "stack";
+      const opened = await comparisonLifecycle.current?.openCrossBook(
+        position,
+        layout,
+        signal,
+        anchor,
+      );
+      if (!opened)
+        throw new Error("Impossible d’ouvrir cet ouvrage pour le comparer.");
+    },
+  },
+);
+
+async function comparisonPosition(entry: CatalogEntry, signal: AbortSignal) {
+  const last = await reader.comparisonResumePosition(entry.key, signal);
+  const fragmentId = last?.fragmentId ?? entry.firstFragmentId;
+  if (!fragmentId)
+    throw new Error("Cet ouvrage ne contient aucun passage disponible.");
+  return {
+    position: {
+      editionKey: entry.key,
+      fragmentId,
+      ...(last?.blockId ? { blockId: last.blockId } : {}),
+      offsetPx: 0,
+      offsetRatio: 0,
+      blockHeight: 0,
+    },
+    anchor: last?.anchor,
+  };
+}
+
 function announceLibraryChange() {
   libraryUpdates?.postMessage("changed");
 }
 
 function refreshLibraryViews() {
   catalog.refresh();
-  void reader.refreshAfterSync().then((removed) => {
-    if (removed)
-      setStatusMessage(
-        element("book-backup-status"),
-        "La bibliothèque a changé depuis l’ouverture de cet ouvrage.",
-      );
-  });
+  void refreshReadingView();
+}
+
+async function refreshReadingView() {
+  if (await reader.refreshAfterSync()) {
+    setStatusMessage(
+      element("book-backup-status"),
+      "La bibliothèque a changé depuis l’ouverture de cet ouvrage.",
+    );
+    return;
+  }
+  const comparison = comparisonLifecycle.current;
+  const edition = comparison?.comparedEdition();
+  if (!edition) return;
+  const available = await readManifest(edition).then(Boolean, () => true);
+  if (available || comparison?.comparedEdition() !== edition) return;
+  await comparison.closeCrossBook();
+  setStatusMessage(
+    element("reader-status"),
+    "L’ouvrage comparé a été retiré de la bibliothèque.",
+  );
 }
 
 libraryUpdates?.addEventListener("message", ({ data }) => {

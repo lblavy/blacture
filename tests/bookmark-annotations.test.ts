@@ -44,28 +44,45 @@ function setup(comparison = false) {
   };
   const manifest = { editionId: "edition", workId: "work" } as Manifest;
   const book = { key: "key", manifest };
+  const aside = document.querySelector<HTMLElement>("aside")!;
+  let consultationBook = book;
   const context = {
     header,
     contents,
-    book: () => book,
-    target: (selection: Parameters<typeof selectedBookmarkTarget>[0]) =>
-      selectedBookmarkTarget(selection, "edition", {
-        id: "section",
-        title: "Le passage",
-      }),
+    book: (surface?: HTMLElement) =>
+      surface === aside ? consultationBook : book,
+    target: (
+      selection: Parameters<typeof selectedBookmarkTarget>[0],
+      surface?: HTMLElement,
+    ) =>
+      selectedBookmarkTarget(
+        selection,
+        (surface === aside ? consultationBook : book).manifest.editionId,
+        {
+          id: "section",
+          title: "Le passage",
+        },
+      ),
     changed: vi.fn(),
     showMark: vi.fn(),
     openNote: vi.fn(),
     ...(comparison
       ? {
           consultation: {
-            contents: document.querySelector<HTMLElement>("aside")!,
+            contents: aside,
           },
         }
       : {}),
   };
   const picker = mountBookmarkAnnotations(controls, context);
-  return { controls, context, picker };
+  return {
+    controls,
+    context,
+    picker,
+    setConsultationBook(next: typeof book) {
+      consultationBook = next;
+    },
+  };
 }
 
 function selectWord(surface = "main", start = 4, end = 10) {
@@ -219,14 +236,20 @@ describe("selection toolbar", () => {
       expect(registry.get("reader-bookmark-review")?.size).toBe(1);
       expect(registry.has("reader-bookmark-highlight")).toBe(false);
       controls.markers.querySelector("button")?.click();
-      expect(context.showMark).toHaveBeenLastCalledWith("point");
+      expect(context.showMark).toHaveBeenLastCalledWith(
+        "point",
+        context.contents,
+      );
       clickPassage();
       expect(context.showMark).toHaveBeenCalledOnce();
       expect(controls.tools.dataset.annotationMode).toBe("bookmark");
       expect(controls.tools.dataset.bookmarkId).toBe("selected");
       expect(registry.get("reader-bookmark-active")?.size).toBe(1);
       controls.show.click();
-      expect(context.showMark).toHaveBeenLastCalledWith("selected");
+      expect(context.showMark).toHaveBeenLastCalledWith(
+        "selected",
+        context.contents,
+      );
       storage.readBookmarks.mockResolvedValue([{ ...mark, highlighted: true }]);
       await picker.refresh();
       expect(registry.has("reader-bookmark-review")).toBe(false);
@@ -349,6 +372,161 @@ describe("selection toolbar", () => {
         contents: consultation,
         target: expect.objectContaining({ excerpt: "Une" }),
       });
+    } finally {
+      picker.dispose();
+    }
+  });
+
+  it("keeps matching text and bookmark IDs scoped to each book in comparison", async () => {
+    const { picker, controls, context, setConsultationBook } = setup(true);
+    const aside = context.consultation!.contents;
+    setConsultationBook({
+      key: "other-key",
+      manifest: {
+        workId: "other-work",
+        editionId: "other-edition",
+      } as Manifest,
+    });
+    try {
+      selectWord();
+      const first = {
+        ...savedBookmark(context.target(picker.current()!), "same-id"),
+        highlighted: true,
+        note: "Note du premier",
+      };
+      selectWord("aside");
+      const selection = picker.current()!;
+      const second = {
+        ...savedBookmark(context.target(selection, aside), "same-id"),
+        toReview: true,
+        note: "Note du second",
+      };
+      storage.readBookmarks
+        .mockResolvedValueOnce([first])
+        .mockResolvedValueOnce([second]);
+      installRangeRect();
+      await picker.refresh();
+
+      const highlights = [...registry.get("reader-bookmark-highlight")!];
+      const reviews = [...registry.get("reader-bookmark-review")!];
+      expect(highlights).toHaveLength(1);
+      expect(context.contents.contains(highlights[0]!.startContainer)).toBe(
+        true,
+      );
+      expect(reviews).toHaveLength(1);
+      expect(aside.contains(reviews[0]!.startContainer)).toBe(true);
+
+      clickPassage("aside");
+      controls.show.click();
+      expect(context.showMark).toHaveBeenLastCalledWith("same-id", aside);
+      clickPassage("aside");
+      controls.note.click();
+      expect(context.openNote).toHaveBeenLastCalledWith({
+        contents: aside,
+        target: context.target(selection, aside),
+        bookmark: second,
+      });
+      clickPassage("aside");
+      controls.review.click();
+      await picker.settled();
+      expect(storage.editBookmark).toHaveBeenLastCalledWith(
+        "other-work",
+        "same-id",
+        { toReview: false },
+      );
+
+      selectWord("aside", 0, 3);
+      controls.highlight.click();
+      await picker.settled();
+      expect(storage.saveBookmarkAnnotation).toHaveBeenLastCalledWith(
+        "other-key",
+        expect.objectContaining({ editionId: "other-edition", excerpt: "Une" }),
+        { highlighted: true },
+      );
+
+      const scroll = vi.spyOn(window, "scrollBy").mockImplementation(() => {});
+      expect(picker.reveal(selection, aside)).toBe(true);
+      expect(scroll).toHaveBeenCalledOnce();
+      expect(
+        aside.contains(
+          [...registry.get("reader-bookmark-visited")!][0]!.startContainer,
+        ),
+      ).toBe(true);
+    } finally {
+      picker.dispose();
+    }
+  });
+
+  it("waits for the exact saved note while the two books are loading", async () => {
+    const { picker, controls, context, setConsultationBook } = setup(true);
+    setConsultationBook({
+      key: "other-key",
+      manifest: {
+        workId: "other-work",
+        editionId: "other-edition",
+      } as Manifest,
+    });
+    try {
+      selectWord();
+      const target = context.target(picker.current()!);
+      const saved = {
+        ...savedBookmark(target, "exact"),
+        note: "Note à conserver",
+      };
+      let finishOther!: (marks: Bookmark[]) => void;
+      const other = new Promise<Bookmark[]>((resolve) => {
+        finishOther = resolve;
+      });
+      storage.readBookmarks
+        .mockResolvedValueOnce([saved])
+        .mockReturnValueOnce(other);
+      const loading = picker.refresh();
+      await Promise.resolve();
+      controls.note.click();
+      expect(context.openNote).not.toHaveBeenCalled();
+      finishOther([]);
+      await loading;
+      expect(context.openNote).toHaveBeenLastCalledWith({
+        contents: context.contents,
+        target,
+        bookmark: saved,
+      });
+    } finally {
+      picker.dispose();
+    }
+  });
+
+  it("drops a late annotation list when the comparison changes editions", async () => {
+    const { picker, context, setConsultationBook } = setup(true);
+    const aside = context.consultation!.contents;
+    const previous = {
+      key: "previous",
+      manifest: { workId: "old-work", editionId: "old-edition" } as Manifest,
+    };
+    const next = {
+      key: "next",
+      manifest: { workId: "new-work", editionId: "new-edition" } as Manifest,
+    };
+    setConsultationBook(previous);
+    try {
+      selectWord("aside");
+      const oldMark = {
+        ...savedBookmark(context.target(picker.current()!, aside), "old-mark"),
+        highlighted: true,
+      };
+      let finishPrevious!: (marks: Bookmark[]) => void;
+      const oldResponse = new Promise<Bookmark[]>((resolve) => {
+        finishPrevious = resolve;
+      });
+      storage.readBookmarks
+        .mockResolvedValueOnce([])
+        .mockReturnValueOnce(oldResponse);
+      const loadingPrevious = picker.refresh();
+      setConsultationBook(next);
+      await picker.refresh();
+      finishPrevious([oldMark]);
+      await loadingPrevious;
+      expect(registry.has("reader-bookmark-highlight")).toBe(false);
     } finally {
       picker.dispose();
     }
