@@ -10,7 +10,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B39 | Rapprochements sémantiques entre ouvrages | En validation | M | Moyenne | Moyen | 0.8.22, Passages similaires depuis une sélection |
 | B49 | Revue de sécurité et de confidentialité pour la diffusion publique | À faire | L | Élevée | Élevé | Avant-dernière étape de la V1, après la recherche étendue |
 | B52 | Présentation du dépôt pour le portfolio et finalisation V1 | À faire | S à M | Faible | Faible | Dernière étape après B49 et la recherche étendue |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Mis de côté, intégration d’un LLM génératif |
@@ -25,6 +24,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
 | B35 | Copie d’un passage avec son contexte | Rejeté | XS à S | — | — | Nouveau ticket si un besoin concret apparaît à l’usage |
+| B39 | Rapprochements sémantiques entre ouvrages | Terminé | M | Moyenne | Moyen | 0.8.22, Passages similaires validé à l’usage |
 | B37 | Recherche sémantique locale | Terminé | L | Élevée | Moyen | 0.8.22, recherche en bibliothèque validée à l’usage |
 | B36 | Recherche textuelle dans la bibliothèque | Terminé | M | Moyenne | Moyen | 0.8.22, recherche en bibliothèque validée à l’usage |
 | B51 | Temps restant à lire dans la bibliothèque | Terminé | S | Faible | Faible | 0.8.20 validée à l’usage par le propriétaire |
@@ -1203,11 +1203,11 @@ Le propriétaire souhaite terminer la recherche étendue (B36, B37, B39), puis e
 
 ### B39 — Rapprochements sémantiques entre ouvrages (EV-09)
 
-**Statut** En validation, 0.8.22. Effort M, complexité moyenne, risque moyen.
+**Statut** Terminé, 0.8.22. Effort M, complexité moyenne, risque moyen.
 
 **Réalisation** L’action Passages similaires de la barre d’annotation ouvre l’onglet Recherche avec l’extrait sélectionné, le mode Sémantique et l’exclusion de la plage de fragments source. Le classement repose sur la proximité de sens seule. Modifier la requête ramène au classement hybride habituel. Réutilisation de B37 pour les rapprochements dans le catalogue. Le lecteur garde ses onglets et ouvre chaque résultat à sa source.
 
-**Validation** Sélection et rapprochements inter-ouvrages sur Chrome Windows à largeur mobile, hors ligne après chargement du modèle ; exclusion source et onglet unique vérifiés. Checkpoint propriétaire groupé B36/B37/B39 pour pertinence et ergonomie tactile réelle.
+**Validation** Sélection et rapprochements inter-ouvrages sur Chrome Windows à largeur mobile, hors ligne après chargement du modèle ; exclusion source et onglet unique vérifiés. Passages similaires validé à l’usage par le propriétaire en 0.8.22 ; plateforme de l’essai manuel non précisée.
 
 ## B52 — Présentation du dépôt pour le portfolio et finalisation V1
 
