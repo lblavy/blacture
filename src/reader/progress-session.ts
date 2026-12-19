@@ -21,6 +21,7 @@ import {
 import { restoreResetTracking } from "../domain/progress-sync";
 import { setStatusMessage } from "../status-message";
 import {
+  catalogProgressSummary,
   readManifest,
   readProgress,
   readReadingIndex,
@@ -137,12 +138,13 @@ function legacyModeUpdate(
   return { state, events: [{ kind: "mode", scopeId, mode: "auto" }] };
 }
 
-function catalogSummary(
-  state: ProgressState,
-  summary: Summary,
-): CatalogProgress {
-  const { status, percent } = summary.book;
-  return { status, percent, hasLast: Boolean(state.last) };
+function sameCatalogSummary(next: CatalogProgress, previous?: CatalogProgress) {
+  return (
+    next.status === previous?.status &&
+    next.percent === previous.percent &&
+    next.hasLast === previous.hasLast &&
+    next.remainingWeight === previous.remainingWeight
+  );
 }
 
 function traversalReadings(
@@ -292,13 +294,8 @@ export function createProgressSession(
           const { state } = result;
           if (state === previous && !refreshSummary) return result;
           summary = summarizeProgress(session.index, state);
-          const next = catalogSummary(state, summary);
-          if (
-            next.status === previousSummary?.status &&
-            next.percent === previousSummary.percent &&
-            next.hasLast === previousSummary.hasLast
-          )
-            return result;
+          const next = catalogProgressSummary(summary.book, state);
+          if (sameCatalogSummary(next, previousSummary)) return result;
           return { ...result, summary: next };
         });
         applySessionState(session, state);
@@ -443,8 +440,7 @@ export function createProgressSession(
               state: { ...state, last: passage.position },
               events: [{ kind: "visit", position: passage.position }],
               summary: {
-                status: summary?.status ?? "unstarted",
-                percent: summary?.percent ?? 0,
+                ...(summary ?? { status: "unstarted", percent: 0 }),
                 hasLast: true,
               },
             };
@@ -584,9 +580,9 @@ export function createProgressSession(
         if (result.state === previous) return result;
         return {
           ...result,
-          summary: catalogSummary(
+          summary: catalogProgressSummary(
+            summarizeProgress(index, result.state).book,
             result.state,
-            summarizeProgress(index, result.state),
           ),
         };
       });

@@ -7,6 +7,7 @@ import type {
 import type { ImportedSection } from "../import";
 import type { CatalogProgress } from "../storage";
 import { partialProgressPercentLabel, progressLabel } from "./progress-session";
+import { remainingTime, underOneMinute } from "./reading-time";
 
 interface ProgressIndicators {
   check: HTMLButtonElement;
@@ -20,19 +21,6 @@ type SectionProgress = Pick<
   ReadingSummary,
   "status" | "percent" | "remainingWeight"
 >;
-
-const readingWeightPerMinute = 600;
-const underOneMinute = "<1min";
-
-function remainingTime(weight: number) {
-  if (weight <= 0) return "";
-  if (weight < readingWeightPerMinute) return underOneMinute;
-  const minutes = Math.round(weight / readingWeightPerMinute);
-  if (minutes < 60) return `~${minutes} min`;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return `~${hours} h${remainder ? ` ${String(remainder).padStart(2, "0")}` : ""}`;
-}
 
 function progressDescription(state: SectionProgress, duration: string) {
   const label = progressLabel(state);

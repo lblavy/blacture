@@ -69,6 +69,7 @@ function fixture() {
     mergeBookBackup: vi.fn().mockResolvedValue({ changed: true }),
     replaceWithBookBackup: vi.fn(),
     listBooks: vi.fn().mockResolvedValue([entry]),
+    backfillCatalogReadingTime: vi.fn().mockResolvedValue(undefined),
     matchesEditionRender: vi.fn().mockResolvedValue(true),
     readProgress: vi.fn().mockResolvedValue({ modes: {}, observations: {} }),
   };
@@ -82,6 +83,81 @@ function fixture() {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it("shows the remaining reading time beside the percentage on the shelf and the recent card", async () => {
+  const { controls, services, actions } = fixture();
+  const partial = {
+    status: "partial" as const,
+    percent: 38,
+    hasLast: true,
+    remainingWeight: 3000,
+  };
+  services.listBooks.mockResolvedValue([
+    { ...entry, consultedAt: 100, progress: partial },
+    {
+      ...entry,
+      key: "other",
+      title: "Autre",
+      progress: { ...partial, percent: 97, remainingWeight: 300 },
+    },
+    {
+      ...entry,
+      key: "complete",
+      title: "Terminé",
+      progress: {
+        ...partial,
+        status: "complete",
+        percent: 100,
+        remainingWeight: 0,
+      },
+    },
+  ]);
+  startImportScreen(controls, actions, services);
+  await vi.waitFor(() => {
+    expect(
+      controls.latestReading.querySelector(".recent-reading-progress")
+        ?.textContent,
+    ).toBe("En cours · 38 % · ~5 min");
+    expect(
+      Array.from(
+        controls.catalog.querySelectorAll(".catalog-progress"),
+        (item) => item.textContent,
+      ),
+    ).toEqual(["En cours · 97 % · <1min", "Terminé"]);
+  });
+  expect(services.backfillCatalogReadingTime).not.toHaveBeenCalled();
+});
+
+it("enriches an older catalog entry after rendering, keeping the open book menu in place", async () => {
+  const { controls, services, actions } = fixture();
+  const progress = { status: "partial" as const, percent: 30, hasLast: true };
+  services.listBooks.mockResolvedValue([{ ...entry, progress }]);
+  let finish!: (value: typeof progress & { remainingWeight: number }) => void;
+  services.backfillCatalogReadingTime.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  startImportScreen(controls, actions, services);
+  const label = await vi.waitFor(() => {
+    const node = controls.latestReading.querySelector(
+      ".recent-reading-progress",
+    );
+    expect(node?.textContent).toBe("En cours · 30 %");
+    expect(services.backfillCatalogReadingTime).toHaveBeenCalledExactlyOnceWith(
+      entry.key,
+    );
+    return node!;
+  });
+  const menu = controls.latestReading.querySelector("details")!;
+  menu.open = true;
+  finish({ ...progress, remainingWeight: 36_600 });
+  await vi.waitFor(() =>
+    expect(label.textContent).toBe("En cours · 30 % · ~1 h 01"),
+  );
+  expect(controls.latestReading.querySelector("details")).toBe(menu);
+  expect(menu.open).toBe(true);
+});
 
 it("imports a backup from the same picker and merges the matching edition", async () => {
   const { controls, services, submit, actions } = fixture();

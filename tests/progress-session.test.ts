@@ -5,6 +5,7 @@ import {
   FULL_COVERAGE,
   READING_TIME_MS,
   resetReading,
+  summarizeProgress,
 } from "../src/domain/progress";
 import { mergeProgressEvents } from "../src/domain/progress-sync";
 import { createProgressSession } from "../src/reader/progress-session";
@@ -96,7 +97,12 @@ it("marks and resets a book from the library while retaining the last consultati
       (await storage.listBooks()).find(({ key }) => key === entry.key),
     ).toMatchObject({
       localConsultationOrder: consultationBefore,
-      progress: { status: "complete", percent: 100, hasLast: true },
+      progress: {
+        status: "complete",
+        percent: 100,
+        hasLast: true,
+        remainingWeight: 0,
+      },
     });
     await session.setBookMode(entry, "unread");
     expect(await storage.readProgress(entry.key)).toMatchObject({
@@ -106,10 +112,51 @@ it("marks and resets a book from the library while retaining the last consultati
     expect(await storage.readProgress(entry.key)).toHaveProperty("resets", {
       [BOOK_SCOPE]: expect.any(String),
     });
+    const reset = await storage.readProgress(entry.key);
+    const index = await storage.readReadingIndex(entry.key, manifest);
+    expect(
+      (await storage.listBooks()).find(({ key }) => key === entry.key)?.progress
+        ?.remainingWeight,
+    ).toBe(summarizeProgress(index, reset).book.totalWeight);
     expect((await notify.mock.results.at(-1)?.value)?.slice(-2)).toMatchObject([
       { kind: "observe" },
       { kind: "reset", scopeId: BOOK_SCOPE, resetId: expect.any(String) },
     ]);
+  } finally {
+    session.dispose();
+    watch.mockRestore();
+  }
+});
+
+it("keeps the catalog estimate current even when the displayed percentage is unchanged", async () => {
+  const ids = Array.from({ length: 300 }, (_, index) => `paragraph-${index}`);
+  const { entry, manifest } = await edition("Estimation du catalogue", ids);
+  const watch = vi.spyOn(observer, "watchReading").mockReturnValue(() => {});
+  const session = createProgressSession(controls(), vi.fn());
+  async function catalogProgress() {
+    return (await storage.listBooks()).find(({ key }) => key === entry.key)
+      ?.progress;
+  }
+  try {
+    session.show({ key: entry.key, manifest, position: { fragmentId: "a" } });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    const observe = watch.mock.calls[0]![6]!;
+    observe(ids.slice(0, 4).map((id) => ({ id, coverage: FULL_COVERAGE })));
+    await session.settled();
+    const before = await catalogProgress();
+    expect(before).toMatchObject({ status: "partial", percent: 1 });
+
+    observe([{ id: ids[4]!, coverage: FULL_COVERAGE }]);
+    await session.settled();
+    const after = await catalogProgress();
+    expect(after?.percent).toBe(before?.percent);
+    const index = await storage.readReadingIndex(entry.key, manifest);
+    const expected = summarizeProgress(
+      index,
+      await storage.readProgress(entry.key),
+    ).book.remainingWeight;
+    expect(after?.remainingWeight).toBe(expected);
+    expect(after?.remainingWeight).toBeLessThan(before!.remainingWeight!);
   } finally {
     session.dispose();
     watch.mockRestore();

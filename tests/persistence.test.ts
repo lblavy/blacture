@@ -5,6 +5,7 @@ import {
   FULL_COVERAGE,
   changeMode,
   observeReading,
+  summarizeProgress,
   type ReadingIndex,
 } from "../src/domain/progress";
 import type { ProgressEvent } from "../src/domain/progress-sync";
@@ -14,6 +15,7 @@ import { maxProgressClock } from "../src/sync/local-progress";
 import {
   applyRemoteProgress,
   applyVerifiedDriveProgress,
+  backfillCatalogReadingTime,
   bindDriveAccount,
   ensureProgressJournal,
   exportBookBackup,
@@ -316,6 +318,43 @@ describe("publication atomique d’une édition", () => {
     expect(await listBooks()).toMatchObject([
       { key, progress: { status: "unstarted", percent: 0, hasLast: false } },
     ]);
+  });
+
+  it("completes an older catalog estimate from its cached index without changing reading history", async () => {
+    const source = book();
+    source.fragments[0]!.html = '<p data-block-id="p">Texte de référence.</p>';
+    const { key } = await saveEdition(source);
+    const summary = { status: "partial", percent: 20, hasLast: true } as const;
+    await updateProgress(key, (state) => ({ state, summary }));
+    await expect(backfillCatalogReadingTime(key)).resolves.toEqual(summary);
+    expect(await listBooks()).toMatchObject([{ progress: summary }]);
+
+    const index = await readReadingIndex(key, (await readManifest(key))!);
+    const stored = await updateProgress(
+      key,
+      (state) => ({
+        state: {
+          ...observeReading(index, state, "p", 500, 3),
+          last: { fragmentId: "first" },
+        },
+        summary,
+      }),
+      { markConsulted: true },
+    );
+    const consultedBefore = (await listBooks())[0]?.localConsultationOrder;
+    const remainingWeight = summarizeProgress(index, stored).book
+      .remainingWeight;
+    const expected = { ...summary, remainingWeight };
+    expect(remainingWeight).toBeGreaterThan(0);
+    await expect(backfillCatalogReadingTime(key)).resolves.toEqual(expected);
+    await expect(backfillCatalogReadingTime(key)).resolves.toEqual(expected);
+    expect(await listBooks()).toMatchObject([
+      { localConsultationOrder: consultedBefore, progress: expected },
+    ]);
+    expect(await readProgress(key)).toEqual(stored);
+
+    await removeLocalEdition(key);
+    await expect(backfillCatalogReadingTime(key)).resolves.toBeUndefined();
   });
 
   it("annule aussi la progression si l’écriture du résumé au catalogue échoue", async () => {
@@ -1216,7 +1255,15 @@ describe("application de la progression distante", () => {
     });
     expect(await readProgress(key)).toEqual(merged);
     expect(await listBooks()).toMatchObject([
-      { key, progress: { status: "complete", percent: 100, hasLast: false } },
+      {
+        key,
+        progress: {
+          status: "complete",
+          percent: 100,
+          hasLast: false,
+          remainingWeight: 0,
+        },
+      },
     ]);
     expect(await readProgressJournal(key)).toEqual(original);
     expect(await applyRemoteProgress(key, index, [])).toEqual(merged);

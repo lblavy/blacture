@@ -19,8 +19,10 @@ import {
   type ImportJobStage,
 } from "./import-job";
 import { progressLabel } from "./reader/progress-session";
+import { remainingTime } from "./reader/reading-time";
 import { setStatusMessage } from "./status-message";
 import {
+  backfillCatalogReadingTime,
   listBooks,
   matchesEditionRender,
   mergeBookBackup,
@@ -30,6 +32,7 @@ import {
   restoreBookBackup,
   saveEdition,
   type CatalogEntry,
+  type CatalogProgress,
 } from "./storage";
 
 interface ImportControls {
@@ -70,6 +73,7 @@ const backupExtension = /\.blacture$/iu;
 const importServices = {
   runImport,
   listBooks,
+  backfillCatalogReadingTime,
   matchesEditionRender,
   readProgress,
   saveEdition,
@@ -86,6 +90,15 @@ const importServices = {
     return decodeBookArchive(file, signal);
   },
 };
+
+function catalogProgressLabel(progress?: CatalogProgress) {
+  const label = progressLabel(progress ?? { status: "unstarted", percent: 0 });
+  const duration =
+    progress?.status === "partial"
+      ? remainingTime(progress.remainingWeight ?? 0)
+      : "";
+  return duration ? `${label} · ${duration}` : label;
+}
 
 function showDiagnostics(target: HTMLElement, messages: readonly string[]) {
   target.replaceChildren();
@@ -175,6 +188,7 @@ export function startImportScreen(
   let importFailed = false;
   let pickerOpen = false;
   let catalogRead = 0;
+  const pendingReadingTimes = new Map<string, HTMLElement>();
   const folders =
     controls.folders &&
     mountFolderShelf(controls.folders, refresh, actions.organized ?? refresh);
@@ -221,12 +235,33 @@ export function startImportScreen(
     heading.className = "catalog-entry";
     const state = document.createElement("small");
     state.className = "catalog-progress";
-    state.textContent = progressLabel(
-      entry.progress ?? { status: "unstarted", percent: 0 },
-    );
+    showBookProgress(state, entry);
     heading.append(bookButton(entry), state);
     item.append(heading, bookActions(entry));
     return item;
+  }
+
+  function showBookProgress(
+    label: HTMLElement,
+    { key, progress }: CatalogEntry,
+  ) {
+    label.textContent = catalogProgressLabel(progress);
+    if (
+      progress?.status === "partial" &&
+      progress.remainingWeight === undefined
+    )
+      pendingReadingTimes.set(key, label);
+  }
+
+  async function fillVisibleReadingTimes(request: number) {
+    for (const [key, label] of pendingReadingTimes) {
+      if (request !== catalogRead) return;
+      const progress = await services
+        .backfillCatalogReadingTime(key)
+        .catch(() => undefined);
+      if (request === catalogRead && progress?.remainingWeight !== undefined)
+        label.textContent = catalogProgressLabel(progress);
+    }
   }
 
   function changeBookMode(entry: CatalogEntry, mode: ReadingMode) {
@@ -367,9 +402,7 @@ export function startImportScreen(
     title.className = "recent-reading-title";
     const status = document.createElement("p");
     status.className = "recent-reading-progress";
-    status.textContent = progressLabel(
-      entry.progress ?? { status: "unstarted", percent: 0 },
-    );
+    showBookProgress(status, entry);
     const heading = document.createElement("div");
     heading.className = "catalog-entry";
     heading.append(title, status);
@@ -445,6 +478,7 @@ export function startImportScreen(
     if (previous) restoreCatalogFocus(previous, replaced);
     performance.measure("catalog-open", { start });
     actions.changed?.(entries.length > 0);
+    void fillVisibleReadingTimes(request);
   }
 
   function restoreCatalogFocus(
@@ -457,6 +491,7 @@ export function startImportScreen(
   }
 
   function renderCatalog(entries: CatalogEntry[], shelf?: FolderShelfView) {
+    pendingReadingTimes.clear();
     const recent =
       shelf?.atRoot === false ? undefined : latestConsultedBook(entries);
     const visible = (shelf?.books ?? entries).filter(

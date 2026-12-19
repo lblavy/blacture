@@ -979,11 +979,6 @@ body:has(#reader:not([hidden])) .library-heading {
   color: var(--muted);
 }
 
-.catalog-progress,
-.recent-reading-progress {
-  white-space: nowrap;
-}
-
 @media (min-width: 48rem) {
   #catalog > li > .catalog-actions {
     align-self: center;

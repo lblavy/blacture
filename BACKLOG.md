@@ -25,6 +25,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
 | B35 | Copie d’un passage avec son contexte | Rejeté | XS à S | — | — | Nouveau ticket si un besoin concret apparaît à l’usage |
+| B51 | Temps restant à lire dans la bibliothèque | Terminé | S | Faible | Faible | 0.8.20 validée à l’usage par le propriétaire |
 | B38 | Comparaison entre ouvrages | Terminé | M | Moyenne | Moyen | 0.8.19 approuvée par le propriétaire, commandes sur le volet actif |
 | B42 | Ergonomie de la prise de notes sur mobile | Terminé | L | Élevée | Moyen | Éditeur intégré et finitions 0.8.17 approuvés par le propriétaire |
 | B50 | Redimensionnement des volets de comparaison | Terminé | M | Moyenne | Moyen | Souris, clavier et tactile simulé vérifiés en 0.8.13 |
@@ -1045,6 +1046,16 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 **Vérification de clôture** Typage, lint, formatage et couverture réussis sur la 0.7.5, avec 728 tests Vitest sur 49 suites, 95,77 % des lignes et 88,39 % des branches. Les 82 fichiers d’entrée du build correspondent octet pour octet au candidat testé.
 
 **Clôture du 6 décembre 2026** Le propriétaire valide l’estimation après l’ajustement du rythme de référence en 0.7.5. Les ZIP 0.7.4 et 0.7.5 contiennent chacun 13 fichiers vérifiés par empreinte et passent Gitleaks. Le ZIP validé est `work/release-0.7.5/blacture-0.7.5.zip`.
+
+## B51 — Temps restant à lire dans la bibliothèque (F01, B32)
+
+**Statut** Terminé le 19 décembre 2026 après validation à l’usage par le propriétaire de la 0.8.20. Effort S, complexité et risque faibles.
+
+**Décision** Afficher le temps restant après le pourcentage d’un ouvrage en cours dans **Mes ouvrages** et **Dernière consultation**. Réutiliser le poids restant et le format du sommaire. Pour les ouvrages déjà lus en partie, compléter les anciens résumés à partir de leur index de lecture local lorsqu’il est disponible.
+
+**Acceptation** Vérifier les deux emplacements, les mises à jour de progression, le libellé sous la minute, le retour hors ligne et l’affichage d’un ouvrage terminé.
+
+**Contrôles 0.8.20.** `npm run quality` réussit avec 1 024 tests Vitest, 92,76 % des lignes et 85,12 % des branches couvertes. Le scénario de temps restant échoue sur la 0.8.19, puis passe avec les 13 autres scénarios Chrome sur le ZIP final extrait. La revue indépendante confirme le remplissage depuis l’index existant et la lisibilité des durées longues en vue étroite. Le build et les contrôles de secrets réussissent. Les 32 fichiers du ZIP correspondent au build par SHA-256.
 
 ## B33 — Onglets de lecture entre ouvrages (EV-02)
 

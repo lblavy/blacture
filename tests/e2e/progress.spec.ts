@@ -445,6 +445,76 @@ test("Chrome separates the last consultation in chapter 7 from the first unread 
   );
 });
 
+test("Chrome shows remaining reading time beside catalogue progress and keeps it offline", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const title = "Carnet synthétique du verger";
+  const firstChapter = "Le matin";
+  const secondChapter = "Le soir";
+  const otherTitle = "Carnet synthétique des étangs";
+  await importBook(
+    page,
+    title,
+    [
+      `# ${firstChapter}`,
+      "Chaque matin, une brise se lève au-dessus du verger. ".repeat(24).trim(),
+      `# ${secondChapter}`,
+      "Au soir, les derniers oiseaux regagnent les branches. "
+        .repeat(24)
+        .trim(),
+      "# Annexe",
+      "Le jardin se ferme à la tombée de la nuit.",
+    ].join("\n\n"),
+  );
+  const library = page.locator("#reading-library-tab");
+  const recent = recentBook(page, title);
+  await bookOpener(page, title).click();
+  await setPresence(page, false);
+  await markSectionRead(page, firstChapter);
+  await library.click();
+  const initialProgress = recent.getByText(/^En cours · \d+ %/u);
+  await initialProgress.waitFor();
+  assert.match(
+    await initialProgress.innerText(),
+    /^En cours · \d+ % · ~2 min$/u,
+  );
+
+  await bookOpener(page, title).click();
+  await markSectionRead(page, secondChapter);
+  await library.click();
+  const subMinute = /^En cours · \d+ % · <1min$/u;
+  await recent.getByText(subMinute).waitFor();
+  const currentLabel = await recent.getByText(subMinute).innerText();
+
+  await chooseImport(page, {
+    name: `${otherTitle}.md`,
+    mimeType: "text/markdown",
+    buffer: Buffer.from("# Les étangs\n\nLa pluie a rempli le premier bassin."),
+  });
+  await bookOpener(page, otherTitle).click();
+  await reading(page)
+    .getByText("La pluie a rempli le premier bassin.")
+    .waitFor();
+  await library.click();
+  await recentBook(page, otherTitle).waitFor();
+  const row = catalogueBook(page, title).locator("..");
+  await row.getByText(currentLabel, { exact: true }).waitFor();
+
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(
+    () => !navigator.onLine && navigator.serviceWorker.controller !== null,
+  );
+  await row.getByText(currentLabel, { exact: true }).waitFor();
+  await chooseBookAction(page, title, "Marquer comme lu");
+  await row.getByText("Terminé", { exact: true }).waitFor();
+});
+
 test("Chrome asks before resetting a complete branch and resumes tracking on reread", async (t) => {
   const context = await browser.newContext({
     viewport: { width: 900, height: 760 },

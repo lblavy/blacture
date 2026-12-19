@@ -51,6 +51,7 @@ import {
   type ReadingIndex,
   type ReadingPosition,
   type ReadingStatus,
+  type ReadingSummary,
   type ReadingUnit,
 } from "./domain/progress";
 import {
@@ -88,6 +89,7 @@ export interface CatalogProgress {
   status: ReadingStatus;
   percent: number;
   hasLast: boolean;
+  remainingWeight?: number;
 }
 
 export interface CatalogEntry {
@@ -367,6 +369,46 @@ export function listBooks(): Promise<CatalogEntry[]> {
       );
     };
   });
+}
+
+export function backfillCatalogReadingTime(
+  key: string,
+): Promise<CatalogProgress | undefined> {
+  return transact(
+    ["catalog", "reading-indexes", "progress"],
+    "readwrite",
+    (tx, capture, fail) => {
+      const catalog = tx.objectStore("catalog");
+      const stored = catalog.get(key);
+      stored.onsuccess = () => {
+        const entry: CatalogEntry | undefined = stored.result;
+        const summary = entry?.progress;
+        capture(summary);
+        if (
+          !entry ||
+          summary?.status !== "partial" ||
+          summary.remainingWeight !== undefined
+        )
+          return;
+        const index = tx.objectStore("reading-indexes").get(key);
+        const state = tx.objectStore("progress").get(key);
+        state.onsuccess = () => {
+          if (!index.result || !state.result) return;
+          try {
+            const { remainingWeight } = summarizeProgress(
+              index.result,
+              state.result,
+            ).book;
+            const progress = { ...summary, remainingWeight };
+            catalog.put({ ...entry, progress }, key);
+            capture(progress);
+          } catch (error) {
+            fail(error);
+          }
+        };
+      };
+    },
+  );
 }
 
 interface FolderStorage {
@@ -1827,8 +1869,14 @@ function inheritedResetChanges(
 }
 
 function readingCatalogProgress(index: ReadingIndex, state: ProgressState) {
-  const { status, percent } = summarizeProgress(index, state).book;
-  return { status, percent, hasLast: Boolean(state.last) };
+  return catalogProgressSummary(summarizeProgress(index, state).book, state);
+}
+
+export function catalogProgressSummary(
+  { status, percent, remainingWeight }: ReadingSummary,
+  state: ProgressState,
+): CatalogProgress {
+  return { status, percent, hasLast: Boolean(state.last), remainingWeight };
 }
 
 function matchingRecords<T>(
@@ -3702,12 +3750,11 @@ function applyRemoteEvents(
           );
           saveReceipt?.(head);
           signal?.throwIfAborted();
-          const { status, percent } = summarizeProgress(index, state).book;
           tx.objectStore("progress").put(state, key);
           catalog.put(
             {
               ...book,
-              progress: { status, percent, hasLast: Boolean(state.last) },
+              progress: readingCatalogProgress(index, state),
             },
             key,
           );
