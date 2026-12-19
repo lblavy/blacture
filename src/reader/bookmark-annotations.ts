@@ -39,6 +39,7 @@ export interface BookmarkAnnotationControls {
   highlight: HTMLButtonElement;
   review: HTMLButtonElement;
   note: HTMLButtonElement;
+  related?: HTMLButtonElement;
   show: HTMLButtonElement;
   choices: HTMLElement;
   status: HTMLElement;
@@ -68,6 +69,7 @@ interface AnnotationReader {
   showMark: (id: string, contents: HTMLElement) => void;
   consultation?: BookmarkMarkSurface;
   openNote?: (source: BookmarkNoteContext) => void;
+  related?: (selection: BookmarkSelection, contents: HTMLElement) => void;
 }
 
 const visited = "reader-bookmark-visited";
@@ -245,6 +247,8 @@ export function mountBookmarkAnnotations(
     controls.highlight.hidden = mode !== "selection";
     controls.review.hidden = mode === "overlap";
     controls.note.hidden = mode === "overlap" || !reader.openNote;
+    if (controls.related)
+      controls.related.hidden = mode !== "selection" || !reader.related;
     controls.show.hidden = mode !== "bookmark";
     controls.choices.hidden = mode !== "overlap";
     scheduleToolbarPosition();
@@ -521,6 +525,14 @@ export function mountBookmarkAnnotations(
     reader.showMark(current.bookmark.id, surface);
   }
 
+  function findRelated() {
+    const current = pressed?.picked ?? picked;
+    if (!current || !reader.related) return;
+    clearSelection();
+    document.getSelection()?.removeAllRanges();
+    reader.related(current.selection, current.contents);
+  }
+
   function reveal(selection: BookmarkSelection, surface = contents) {
     const range = restoreBookmarkRange(surface, selection);
     if (!range || !scrollToRange(range, surface, header)) return false;
@@ -607,6 +619,7 @@ export function mountBookmarkAnnotations(
   );
   controls.review.addEventListener("click", toggleReview, options);
   controls.note.addEventListener("click", openSelectedNote, options);
+  controls.related?.addEventListener("click", findRelated, options);
   controls.show.addEventListener("click", openBookmark, options);
   controls.choices.addEventListener(
     "click",

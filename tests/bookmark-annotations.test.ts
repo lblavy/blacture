@@ -21,6 +21,7 @@ function setup(comparison = false) {
         <button id="highlight">Surligner</button>
         <button id="review"><span data-annotation-review-label>À traiter</span></button>
         <button id="note">Note</button>
+        <button id="related" hidden>Passages similaires</button>
         <button id="show">Signets</button>
         <div id="choices" hidden></div>
       </div>
@@ -37,6 +38,7 @@ function setup(comparison = false) {
     highlight: header.querySelector<HTMLButtonElement>("#highlight")!,
     review: header.querySelector<HTMLButtonElement>("#review")!,
     note: header.querySelector<HTMLButtonElement>("#note")!,
+    related: header.querySelector<HTMLButtonElement>("#related")!,
     show: header.querySelector<HTMLButtonElement>("#show")!,
     choices: header.querySelector<HTMLElement>("#choices")!,
     status: header.querySelector("p")!,
@@ -66,6 +68,7 @@ function setup(comparison = false) {
     changed: vi.fn(),
     showMark: vi.fn(),
     openNote: vi.fn(),
+    related: vi.fn(),
     ...(comparison
       ? {
           consultation: {
@@ -146,6 +149,27 @@ afterEach(() => {
 });
 
 describe("selection toolbar", () => {
+  it("finds related passages from an explicit selection on the active reading surface", () => {
+    const { picker, controls, context } = setup(true);
+    try {
+      selectWord("aside");
+      expect(controls.related.hidden).toBe(false);
+      controls.related.dispatchEvent(
+        new Event("pointerdown", { bubbles: true, cancelable: true }),
+      );
+      document.getSelection()!.removeAllRanges();
+      document.dispatchEvent(new Event("selectionchange"));
+      controls.related.click();
+      expect(context.related).toHaveBeenCalledWith(
+        expect.objectContaining({ quote: "phrase" }),
+        document.querySelector("aside"),
+      );
+      expect(controls.tools.hidden).toBe(true);
+      expect(storage.saveBookmarkAnnotation).not.toHaveBeenCalled();
+    } finally {
+      picker.dispose();
+    }
+  });
   it("uses the last pointer selection even when the browser collapses it", async () => {
     const { picker, controls, context } = setup();
     try {

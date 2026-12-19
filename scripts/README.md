@@ -2,6 +2,8 @@
 
 Depuis la racine, installer les dépendances verrouillées avec `npm ci`. Utiliser Node 24.12+, npm 11.6.2+ et le Chrome déjà installé. `npm run dev` démarre le serveur local. `npm run build` produit le dossier `dist/`. `npm run preview` sert ce build pour vérifier le Service Worker et l’import.
 
+Au premier `npm run dev` ou `npm run build`, le script `prepare-semantic-model.mjs` récupère les fichiers publics du modèle multilingue à une révision épinglée et vérifie leurs empreintes SHA-256. Les fichiers vérifiés sont réutilisés pour les builds suivants sans nouveau téléchargement. Ils sont conservés dans `public/semantic-model/`, ignoré par Git, et inclus avec leur licence et leur provenance dans le dossier à déployer. Les ouvrages et les requêtes ne sont jamais utilisés par ce script.
+
 | Commande | Contrôle |
 |---|---|
 | `npm run quality` | Typage, lint, complexités, formatage, couverture et duplication TypeScript/HTML/CSS. |

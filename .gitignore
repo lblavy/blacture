@@ -93,6 +93,7 @@ Thumbs.db
 
 
 /work/
+/public/semantic-model/
 
 # Prototype Tauri historique conservé en local
 /src-tauri/

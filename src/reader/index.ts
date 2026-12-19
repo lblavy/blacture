@@ -63,6 +63,7 @@ import {
   type ReturnPoint,
 } from "./route";
 import { clearSearchHighlight, revealSearchMatch } from "./search-highlight";
+import type { SemanticSearchOrigin } from "./semantic-search";
 import { captureTabPosition, restoreTabPosition } from "./tab-position";
 import { readingScrollPane } from "./viewport";
 
@@ -92,6 +93,7 @@ interface ReaderControls {
   onTabRoute?: (editionKey: string | undefined) => void;
   onTabPosition?: (editionKey: string) => void;
   onTabSkimming?: () => void;
+  onRelated?: (quote: string, origin: SemanticSearchOrigin) => void;
   onComparisonReaderChanged?: (key: string | undefined) => void;
   onComparisonPrimaryPosition?: () => void;
   captureComparisonViewport?: () => (() => void) | undefined;
@@ -104,6 +106,7 @@ export interface ReaderTabView {
   skimming?: boolean;
   search?: BookSearchSnapshot;
   history?: PassageHistorySnapshot;
+  librarySearch?: { query: string; occurrence: number };
 }
 
 interface BookNavigation {
@@ -325,6 +328,7 @@ export function startReader(
       header,
       book: annotationBook,
       target: selectionTarget,
+      ...relatedAction(),
       showMark(id, source) {
         if (annotationBook(source)?.key !== activeToolBook()?.key) return;
         if (!controls.bookmarks.panel.open)
@@ -455,6 +459,21 @@ export function startReader(
           currentFragment: fragment,
           preferCurrent: flow.hasExplicitPosition(),
         };
+  }
+
+  function relatedAction() {
+    if (!controls.onRelated) return {};
+    return {
+      related(selection: BookmarkSelection, source: HTMLElement) {
+        const navigation = annotationBook(source);
+        if (navigation)
+          controls.onRelated?.(selection.quote, {
+            editionKey: navigation.key,
+            fragmentId: selection.start.fragmentId,
+            endFragmentId: selection.end.fragmentId,
+          });
+      },
+    };
   }
 
   function selectionTarget(
@@ -766,6 +785,7 @@ export function startReader(
         fromSearch,
         tab?.position,
       );
+      revealLibraryMatch(tab, next.signal);
     } catch {
       if (!next.signal.aborted) {
         setStatusMessage(
@@ -776,6 +796,26 @@ export function startReader(
         if (!fromSearch) controls.heading.focus();
       }
     }
+  }
+
+  function revealLibraryMatch(
+    tab: ReaderTabView | undefined,
+    signal: AbortSignal,
+  ) {
+    const match = tab?.librarySearch;
+    if (!match || signal.aborted || !tab) return;
+    const fragmentId = tab.position.fragmentId;
+    const view = flow.get(fragmentId);
+    if (
+      view &&
+      revealSearchMatch(
+        view,
+        match.query,
+        { fragmentId, occurrence: match.occurrence },
+        header,
+      )
+    )
+      flow.recordPosition(fragmentId);
   }
 
   async function loadFragment(

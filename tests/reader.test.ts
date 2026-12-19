@@ -235,6 +235,51 @@ describe("lecteur local", () => {
     vi.unstubAllGlobals();
   });
 
+  it("reveals the exact library occurrence with reading progress paused", async () => {
+    const { importMarkdown } = await import("../src/import");
+    const book = await importMarkdown(
+      "# Départ\n\nPremier texte.\n\n# Rivière\n\nUne rive et UNE *RIVE*.",
+    );
+    const entry = await saveEdition(book);
+    const controls = makeControls();
+    reader = startReader(controls);
+    await reader.open(entry);
+    await reader.settleReading();
+    const original = await storage.readProgress(entry.key);
+    const fragmentId = book.sections[1]!.fragmentIds[0]!;
+    const getRects = vi.fn().mockReturnValue([]);
+    const rectangles = Object.getOwnPropertyDescriptor(
+      Range.prototype,
+      "getClientRects",
+    );
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: getRects,
+    });
+    try {
+      await reader.showTab(entry, {
+        position: {
+          editionKey: entry.key,
+          fragmentId,
+          blockHeight: 0,
+          offsetPx: 0,
+          offsetRatio: 0,
+        },
+        skimming: true,
+        librarySearch: { query: "rive", occurrence: 1 },
+      });
+      expect(reader.captureTab()?.position.fragmentId).toBe(fragmentId);
+      expect(reader.captureTab()?.skimming).toBe(true);
+      expect(getRects).toHaveBeenCalled();
+      await reader.settleReading();
+      expect(await storage.readProgress(entry.key)).toEqual(original);
+    } finally {
+      if (rectangles)
+        Object.defineProperty(Range.prototype, "getClientRects", rectangles);
+      else Reflect.deleteProperty(Range.prototype, "getClientRects");
+    }
+  });
+
   it.each([false, true])(
     "restores the original tab and its reading mode after comparing two books (skimming: %s)",
     async (skimming) => {

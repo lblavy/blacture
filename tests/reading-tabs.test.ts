@@ -60,6 +60,8 @@ function fixture(reloadedBook?: string) {
     return tabRecords();
   });
   const report = vi.fn();
+  const searchView = vi.fn();
+  const searchClosed = vi.fn();
   mounted = mountReadingTabs(
     { list, contents, primaryContents },
     {
@@ -69,6 +71,8 @@ function fixture(reloadedBook?: string) {
       catalog: async () => [book("A"), book("B")],
       changed: vi.fn(),
       report,
+      searchView,
+      searchClosed,
     },
     reloadedBook,
   );
@@ -86,10 +90,63 @@ function fixture(reloadedBook?: string) {
     pick,
     change,
     report,
+    searchView,
+    searchClosed,
   };
 }
 
 describe("reading tabs", () => {
+  it("keeps a single local search tab and restores it without sharing a tab record", async () => {
+    const { tabs, pick, searchView, searchClosed, change } = fixture();
+    await tabs.openSearch();
+    expect(pick("Recherche").getAttribute("aria-current")).toBe("page");
+    expect(searchView).toHaveBeenLastCalledWith(true);
+    expect(change).not.toHaveBeenCalled();
+    await tabs.openSearch();
+    await tabs.open(book("A"));
+    expect(searchView).toHaveBeenLastCalledWith(false);
+    pick("Recherche").click();
+    await tabs.settled();
+    expect(searchView).toHaveBeenLastCalledWith(true);
+    expect(pick("Recherche").getAttribute("aria-current")).toBe("page");
+    pick("Fermer l’onglet Recherche").click();
+    await tabs.settled();
+    expect(pick("Recherche")).toBeUndefined();
+    expect(searchClosed).toHaveBeenCalledOnce();
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens a library match without overwriting the shared reading position", async () => {
+    const { tabs, reader, records, pick } = fixture();
+    await tabs.open(book("A"));
+    reader.captureTab.mockReturnValue({ position: position("A", 200) });
+    await tabs.openSearch();
+    const destination = position("A", 0);
+    const match = { query: "rivière", occurrence: 2 };
+    expect(await tabs.openSearchMatch(destination, match)).toBe(true);
+    expect(reader.showTab).toHaveBeenLastCalledWith(book("A"), {
+      position: destination,
+      skimming: true,
+      librarySearch: match,
+    });
+    expect(records.get("A")?.position).toEqual(position("A", 200));
+    expect(pick("Recherche")).toBeDefined();
+  });
+
+  it("hides search when browser history opens another reading route", async () => {
+    const { tabs, searchView, pick } = fixture();
+    await tabs.open(book("A"));
+    await tabs.openSearch();
+    tabs.routeChanged(book("A").key);
+    await tabs.settled();
+    expect(searchView).toHaveBeenLastCalledWith(false);
+    expect(pick("A").getAttribute("aria-current")).toBe("page");
+    await tabs.openSearch();
+    tabs.routeChanged();
+    await tabs.settled();
+    expect(searchView).toHaveBeenLastCalledWith(false);
+    expect(pick("Bibliothèque").getAttribute("aria-current")).toBe("page");
+  });
   it("lists comparison candidates and uses the saved viewport of open tabs", async () => {
     const { tabs, reader, pick } = fixture();
     await tabs.open(book("B"));

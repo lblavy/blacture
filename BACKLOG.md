@@ -10,11 +10,11 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B36 | Recherche textuelle dans la bibliothèque | À faire | — | — | — | Troisième temps, besoin transversal à confirmer |
-| B37 | Recherche sémantique locale | À faire | — | — | — | Différé, limites de la recherche textuelle à démontrer |
-| B39 | Rapprochements sémantiques entre ouvrages | À faire | — | — | — | Différé, pertinence et fréquence à démontrer |
-| B40 | Explication assistée d’un passage | À faire | — | — | — | Différé, difficultés récurrentes à confirmer à l’usage |
-| B41 | Accès à Blacture via MCP | À faire | — | — | — | Différé, accès à un corpus évolutif à justifier |
+| B39 | Rapprochements sémantiques entre ouvrages | En validation | M | Moyenne | Moyen | 0.8.22, Passages similaires depuis une sélection |
+| B49 | Revue de sécurité et de confidentialité pour la diffusion publique | À faire | L | Élevée | Élevé | Avant-dernière étape de la V1, après la recherche étendue |
+| B52 | Présentation du dépôt pour le portfolio et finalisation V1 | À faire | S à M | Faible | Faible | Dernière étape après B49 et la recherche étendue |
+| B40 | Explication assistée d’un passage | À faire | — | — | — | Mis de côté, intégration d’un LLM génératif |
+| B41 | Accès à Blacture via MCP | À faire | — | — | — | Mis de côté, intégration MCP |
 
 ### Tickets clos
 
@@ -25,6 +25,8 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 | B26 | Téléchargement sélectif par partie | Rejeté | — | — | — | Téléchargement complet satisfaisant sur le gros ouvrage du corpus |
 | B28 | Résolution manuelle des passages ambigus | Rejeté | — | — | — | Migration automatique des correspondances fiables |
 | B35 | Copie d’un passage avec son contexte | Rejeté | XS à S | — | — | Nouveau ticket si un besoin concret apparaît à l’usage |
+| B37 | Recherche sémantique locale | Terminé | L | Élevée | Moyen | 0.8.22, recherche en bibliothèque validée à l’usage |
+| B36 | Recherche textuelle dans la bibliothèque | Terminé | M | Moyenne | Moyen | 0.8.22, recherche en bibliothèque validée à l’usage |
 | B51 | Temps restant à lire dans la bibliothèque | Terminé | S | Faible | Faible | 0.8.20 validée à l’usage par le propriétaire |
 | B38 | Comparaison entre ouvrages | Terminé | M | Moyenne | Moyen | 0.8.19 approuvée par le propriétaire, commandes sur le volet actif |
 | B42 | Ergonomie de la prise de notes sur mobile | Terminé | L | Élevée | Moyen | Éditeur intégré et finitions 0.8.17 approuvés par le propriétaire |
@@ -72,6 +74,20 @@ Le Tech Lead conserve les statuts (`À faire`, `En cours`, `En validation`, `Blo
 Consigner un correctif dans le ticket qui couvre son comportement, avec sa vérification. Créer une fiche dédiée lorsque le changement a des critères d’acceptation ou une validation propres.
 
 Évaluer l'effort relatif, la complexité technique et l'incertitude/risque des tâches significatives. L'effort suit l'échelle XS (trivial et localisé), S (simple, solution connue), M (plusieurs composants ou tests significatifs), L (intégrations ou investigations importantes), XL (à décomposer). Utiliser faible, moyen ou élevé pour les deux autres dimensions. Affiner les estimations à mesure que les preuves arrivent. Consigner les durées réellement mesurées lorsqu'elles éclairent une décision.
+
+## B49 — Revue de sécurité et de confidentialité pour la diffusion publique
+
+**Statut** À faire après B36, B37 et B39, avant B52. Effort indicatif L, complexité élevée, risque élevé. La revue porte sur le périmètre complet de la V1 avant sa mise en valeur dans le portfolio.
+
+**Objectif** Vérifier ce qu’un tiers peut voir dans le projet public et ce qui peut exposer, altérer ou faire perdre ses données lorsqu’il installe et utilise Blacture. Établir le niveau de confiance à partir des contrôles réalisés sur une version identifiée et des risques résiduels documentés.
+
+- **Dépôt GitHub et distribution.** Contrôler l’historique public, les versions et fichiers téléchargeables, les exemples, captures et traces, ainsi que l’archive réellement distribuée. Rechercher secrets, jetons, corpus et sauvegardes privés, coordonnées personnelles exposées involontairement et métadonnées sensibles. Auditer les dépendances verrouillées et examiner les accès de publication. Vérifier la correspondance entre le build contrôlé et le site public, l’accès en HTTPS, les en-têtes de sécurité servis et le parcours d’installation et de mise à jour de la PWA.
+- **Données locales et imports.** Sur Windows et Android, vérifier avec des données synthétiques l’isolation entre profils, les requêtes réseau pendant la lecture sans Drive, le traitement des documents et archives non fiables, ainsi que l’export, la restauration et les conséquences de l’effacement des données navigateur. Relever les limites de confidentialité des copies locales et exportées.
+- **Recherche étendue.** Vérifier les flux de données lors des recherches textuelles et sémantiques, le stockage et l’isolation des index dérivés des ouvrages, ainsi que les dépendances et la provenance des éventuels modèles téléchargés. Éprouver le comportement hors ligne et après suppression des ouvrages.
+- **Google Drive.** Avec deux comptes de test distincts et des profils séparés, vérifier les permissions demandées, la séparation des bibliothèques, le cycle du jeton, la déconnexion et la révocation. Vérifier quelles données sont envoyées, ce qui subsiste après une suppression et l’effet d’un dossier partagé. Le propriétaire réalise les opérations sur les comptes et les services externes.
+- **Document public « Sécurité, confidentialité et limites ».** Expliquer en termes accessibles quelles données restent sur l’appareil, lesquelles sont synchronisées, qui peut y accéder, quelles traces techniques peuvent être traitées lors d’une visite et comment sauvegarder, effacer ou retirer une autorisation. Indiquer les limites, les risques résiduels, la version et la date de la revue, ainsi qu’un canal privé de signalement. Versionner le document, le lier depuis le `README.md` et prévoir son accès depuis le site après validation et publication par le propriétaire.
+
+**Acceptation** Consigner le commit, le build et les environnements examinés, avec les preuves expurgées, les résultats et les contrôles restés impossibles. Soumettre les constats à une revue indépendante, corriger les défauts bloquants et vérifier les corrections. Clore lorsque tous les risques élevés identifiés sont traités ou explicitement acceptés par le propriétaire, que chaque autre risque résiduel est consigné et que le document validé par le propriétaire est accessible depuis le dépôt et le site.
 
 ## B48 — Sauvegarde et restauration de toute la bibliothèque (F14)
 
@@ -1161,37 +1177,63 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 **Validation de clôture** Le propriétaire approuve la comparaison entre ouvrages et ses commandes par volet. Les scénarios automatisés comprennent une vue tactile étroite dans Chrome. Le retour de clôture ne précise pas les appareils utilisés.
 
-## Évolutions différées à réévaluer
+## Recherche étendue
 
-Les fiches ci-dessous conservent le besoin, le seuil de réévaluation et les questions à instruire. L’effort, la complexité et le risque seront estimés après confirmation de l’usage. Les orientations techniques restent à comparer au cadre local-first existant et aux outils qui satisfont déjà le besoin.
+Le propriétaire souhaite terminer la recherche étendue (B36, B37, B39), puis examiner la sécurité et la confidentialité sur l’ensemble de la V1 (B49). Les trois tickets de recherche partagent la récupération de passages sourcés et leur ouverture dans le lecteur. La préparation du dépôt pour le portfolio (B52) finalise ensuite la V1. L’intégration d’un LLM génératif et celle d’un accès MCP sont mises de côté pour le moment.
+
+**Contrôles communs 0.8.21** Typage, lint, formatage et 1 063 tests unitaires réussis ; couverture 92,96 % des lignes et 85,28 % des branches. Audit npm à zéro. Revue indépendante et revue ciblée du modèle et du stockage effectuées, corrections intégrées. Build de diffusion et ZIP vérifiés par comparaison SHA-256 des 38 fichiers extraits. Sur ce ZIP, 108 tests Chrome sur 111 réussis au premier passage, dont les deux nouveaux scénarios de recherche ; le scénario tactile de redimensionnement réussit à la relance isolée. Deux assertions échouent également sur l’archive précédente 0.8.20 (format de progression avec temps restant, hauteur du bandeau en présence d’un renvoi). Elles restent à réaligner avec les comportements validés. Le binaire versionné jscpd 5.4.3 est bloqué par le contrôle d’applications Windows ; contrôle complémentaire jscpd 4.0.5 JavaScript avec les mêmes seuils et tous les fichiers applicatifs : 0,05 % des lignes TypeScript, 0 % CSS, 0,98 % HTML. Gitleaks : aucun secret dans l’historique ni les sources candidates ; dans le ZIP, une alerte sur l’empreinte publique du tokenizer a été vérifiée comme faux positif. Android réel et pertinence sur les ouvrages du propriétaire restent à valider.
+
+**Finition 0.8.22** Simplification du choix de recherche validée par le propriétaire. 25 tests unitaires ciblés, typage, lint, formatage et deux parcours Chrome sur le ZIP extrait réussis. Les deux classements du moteur et les index existants sont conservés.
 
 ### B36 — Recherche textuelle dans la bibliothèque (EV-06)
 
-**Statut** À faire, à examiner dans un troisième temps, après B44 et B42. Réévaluer si la bibliothèque grandit ou si des recherches entre ouvrages se répètent. Aujourd’hui B20 recherche dans le texte d’un ouvrage et B21 filtre le sommaire ouvert.
+**Statut** Terminé, 0.8.22. Effort M, complexité moyenne, risque moyen.
 
-**Piste** Requête textuelle sur tout ou partie du catalogue, avec ouvrage, rubrique, extrait, accès direct et retour au passage quitté (B33). Éprouver des requêtes d’usage et la réutilisation du balayage local par lots de B20 sur de gros ouvrages. Privilégier un accès hors ligne. Le besoin d’un index, de filtres, d’un classement avancé ou d’une recherche dans les notes reste à établir.
+**Réalisation** La loupe de la bibliothèque ouvre un onglet Recherche unique. Recherche textuelle sur le catalogue local, sans distinction de casse ou d’accents, avec ouvrage, chemin de rubrique, extrait, accès direct à l’occurrence et retour aux résultats. Le mode Feuilleter préserve la progression. La recherche est annulable, les résultats sont paginés (50 par page, 10 000 occurrences consultables au maximum avec le total réel). Le balayage par lots est partagé avec B20. Les recherches et les résultats ne sont pas synchronisés.
+
+**Validation** Recherche Chrome Windows hors ligne réussie sur deux ouvrages synthétiques, surbrillance de l’occurrence exacte et conservation de l’onglet, de la requête et de la reprise du livre vérifiées. Recherche en bibliothèque validée à l’usage par le propriétaire en 0.8.22 ; plateforme de l’essai manuel non précisée.
 
 ### B37 — Recherche sémantique locale (EV-07)
 
-**Statut** À faire, différé. Réévaluer si la recherche textuelle présente des limites répétées sur un corpus suffisamment riche.
+**Statut** Terminé, 0.8.22. Effort L, complexité élevée, risque moyen.
 
-**Piste** Retrouver des passages sourcés lorsque le lecteur se souvient de l’idée mais pas des mots. Comparer la recherche textuelle de B20/B36, sémantique et éventuellement hybride sur des requêtes concrètes. Évaluer la précision multilingue et spécialisée, la stabilité des références, la latence, le stockage et la maintenance d’un index sur les deux appareils. La récupération de passages peut fonctionner indépendamment d’un modèle génératif. Une base vectorielle distante est hors du cadre actuel.
+**Réalisation** Deux modes visibles à partir de la 0.8.22, Textuelle et Sémantique. Le mode Sémantique utilise le classement hybride combinant 70 % de proximité vectorielle et 30 % de recouvrement lexical. Modèle statique multilingue quantifié int8, 128 dimensions, environ 15 Mo, dérivé de Sentence Transformers, licence Apache-2.0. Calcul JavaScript local, sans serveur applicatif. Poids récupérés depuis le site Blacture au premier emploi et mis en cache. Index dérivé par édition et version dans IndexedDB, construit et réutilisé localement sur chaque appareil, avec reprise après interruption, invalidation des éditions obsolètes et progression visible. Limite de 100 passages classés. Les vecteurs statiques ont une compréhension limitée de l’ordre des mots et du contexte.
+
+**Validation** Sonde comparative exploratoire sur 10 requêtes synthétiques, dont 9 en français, 10 résultats pertinents parmi les trois premiers pour le modèle statique. Chrome Windows en vue tactile 360 × 640, 1 000 fragments synthétiques : première recherche modèle + index 2,27 à 2,79 s, seconde 165 ms, après rechargement hors ligne 280 à 283 ms. Modèle réel et classement multilingue testés. Recherche en bibliothèque validée à l’usage par le propriétaire en 0.8.22 ; mesures Android réelles non fournies.
 
 ### B39 — Rapprochements sémantiques entre ouvrages (EV-09)
 
-**Statut** À faire, différé. Réévaluer si le corpus s’enrichit et si des rapprochements utiles sont régulièrement difficiles à trouver avec la navigation et la recherche simples.
+**Statut** En validation, 0.8.22. Effort M, complexité moyenne, risque moyen.
 
-**Piste** À partir d’un passage, retrouver sur demande des passages apparentés, ouvrir leur source et revenir au point de départ. Montrer clairement la provenance d’un renvoi éditorial ou d’un rapprochement calculé. Mesurer pertinence, bruit, coût et interruption éventuelle de la lecture. B33, B36 et B37 peuvent fournir des éléments après validation de leurs besoins respectifs.
+**Réalisation** L’action Passages similaires de la barre d’annotation ouvre l’onglet Recherche avec l’extrait sélectionné, le mode Sémantique et l’exclusion de la plage de fragments source. Le classement repose sur la proximité de sens seule. Modifier la requête ramène au classement hybride habituel. Réutilisation de B37 pour les rapprochements dans le catalogue. Le lecteur garde ses onglets et ouvre chaque résultat à sa source.
+
+**Validation** Sélection et rapprochements inter-ouvrages sur Chrome Windows à largeur mobile, hors ligne après chargement du modèle ; exclusion source et onglet unique vérifiés. Checkpoint propriétaire groupé B36/B37/B39 pour pertinence et ergonomie tactile réelle.
+
+## B52 — Présentation du dépôt pour le portfolio et finalisation V1
+
+**Statut** À faire après B49, B36, B37 et B39. Effort indicatif S à M, complexité et risque faibles.
+
+**Objectif** Rendre le dépôt public de Blacture présentable et compréhensible pour un visiteur du portfolio du propriétaire. La clôture de ce ticket marque l’aboutissement de la V1.
+
+- Reprendre le `README.md` pour présenter le besoin, l'expérience de lecture, les fonctionnalités réellement livrées, les plateformes et la manière d’essayer ou de lancer le projet.
+- Illustrer les parcours principaux par quelques captures d’écran avec un corpus synthétique ou du contenu dont la diffusion est autorisée.
+- Mettre en valeur les choix techniques et les résultats qualité, avec des liens vers la documentation existante et le document de sécurité et confidentialité validé en B49.
+- Vérifier l’organisation du dépôt, la découvrabilité, les instructions d’installation et de développement, ainsi que les métadonnées et la licence à valider avec le propriétaire.
+- Préparer la version 1.0 et son récapitulatif de fonctionnalités, puis faire valider la présentation finale par le propriétaire.
+
+**Acceptation** Un visiteur du portfolio peut comprendre le projet, voir ses parcours principaux, identifier sa version de référence et accéder aux instructions et documents essentiels depuis le README. Les vérifications de B49 sont closes, les fonctionnalités de recherche sont validées et la V1 est approuvée par le propriétaire.
+
+## Évolutions différées à réévaluer
 
 ### B40 — Explication assistée d’un passage (EV-10)
 
-**Statut** À faire, différé. Réévaluer si obtenir une explication avec les outils actuels pose régulièrement une difficulté.
+**Statut** À faire, mis de côté par le propriétaire avec les intégrations nécessitant un LLM génératif. Réévaluer si obtenir une explication avec les outils actuels pose régulièrement une difficulté.
 
 **Piste** Aide ponctuelle sur un passage difficile, avec distinction du texte, de l’explication et des connaissances extérieures. Évaluer la fidélité au passage, les sources et incertitudes, le contexte minimal, la qualité des options locales et la confidentialité et le coût des options distantes. Une intégration ou un service seraient à instruire selon les mécanismes et droits disponibles à ce moment. La reformulation personnelle reste au lecteur.
 
 ### B41 — Accès à Blacture via MCP (EV-11)
 
-**Statut** À faire, différé. Réévaluer si un assistant doit consulter régulièrement un corpus Blacture riche ou évolutif et si la copie manuelle d’extraits ou les corpus statiques couvrent mal ce besoin.
+**Statut** À faire, mis de côté par le propriétaire avec les intégrations MCP. Réévaluer si un assistant doit consulter régulièrement un corpus Blacture riche ou évolutif et si la copie manuelle d’extraits ou les corpus statiques couvrent mal ce besoin.
 
 **Piste** Étudier, en lecture seule, l’accès autorisé au catalogue, à la recherche et aux extraits et métadonnées. Évaluer séparément l’intérêt de la progression et des signets. IndexedDB est local à l’origine du navigateur et Drive est facultatif. Au cadrage, vérifier la faisabilité et comparer accès local et distant, consentement par opération, isolation, confidentialité, fonctionnement hors ligne et coûts. Aucun point d’accès public ou exposant les jetons ne découle de cette piste. Toute évolution d’architecture requiert un arbitrage préalable.
 

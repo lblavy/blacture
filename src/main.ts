@@ -5,6 +5,7 @@ import { mountAppearance } from "./appearance";
 import { mountBackupPanel } from "./backup/backup-panel";
 import { startImportScreen } from "./import-screen";
 import { startInstallSupport } from "./install-support";
+import { mountLibrarySearchPanel } from "./library-search-panel";
 import { mountNotifications } from "./notifications";
 import { mountReadingTabs } from "./reading-tabs";
 import { startReader } from "./reader";
@@ -12,6 +13,8 @@ import { mountReaderChrome } from "./reader/chrome";
 import { mountReadingComparison } from "./reader/comparison";
 import { mountComparisonBookPicker } from "./reader/comparison-book-picker";
 import { isSkimmedEntry, parseReaderRoute } from "./reader/route";
+import { localSemanticEmbedder } from "./reader/semantic-model";
+import { pruneSemanticIndex } from "./reader/semantic-index";
 import { mountReaderSplit } from "./reader/split-pane";
 import { setStatusMessage } from "./status-message";
 import { startStoragePersistence } from "./storage-persistence";
@@ -165,6 +168,7 @@ const catalog = startImportScreen(
       void drive?.refreshLocal();
       void tabs?.refresh();
       persistence?.libraryChanged(hasBooks);
+      void cleanSemanticIndex();
     },
   },
 );
@@ -256,6 +260,7 @@ const reader = startReader(
       highlight: element<HTMLButtonElement>("reader-selection-highlight"),
       review: element<HTMLButtonElement>("reader-selection-review"),
       note: element<HTMLButtonElement>("reader-selection-note"),
+      related: element<HTMLButtonElement>("reader-selection-related"),
       show: element<HTMLButtonElement>("reader-selection-bookmark"),
       choices: element("reader-selection-choices"),
       status: element("reader-annotation-status"),
@@ -306,6 +311,12 @@ const reader = startReader(
     onTabRoute: (key) => tabs?.routeChanged(key),
     onTabPosition: (key) => tabs?.readerPositionChanged(key),
     onTabSkimming: () => tabs?.beforeSkimming(),
+    onRelated(quote, origin) {
+      void tabs.openSearch().then(() => {
+        if (!element("library-search").hidden)
+          librarySearch.start(quote, { mode: "semantic", exclude: origin });
+      });
+    },
   },
   catalog.refresh,
   (consulted) => {
@@ -376,9 +387,55 @@ const tabs = mountReadingTabs(
         title: "Onglets de lecture",
         message,
       }),
+    searchView(visible) {
+      element("library-search").hidden = !visible;
+      if (readerPanel.hidden) element("library").hidden = visible;
+    },
+    searchClosed: () => librarySearch.reset(),
   },
   reloadedBook,
 );
+
+const librarySearch = mountLibrarySearchPanel({
+  catalog: listBooks,
+  embedder: localSemanticEmbedder,
+  open: (hit, query): Promise<boolean> =>
+    tabs.openSearchMatch(
+      {
+        editionKey: hit.editionKey,
+        fragmentId: hit.fragmentId,
+        offsetRatio: 0,
+        offsetPx: 0,
+        blockHeight: 0,
+      },
+      { query: hit.matchText ?? query, occurrence: hit.occurrence },
+    ),
+});
+element("library-search-open").addEventListener("click", () => {
+  void tabs.openSearch().then(() => {
+    if (!element("library-search").hidden) librarySearch.focus();
+  });
+});
+
+let lastIndexedCatalog: string | undefined;
+async function cleanSemanticIndex() {
+  try {
+    const entries = await listBooks();
+    const fingerprint = JSON.stringify(entries.map(({ key }) => key).sort());
+    if (fingerprint === lastIndexedCatalog) return;
+    lastIndexedCatalog = fingerprint;
+    librarySearch.catalogChanged(entries);
+    await pruneSemanticIndex(entries);
+    notifications.set("semantic-index", undefined);
+  } catch {
+    lastIndexedCatalog = undefined;
+    notifications.set("semantic-index", {
+      title: "Index de recherche",
+      message:
+        "La mise à jour de l’index local a échoué. Elle sera retentée lors de la prochaine actualisation de la bibliothèque.",
+    });
+  }
+}
 
 comparisonLifecycle.picker = mountComparisonBookPicker(
   {

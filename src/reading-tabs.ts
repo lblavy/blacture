@@ -31,6 +31,8 @@ interface TabActions {
   catalog(): Promise<CatalogEntry[]>;
   changed(): void;
   report(message: string): void;
+  searchView?(visible: boolean): void;
+  searchClosed?(): void;
 }
 
 function workOf(key: string) {
@@ -83,7 +85,16 @@ function isNonReadingGesture(event: Event) {
 
 export function mountReadingTabs(
   { list, contents, primaryContents = contents }: TabControls,
-  { reader, read, change, catalog, changed, report }: TabActions,
+  {
+    reader,
+    read,
+    change,
+    catalog,
+    changed,
+    report,
+    searchView,
+    searchClosed,
+  }: TabActions,
   reloadedBook?: string,
 ) {
   const listeners = new AbortController();
@@ -95,6 +106,7 @@ export function mountReadingTabs(
   let entries = new Map<string, CatalogEntry>();
   let records = new Map<string, ReadingTab>();
   const library: Tab = {};
+  const search: Tab = {};
   let active = library;
   let tabs = [library];
   let recent: Tab[] = [library];
@@ -130,6 +142,7 @@ export function mountReadingTabs(
   }
 
   function titleFor(tab: Tab) {
+    if (tab === search) return "Recherche";
     return entryFor(tab)?.title ?? "Bibliothèque";
   }
 
@@ -185,7 +198,7 @@ export function mountReadingTabs(
   function render() {
     const labels = tabs.map((tab) => titleFor(tab));
     const fingerprint = JSON.stringify([
-      active.workId,
+      tabs.indexOf(active),
       tabs.map(({ workId }) => workId),
       labels,
     ]);
@@ -312,6 +325,12 @@ export function mountReadingTabs(
     history.replaceState({ ...history.state, blactureTab: workId }, "");
   }
 
+  async function showNonBook() {
+    if (active !== search) activate(library);
+    await reader.showTabLibrary();
+    searchView?.(active === search);
+  }
+
   async function showActive(destination?: ReaderTabView) {
     rendering = true;
     touchStart = undefined;
@@ -322,9 +341,9 @@ export function mountReadingTabs(
       const entry = entryFor(active);
       const record = recordFor(active);
       if (!entry || !record) {
-        activate(library);
-        await reader.showTabLibrary();
+        await showNonBook();
       } else {
+        searchView?.(false);
         await reader.showTab(entry, destination ?? savedView(record));
         viewingOpening = record.opening;
         rememberView();
@@ -347,7 +366,7 @@ export function mountReadingTabs(
       updateTabs([...records.values()]);
       await showActive();
     }
-    if (at !== undefined && active === tab && active !== library)
+    if (at !== undefined && active === tab && active.workId)
       await saveUse(at, alreadyActive ? currentView() : undefined);
   }
 
@@ -367,12 +386,17 @@ export function mountReadingTabs(
           at,
         })
       : [...records.values()];
-    tabs = tabs.filter((item) => item !== tab);
-    recent = recent.filter((item) => item !== tab);
+    removeTab(tab);
     if (isActive) activate(recent[0] ?? library);
     updateTabs(next);
     if (record) changed();
     if (isActive) await showActive();
+  }
+
+  function removeTab(tab: Tab) {
+    tabs = tabs.filter((item) => item !== tab);
+    recent = recent.filter((item) => item !== tab);
+    if (tab === search) searchClosed?.();
   }
 
   function open(entry: CatalogEntry) {
@@ -410,7 +434,11 @@ export function mountReadingTabs(
     });
   }
 
-  async function openAt(position: ReadingTabPosition, fromEdition?: string) {
+  async function openAt(
+    position: ReadingTabPosition,
+    fromEdition?: string,
+    match?: ReaderTabView["librarySearch"],
+  ) {
     const at = Date.now();
     const workId = workOf(position.editionKey);
     let opened = false;
@@ -423,19 +451,31 @@ export function mountReadingTabs(
       await saveCurrent();
       entries.set(workId, entry);
       const record = records.get(workId);
-      const history = savedView(record)?.history;
       const next = record
         ? [...records.values()]
         : await change({ kind: "open", workId, at });
       selectBookTab(workId);
       updateTabs(next);
       if (!record) changed();
-      const destination = { position, ...(history ? { history } : {}) };
+      const destination = destinationView(position, record, match);
       await showActive(destination);
       await saveUse(at, destination);
       opened = true;
     });
     return opened;
+  }
+
+  function destinationView(
+    position: ReadingTabPosition,
+    record?: ReadingTab,
+    match?: ReaderTabView["librarySearch"],
+  ): ReaderTabView {
+    const history = savedView(record)?.history;
+    return {
+      position,
+      ...(history ? { history } : {}),
+      ...(match ? { skimming: true, librarySearch: match } : {}),
+    };
   }
 
   function refresh() {
@@ -448,6 +488,13 @@ export function mountReadingTabs(
 
   function browse() {
     return run(() => switchTo(library));
+  }
+
+  function openSearch() {
+    return run(async () => {
+      if (!tabs.includes(search)) tabs.splice(1, 0, search);
+      await switchTo(search);
+    });
   }
 
   async function adoptBook(
@@ -495,6 +542,7 @@ export function mountReadingTabs(
     void run(async () => {
       touchStart = undefined;
       pendingUse = undefined;
+      searchView?.(false);
       if (editionKey) return adoptBook(editionKey, restore, previousWork);
       activate(library);
       viewingOpening = undefined;
@@ -504,7 +552,7 @@ export function mountReadingTabs(
   }
 
   function positionChanged() {
-    if (rendering || frozen || active === library) return;
+    if (rendering || frozen || !active.workId) return;
     rememberView();
     if (saveTimer !== undefined) return;
     saveTimer = window.setTimeout(() => void run(saveCurrent), 2_500);
@@ -596,6 +644,11 @@ export function mountReadingTabs(
   return {
     open,
     openAt,
+    openSearch,
+    openSearchMatch: (
+      position: ReadingTabPosition,
+      match: NonNullable<ReaderTabView["librarySearch"]>,
+    ) => openAt(position, undefined, match),
     comparisonBooks,
     browse,
     routeChanged,

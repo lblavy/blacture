@@ -36,7 +36,7 @@ const blockElements = new Set(
   ),
 );
 
-function normalizedText(text: string) {
+export function normalizedText(text: string) {
   return text
     .normalize("NFD")
     .replace(/\p{M}+/gu, "")
@@ -45,7 +45,7 @@ function normalizedText(text: string) {
     .replace(/\s+/gu, " ");
 }
 
-function normalizedQuery(query: string) {
+export function normalizedQuery(query: string) {
   const term = normalizedText(query).trim();
   return term.includes(blockBoundary) ? "" : term;
 }
@@ -89,12 +89,16 @@ function* matchingOffsets(text: string, term: string) {
     yield offset;
 }
 
-function countMatches(content: DocumentFragment, term: string) {
+function searchableText(content: DocumentFragment) {
   const parts: string[] = [];
   for (const part of textParts(content))
     parts.push(typeof part === "string" ? part : part.data);
+  return parts.join("");
+}
+
+function countMatches(text: string, term: string) {
   let count = 0;
-  const matches = matchingOffsets(normalizedText(parts.join("")), term);
+  const matches = matchingOffsets(normalizedText(text), term);
   while (!matches.next().done) count++;
   return count;
 }
@@ -128,20 +132,16 @@ function searchResults(spans: readonly MatchSpan[]): BookSearchResults {
   };
 }
 
-export async function searchBook(
+export async function* scanBookText(
   key: string,
   order: readonly string[],
-  query: string,
   signal: AbortSignal,
-): Promise<BookSearchResults> {
+  startAt = 0,
+) {
   signal.throwIfAborted();
-  const term = normalizedQuery(query);
-  if (!term) return searchResults([]);
-  const spans: MatchSpan[] = [];
   const template = document.createElement("template");
-  let total = 0;
   let started = performance.now();
-  for (let index = 0; index < order.length; index += batchSize) {
+  for (let index = startAt; index < order.length; index += batchSize) {
     const ids = order.slice(index, index + batchSize);
     const fragments = await readFragmentBatch(key, ids, signal);
     signal.throwIfAborted();
@@ -160,16 +160,9 @@ export async function searchBook(
           context,
           signal,
         );
-      const count = countMatches(template.content, term);
+      const text = searchableText(template.content);
       template.content.replaceChildren();
-      if (count) {
-        spans.push({
-          fragmentId: fragment.id,
-          start: total,
-          end: total + count,
-        });
-        total += count;
-      }
+      yield { fragmentId: fragment.id, sectionId: fragment.sectionId, text };
       if (performance.now() - started < timeBudget) continue;
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       signal.throwIfAborted();
@@ -177,6 +170,26 @@ export async function searchBook(
     }
   }
   signal.throwIfAborted();
+}
+
+export async function searchBook(
+  key: string,
+  order: readonly string[],
+  query: string,
+  signal: AbortSignal,
+): Promise<BookSearchResults> {
+  signal.throwIfAborted();
+  const term = normalizedQuery(query);
+  if (!term) return searchResults([]);
+  const spans: MatchSpan[] = [];
+  let total = 0;
+  for await (const { fragmentId, text } of scanBookText(key, order, signal)) {
+    const count = countMatches(text, term);
+    if (count) {
+      spans.push({ fragmentId, start: total, end: total + count });
+      total += count;
+    }
+  }
   return searchResults(spans);
 }
 
@@ -202,20 +215,72 @@ function findOffset(text: string, term: string, occurrence: number) {
   return undefined;
 }
 
-function originalOffsets(text: string, start: number, end: number) {
+function* originalSpans(text: string) {
   let offset = 0;
-  let first: number | undefined;
   // Preserve a base letter's combining marks and never split a surrogate pair.
   for (const { 0: part, index } of text.matchAll(
     /\s+|[^\s\p{M}]\p{M}*|\p{M}+/gu,
   )) {
     const next = offset + normalizedText(part).length;
-    if (offset <= start && start < next) first = index;
-    if (first !== undefined && offset < end && end <= next)
-      return { start: first, end: index + part.length };
+    if (next > offset)
+      yield {
+        normalizedStart: offset,
+        normalizedEnd: next,
+        start: index,
+        end: index + part.length,
+      };
     offset = next;
   }
+}
+
+function originalOffsets(text: string, start: number, end: number) {
+  let first: number | undefined;
+  for (const span of originalSpans(text)) {
+    if (span.normalizedStart <= start && start < span.normalizedEnd)
+      first = span.start;
+    if (
+      first !== undefined &&
+      span.normalizedStart < end &&
+      end <= span.normalizedEnd
+    )
+      return { start: first, end: span.end };
+  }
   return undefined;
+}
+
+function contextualExcerpt(text: string, start: number, end: number) {
+  const before = Array.from(
+    text
+      .slice(Math.max(0, start - 150), start)
+      .split(blockBoundary)
+      .at(-1) ?? "",
+  );
+  const after = Array.from(
+    text.slice(end, end + 150).split(blockBoundary)[0] ?? "",
+  );
+  const prefix = `${before.length > 70 ? "…" : ""}${before.slice(-70).join("")}`;
+  const suffix = `${after.slice(0, 70).join("")}${after.length > 70 ? "…" : ""}`;
+  return (prefix + text.slice(start, end) + suffix)
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+export function* matchingExcerpts(text: string, term: string) {
+  if (!term) return;
+  const normalized = normalizedText(text);
+  const spans = originalSpans(text);
+  let current = spans.next();
+  for (const offset of matchingOffsets(normalized, term)) {
+    const end = offset + term.length;
+    while (!current.done && current.value.normalizedEnd <= offset)
+      current = spans.next();
+    if (current.done) return;
+    const start = current.value.start;
+    while (!current.done && current.value.normalizedEnd < end)
+      current = spans.next();
+    if (current.done) return;
+    yield contextualExcerpt(text, start, current.value.end);
+  }
 }
 
 function expandDetails(view: HTMLElement, range: Range) {

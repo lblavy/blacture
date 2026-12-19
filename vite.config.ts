@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { modelDirectory } from "./src/reader/semantic-model-manifest.ts";
 
 const project = import.meta.dirname;
 const publicDirectory = resolve(project, "public");
@@ -52,7 +53,12 @@ function bindPrecache(): Plugin {
         )
         .replace(
           "__BLACTURE_PRECACHE__",
-          JSON.stringify(precache.filter((file) => file !== workerName)),
+          JSON.stringify(
+            precache.filter(
+              (file) =>
+                file !== workerName && !file.startsWith(`${modelDirectory}/`),
+            ),
+          ),
         );
     },
   };

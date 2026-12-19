@@ -86,6 +86,18 @@
         <div class="library-heading">
           <h2 id="library-title" tabindex="-1">Bibliothèque</h2>
           <div class="library-actions">
+            <button
+              type="button"
+              id="library-search-open"
+              class="reader-icon-control"
+              aria-label="Rechercher dans la bibliothèque"
+              title="Rechercher dans la bibliothèque"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6" />
+                <path d="m15 15 5 5" />
+              </svg>
+            </button>
             <form id="import-form">
               <input
                 hidden
@@ -521,6 +533,9 @@
               <span data-annotation-review-label>À traiter</span>
             </button>
             <button type="button" id="reader-selection-note">Note</button>
+            <button type="button" id="reader-selection-related" hidden>
+              Passages similaires
+            </button>
             <button
               type="button"
               id="reader-selection-bookmark"
@@ -590,6 +605,49 @@
           </div>
         </div>
         <div id="library-scenery" aria-hidden="true"></div>
+      </section>
+      <section
+        id="library-search"
+        class="library-search"
+        aria-labelledby="library-search-title"
+        hidden
+      >
+        <h2 id="library-search-title">Recherche</h2>
+        <form id="library-search-form">
+          <label for="library-search-mode" class="visually-hidden"
+            >Type de recherche</label
+          >
+          <select id="library-search-mode">
+            <option value="text">Textuelle</option>
+            <option value="semantic">Sémantique</option>
+          </select>
+          <label for="library-search-query" class="visually-hidden"
+            >Rechercher dans la bibliothèque</label
+          >
+          <input
+            id="library-search-query"
+            type="search"
+            placeholder="Rechercher dans tous les ouvrages"
+            autocomplete="off"
+          />
+          <button type="submit">Rechercher</button>
+          <button type="button" id="library-search-cancel" hidden>
+            Annuler
+          </button>
+        </form>
+        <p id="library-search-source" hidden>
+          Recherche à partir du passage sélectionné.
+        </p>
+        <p id="library-search-status" role="status"></p>
+        <ul
+          id="library-search-results"
+          aria-label="Résultats de recherche"
+        ></ul>
+        <nav id="library-search-pages" aria-label="Pages de résultats" hidden>
+          <button type="button" id="library-search-previous">Précédent</button>
+          <span id="library-search-range"></span>
+          <button type="button" id="library-search-next">Suivant</button>
+        </nav>
       </section>
       <dialog id="folder-dialog" aria-labelledby="folder-title">
         <form method="dialog">

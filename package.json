@@ -1,6 +1,6 @@
 {
   "name": "blacture",
-  "version": "0.8.20",
+  "version": "0.8.22",
   "private": true,
   "type": "module",
   "engines": {
@@ -8,7 +8,9 @@
     "npm": "^11.6.2"
   },
   "scripts": {
+    "predev": "node scripts/prepare-semantic-model.mjs",
     "dev": "vite",
+    "prebuild": "node scripts/prepare-semantic-model.mjs",
     "build": "npm run typecheck && vite build",
     "build:release": "npm run build -- --mode release",
     "preview": "vite preview",
@@ -41,6 +43,7 @@
     "vitest": "5.1.1"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@xmldom/xmldom": "0.9.12",
     "fflate": "0.8.4",
     "hast-util-to-html": "9.0.7",
