@@ -1,6 +1,8 @@
 # Spécifications fonctionnelles de Blacture
 
-Statut : cadrage initial. « Confirmé » correspond au besoin retenu ; « proposition » doit être expérimenté ou validé ; « ouvert » nécessite un arbitrage avant réalisation. Les identifiants Fxx servent aux tests et au backlog.
+Les identifiants Fxx relient les parcours aux tests et au backlog. Les propositions et questions ouvertes restent à valider.
+
+**Démonstration publique (B52).** Sur son adresse dédiée, Blacture propose des extraits de trois romans de Jules Verne avec des passages déjà lus, des surlignages et des notes. Les modifications restent dans cette démo entre les visites. Dans les paramètres, une confirmation permet de rétablir les exemples. Un lien donne accès à l'application personnelle. La démo ne propose ni import de fichiers personnels ni Google Drive. Ouvrir ou réinitialiser la démo n'affecte aucun ouvrage personnel.
 
 ## 1. Bibliothèque et import
 

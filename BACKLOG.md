@@ -10,7 +10,6 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
-| B52 | Présentation du dépôt pour le portfolio et finalisation V1 | À faire | S à M | Faible | Faible | Dernière étape après B49 et la recherche étendue |
 | B40 | Explication assistée d’un passage | À faire | — | — | — | Mis de côté, intégration d’un LLM génératif |
 | B41 | Accès à Blacture via MCP | À faire | — | — | — | Mis de côté, intégration MCP |
 
@@ -18,6 +17,7 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B52 | Présentation du dépôt pour le portfolio et finalisation V1 | Terminé | M | Moyenne | Moyen | Lecteur et démo 1.0 en ligne, présentation bilingue validée le 20 décembre 2026 |
 | B49 | Revue de sécurité et de confidentialité pour la diffusion publique | Terminé | L | Élevée | Élevé | 0.8.23 finale vérifiée le 20 décembre 2026, maintenance courante |
 | B34 | Repères de passages à traiter | Fusionné | — | — | — | Périmètre repris dans B25 |
 | B24 | Affiner le suivi de la rubrique active | Rejeté | — | — | — | Suivi actuel satisfaisant |
@@ -1204,7 +1204,7 @@ La comparaison en lecture seule du Markdown utilisé confirme une ancienne édit
 
 ## Recherche étendue
 
-La recherche étendue (B36, B37, B39) et la revue de sécurité et de confidentialité de la V1 (B49) sont terminées. Les trois tickets de recherche partagent la récupération de passages sourcés et leur ouverture dans le lecteur. La préparation du dépôt pour le portfolio (B52) finalise ensuite la V1. L’intégration d’un LLM génératif et celle d’un accès MCP sont mises de côté pour le moment.
+La recherche étendue (B36, B37, B39) et la revue de sécurité et de confidentialité de la V1 (B49) sont terminées. Les trois tickets de recherche partagent la récupération de passages sourcés et leur ouverture dans le lecteur. La présentation du projet pour le portfolio (B52) clôt la V1. L’intégration d’un LLM génératif et celle d’un accès MCP sont mises de côté pour le moment.
 
 **Contrôles communs 0.8.21** Typage, lint, formatage et 1 063 tests unitaires réussis ; couverture 92,96 % des lignes et 85,28 % des branches. Audit npm à zéro. Revue indépendante et revue ciblée du modèle et du stockage effectuées, corrections intégrées. Build de diffusion et ZIP vérifiés par comparaison SHA-256 des 38 fichiers extraits. Sur ce ZIP, 108 tests Chrome sur 111 réussis au premier passage, dont les deux nouveaux scénarios de recherche ; le scénario tactile de redimensionnement réussit à la relance isolée. Deux assertions échouent également sur l’archive précédente 0.8.20 (format de progression avec temps restant, hauteur du bandeau en présence d’un renvoi). Elles restent à réaligner avec les comportements validés. Le binaire versionné jscpd 5.4.3 est bloqué par le contrôle d’applications Windows ; contrôle complémentaire jscpd 4.0.5 JavaScript avec les mêmes seuils et tous les fichiers applicatifs : 0,05 % des lignes TypeScript, 0 % CSS, 0,98 % HTML. Gitleaks : aucun secret dans l’historique ni les sources candidates ; dans le ZIP, une alerte sur l’empreinte publique du tokenizer a été vérifiée comme faux positif. Android réel et pertinence sur les ouvrages du propriétaire restent à valider.
 
@@ -1236,7 +1236,29 @@ La recherche étendue (B36, B37, B39) et la revue de sécurité et de confidenti
 
 ## B52 — Présentation du dépôt pour le portfolio et finalisation V1
 
-**Statut** À faire après B49, B36, B37 et B39. Effort indicatif S à M, complexité et risque faibles.
+**Statut** Terminé le 20 décembre 2026. Effort M, complexité et risque moyens avec l’ajout de la démo autonome.
+
+**Choix du propriétaire.** Fiche portfolio en tête du README anglais et version française. Montrer le besoin, les arbitrages, les itérations sur appareils réels et le rôle de Codex. Six vues de l’application, sans vidéo. Démonstration sur une adresse dédiée avec des extraits de trois romans de Jules Verne.
+
+**Isolation.** La démo fonctionne sans compte. Elle ne propose ni import personnel ni synchronisation. Les données d’exemple sont chargées une fois, conservées hors ligne et réinitialisables sur confirmation. Vérifier que la bibliothèque personnelle reste inchangée et que les deux distributions sont distinctes.
+
+**Version 1.0.0 du 20 décembre 2026.** [Fiche anglaise](README.md), [version française](README.fr.md), six vues de la démo, [aperçu social et fiche GitHub](docs/publication.md), [notes de version](CHANGELOG.md). Les [18 chapitres et six illustrations](demo/README.md) sont réservés au site de démonstration. La version personnelle conserve son origine, sa base et son schéma.
+
+**Vérifications locales.** Installation propre avec le verrou npm, compilation des deux variantes avec le modèle local revérifié, typage, lint et formatage. Les 1 096 tests Vitest passent avec 92,99 % des lignes et 85,30 % des branches couvertes. Duplication de 0,05 % en TypeScript et nulle en CSS et HTML. Audit npm sans alerte. Revues indépendantes de code et de sécurité. La réinitialisation indique comment libérer une base bloquée par un autre onglet.
+
+**Chrome.** Les vérifications ont révélé un retour à la ligne dans la barre du lecteur à 320 px avec barre de défilement. Les espaces ont été réduits sans diminuer les cibles tactiles. Le contrôle du focus après synchronisation simulée interroge désormais le bouton courant en une seule fois. La dernière suite complète a réussi 114 scénarios sur 115. La restauration hors ligne à 360 px a réussi à la relance isolée. Le test attend désormais le passage avant d’ouvrir le sommaire, avec une seconde vérification réussie à 360 et 1 120 px.
+
+**Distribution.** Les deux ZIP dans `work/release-1.0.0/` ont été extraits et comparés fichier par fichier par SHA-256. Démo `blacture-demo-1.0.0.zip` (47 fichiers) et lecteur `blacture-1.0.0.zip` (40 fichiers). Quatre scénarios Chrome réussis sur les archives extraites, dont réinitialisation hors ligne à 360 px, conservation d’un ouvrage témoin personnel, reprise après interruption et isolation réseau. Les deux hôtes de démo ont été simulés avec leur CSP. Une origine étrangère est refusée avant création de base. Aucun compte réel ni ouvrage privé utilisé.
+
+**Démo publiée le 20 décembre 2026.** Le propriétaire a déployé [blacture-demo.pages.dev](https://blacture-demo.pages.dev/) sur un projet Pages distinct. Les 46 ressources publiques correspondent au ZIP par SHA-256. Les en-têtes attendus sont présents sur la démo et la page de sécurité. Dans un profil Chrome isolé à 360 px, la version 1.0 propose les trois romans. La recherche sémantique retrouve le capitaine Nemo dans deux livres. Les trois titres s’ouvrent et se rechargent hors ligne, sans erreur applicative ni requête vers une autre origine observée.
+
+**Domaine dédié.** Le 20 décembre 2026, le propriétaire a rattaché [demo.blacture.blavy.eu](https://demo.blacture.blavy.eu/) à `blacture-demo.pages.dev` et confirmé son accès. Le contrôle HTTPS sur cette adresse a validé les 46 empreintes, les en-têtes attendus, la recherche sémantique et la réouverture des trois livres hors ligne dans Chrome à 360 px.
+
+**Lecteur personnel en production le 20 décembre 2026.** Retour favorable du propriétaire après la mise à jour. Sur [blacture.blavy.eu](https://blacture.blavy.eu/), les 39 ressources publiques correspondent au ZIP 1.0.0 par SHA-256 et les en-têtes attendus sont présents. Un profil Chrome temporaire à 360 px a ouvert les deux sites publics. La réinitialisation hors ligne de la démo a rétabli ses trois romans sans modifier le livre synthétique de la bibliothèque personnelle témoin. Aucun accès à Drive. Les liens locaux et les images des deux README ont été vérifiés.
+
+**Présentation.** Les deux README ouvrent sur une fiche projet et les vues du lecteur. Huit rubriques couvrent les parcours, le pilotage, l’architecture, trois problèmes rencontrés, l’organisation du travail avec Codex, la qualité et la sécurité, l’installation et la documentation. Le schéma SVG distingue les traitements locaux des services en ligne et propose une disposition dédiée aux écrans étroits.
+
+**Clôture.** Le propriétaire a validé la présentation finale, les illustrations et le tableau du Tech Lead et des cinq agents spécialisés. Les deux aperçus ont été vérifiés à 320, 360 et 1 056 px, ainsi que les 26 liens locaux de chaque README. Les 92 tests ciblés de la démo, du démarrage, de l’import et du cache hors ligne passent. La V1 est validée. Les réglages de la fiche GitHub et la création éventuelle d’une release restent à la charge du propriétaire.
 
 **Objectif** Rendre le dépôt public de Blacture présentable et compréhensible pour un visiteur du portfolio du propriétaire. La clôture de ce ticket marque l’aboutissement de la V1.
 

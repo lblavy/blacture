@@ -116,6 +116,8 @@ async function prepareSource(page: Page) {
   await page.getByRole("button", { name: "Déplacer", exact: true }).click();
   await catalogueBook(page, title).waitFor({ state: "hidden" });
   await openFolderBook(page);
+  // Opening the book moves focus into the passage and closes compact menus.
+  await page.locator("#fragment-preview").getByText(excerpt).waitFor();
   await markSectionRead(page, "Jardin");
   await centerBookmarkParagraph(page, excerpt);
   await addBookmarkHere(page, excerpt);

@@ -49,6 +49,7 @@ interface ImportControls {
 }
 
 interface LibraryActions {
+  allowImport?: boolean;
   open: (entry: CatalogEntry) => Promise<void>;
   setBookMode: (entry: CatalogEntry, mode: ReadingMode) => Promise<void>;
   changed?: (hasBooks: boolean) => void;
@@ -180,6 +181,7 @@ export function startImportScreen(
   const choiceDialog = document.querySelector<HTMLDialogElement>(
     "#import-choice-dialog",
   )!;
+  const allowImport = actions.allowImport !== false;
   const bookSurfaces = [latestReading, catalog];
   let active: AbortController | undefined;
   let importing = Promise.resolve();
@@ -506,13 +508,14 @@ export function startImportScreen(
   function updateControls() {
     const busy = Boolean(active);
     actions.busyChanged?.(busy || updating || Boolean(progressChange));
-    submit.disabled = importUnavailable();
+    const unavailable = importUnavailable();
+    submit.disabled = !allowImport || unavailable;
     file.disabled = submit.disabled;
     for (const surface of bookSurfaces) {
       for (const button of surface.querySelectorAll<HTMLButtonElement>(
         ".catalog-menu button",
       )) {
-        button.disabled = submit.disabled || Boolean(progressChange);
+        button.disabled = unavailable || Boolean(progressChange);
       }
     }
     cancel.hidden = !busy;
@@ -700,11 +703,18 @@ export function startImportScreen(
     });
   }
 
-  submit.addEventListener("click", chooseFile);
+  if (allowImport) {
+    submit.addEventListener("click", chooseFile);
+    file.addEventListener("change", importSelection);
+  } else {
+    form.hidden = true;
+    submit.disabled = true;
+    file.disabled = true;
+  }
   file.addEventListener("cancel", () => {
     pickerOpen = false;
   });
-  file.addEventListener("change", () => {
+  function importSelection() {
     const wasOpen = pickerOpen;
     pickerOpen = false;
     const selected = file.files?.item(0);
@@ -739,7 +749,7 @@ export function startImportScreen(
           submit.focus({ preventScroll: true });
         }
       });
-  });
+  }
 
   cancel.addEventListener("click", () => active?.abort());
   function refresh() {

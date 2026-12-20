@@ -1,12 +1,12 @@
 # Architecture et décisions techniques
 
-## Décisions retenues le 26/11/2026
+## Architecture de la V1
 
 | Sujet | Décision |
 |---|---|
 | Produit et plateformes | Une PWA local-first pour Windows et Android |
 | Application | TypeScript strict, HTML, CSS et Vite |
-| Rendu et import | HTML responsive et Markdown enrichi autonome en V1, modèle interne commun |
+| Rendu et import | HTML responsive, Markdown enrichi, EPUB, MOBI et PDF texte convertis vers un modèle commun |
 | Distribution | Cloudflare Pages Free, origine canonique `https://blacture.blavy.eu/`, DNS chez Infomaniak |
 | Hors ligne | Service Worker pour le shell applicatif. Catalogue, métadonnées et états de lecture dans IndexedDB |
 | Contenus et ressources | IndexedDB dans B02. Réévaluer OPFS si un besoin est établi sur appareil réel |
@@ -17,12 +17,12 @@
 
 La carte de reprise de la bibliothèque utilise la consultation la plus récente enregistrée pour l’identité stable de l’ouvrage. Ouvrir à nouveau le même passage depuis la bibliothèque enregistre une consultation. Les profils B09 conservent leur ordre local affiché jusqu’à leur première nouvelle consultation ou la réception de celle d’un autre appareil. La reprise dans l’ouvrage lit sa position de lecture synchronisée.
 
-B01 et B01a ont validé l’installation, le hors-ligne et la persistance du témoin dans les deux environnements réels, ainsi que l’échange d’un témoin synthétique avec Drive. L’importeur, le lecteur et la synchronisation des ouvrages et de la progression relèvent des jalons suivants. Les preuves et l’historique des alternatives figurent dans le [backlog](BACKLOG.md).
+**Démonstration (B52).** Vite construit deux distributions statiques distinctes. Seul le mode `demo` incorpore les extraits illustrés, leur manifeste et l’initialisation des exemples. L’entrée vérifie l’origine avant tout accès au stockage. L’origine dédiée sépare le stockage et le Service Worker de ceux du lecteur personnel. Les bases IndexedDB ont aussi des noms distincts. La CSP de démonstration limite les connexions à sa propre origine. La démo utilise l’import Markdown pour les exemples, sans sélecteur de fichier personnel ni client OAuth. Voir les [commandes de déploiement](scripts/README.md).
 
 ## Composants logiques (orientation, pas structure de dossiers imposée)
 
 ```text
-Markdown enrichi (source inchangée)
+Markdown enrichi, EPUB, MOBI ou PDF texte (source inchangée)
   -> Importateur -> modèle interne + contenu HTML + ressources
                           |
               stockage local fragments / métadonnées

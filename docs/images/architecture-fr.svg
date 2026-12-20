@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="940" height="388" viewBox="0 0 940 388" role="img" aria-labelledby="title" xml:lang="fr">
+  <title id="title">Architecture de Blacture</title>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path d="M0 0 7 3.5 0 7Z" fill="#426457"/></marker>
+  </defs>
+  <rect width="940" height="388" rx="18" fill="#f3e8d5"/>
+  <rect width="622" height="388" rx="18" fill="#e1ede6"/>
+  <g font-family="Georgia, serif" font-size="26" font-weight="bold">
+    <text x="24" y="42" fill="#205449">Sur l’appareil</text>
+    <text x="666" y="42" fill="#804022">Services en ligne</text>
+  </g>
+  <g text-anchor="middle" font-family="Segoe UI, Arial, sans-serif">
+  <g transform="translate(24 66)">
+    <rect width="250" height="114" rx="14" fill="#fffcf6" stroke="#aec6b7"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#20594b" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 21H2V3h12l4 4v3M13 3v5h5M7 12h4M7 16h3M17 13v9m-4-4 4 4 4-4"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="#1f322d">Import</text>
+    <text x="125" y="95" font-size="19" fill="#535650">Web Worker</text>
+  </g>
+  <g transform="translate(348 66)">
+    <rect width="250" height="114" rx="14" fill="#205449" stroke="#205449"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#f7e1a8" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="12" cy="5" rx="9" ry="3.3"/><path d="M3 5v14a9 3.3 0 0 0 18 0V5M3 12a9 3.3 0 0 0 18 0"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="white">IndexedDB</text>
+    <text x="125" y="95" font-size="19" fill="#e1f1e8">Livres et suivi</text>
+  </g>
+  <g transform="translate(24 248)">
+    <rect width="250" height="114" rx="14" fill="#fffcf6" stroke="#aec6b7"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#20594b" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="10" cy="10" r="7.5"/><path d="m15.4 15.4 6 6M6.5 8h7m-7 4h4"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="#1f322d">Recherche</text>
+    <text x="125" y="95" font-size="19" fill="#535650">Index local</text>
+  </g>
+  <g transform="translate(348 248)">
+    <rect width="250" height="114" rx="14" fill="#205449" stroke="#205449"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#f7e1a8" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 6Q8 3 1 4v15q7-1 11 2 4-3 11-2V4q-7-1-11 2v15M17 4v7l2-2 2 2V4"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="white">Liseuse</text>
+    <text x="125" y="95" font-size="19" fill="#e1f1e8">Cache hors ligne</text>
+  </g>
+  <g transform="translate(666 66)">
+    <rect width="250" height="114" rx="14" fill="#fffcf6" stroke="#dabb96"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#924629" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="m8 3 8 0 7 12-4 6H5l-4-6 7-12Zm0 0 7 12h8M1 15h14l4 6m-10-6 7-12"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="#1f322d">Google Drive</text>
+    <text x="125" y="95" font-size="19" fill="#535650">Synchro facultative</text>
+  </g>
+  <g transform="translate(666 248)">
+    <rect width="250" height="114" rx="14" fill="#fffcf6" stroke="#dabb96"/>
+    <g transform="translate(110 13) scale(1.25)" stroke="#924629" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 17a4 4 0 0 1 0-8A7 7 0 0 1 18.5 8 4.5 4.5 0 0 1 19 17M12 12v10m-4-4 4 4 4-4"/>
+    </g>
+    <text x="125" y="70" font-size="23" font-weight="bold" fill="#1f322d">Cloudflare Pages</text>
+    <text x="125" y="95" font-size="19" fill="#535650">Fichiers statiques</text>
+  </g>
+  </g>
+  <g stroke="#426457" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+    <path d="M278 123H341"/>
+    <path d="M344 153H324Q311 153 311 166V200Q311 214 297 214H163Q149 214 149 228V241"/>
+    <path d="M281 305H341" marker-start="url(#arrow)"/>
+    <path d="M473 187V241" marker-start="url(#arrow)"/>
+    <path d="M605 123H659" marker-start="url(#arrow)" stroke-dasharray="5 4"/>
+    <path d="M662 305H605"/>
+  </g>
+</svg>

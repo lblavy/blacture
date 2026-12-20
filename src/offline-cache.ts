@@ -9,6 +9,7 @@ const precacheMedia = new Map([
   [".css", /^text\/css$/],
   [".js", javascript],
   [".mjs", javascript],
+  [".md", /^(?:text\/(?:plain|(?:x-)?markdown)|application\/octet-stream)$/],
   [".webmanifest", /^application\/(?:manifest\+)?json$/],
   [".png", /^image\/png$/],
 ]);

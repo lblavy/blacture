@@ -175,9 +175,14 @@ interface VerifiedDriveProgress extends DriveProgressReceipt {
   deviceId: string;
 }
 
+const libraryName =
+  import.meta.env.MODE === "demo"
+    ? "blacture-demo-library"
+    : "blacture-library";
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("blacture-library", 5);
+    const request = indexedDB.open(libraryName, 5);
     request.onupgradeneeded = ({ oldVersion }) => {
       if (oldVersion === 0) {
         for (const store of stores) request.result.createObjectStore(store);
@@ -2455,6 +2460,18 @@ export function claimStoragePersistenceAttempt(signal?: AbortSignal) {
     },
     signal,
   );
+}
+
+export function isDemoReady() {
+  return read<boolean | undefined>("preferences", (store) =>
+    store.get("demo-ready"),
+  );
+}
+
+export function markDemoReady() {
+  return transact<void>(["preferences"], "readwrite", (tx) => {
+    tx.objectStore("preferences").put(true, "demo-ready");
+  });
 }
 
 export function readDriveBinding(): Promise<string | undefined> {

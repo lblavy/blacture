@@ -1,6 +1,6 @@
 {
   "name": "blacture",
-  "version": "0.8.23",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,9 +13,11 @@
     "prebuild": "node scripts/prepare-semantic-model.mjs",
     "build": "npm run typecheck && vite build",
     "build:release": "npm run build -- --mode release",
+    "build:demo": "npm run build -- --mode demo",
+    "preview:demo": "vite preview --mode demo --port 4174",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:e2e": "npm run build && node --test tests/e2e/*.spec.ts",
+    "test:e2e": "npm run build && npm run build:demo && node --test --test-concurrency=2 tests/e2e/*.spec.ts",
     "coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "eslint --max-warnings 0 src tests eslint.config.mjs vite.config.ts",

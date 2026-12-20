@@ -1193,10 +1193,9 @@ test(
         return status?.startsWith("En cours") && status !== previous;
       }, previousProgress);
       assert.ok(await markComplete.isVisible());
-      assert.equal(
-        await markComplete.evaluate((node) => node === document.activeElement),
-        true,
-      );
+      // Check focus in one DOM query, as another sync can replace the menu
+      // between resolving a locator and evaluating its element handle.
+      assert.equal(await markComplete.and(b.locator(":focus")).count(), 1);
       await markComplete.click();
       await recentBook(b, bookTitle)
         .getByText("Terminé", { exact: true })

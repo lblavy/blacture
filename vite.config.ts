@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -15,6 +15,65 @@ const workerName = "service-worker.js";
 const { version } = JSON.parse(
   readFileSync(resolve(project, "package.json"), "utf8"),
 ) as { version: string };
+
+function demoSite(): Plugin {
+  const demo = resolve(project, "demo");
+  return {
+    name: "blacture-demo",
+    apply: (_config, { mode }) => mode === "demo",
+    config: () => ({
+      build: { outDir: "dist-demo" },
+      define: { "import.meta.env.VITE_DRIVE_CLIENT_ID": '""' },
+    }),
+    transformIndexHtml: {
+      order: "pre",
+      handler: (html) =>
+        html
+          .replace("/src/main.ts", "/src/demo-entry.ts")
+          .replace("<title>Blacture</title>", "<title>Blacture · Démo</title>")
+          .replace("./manifest.webmanifest", "./demo.webmanifest"),
+    },
+    buildStart() {
+      for (const book of ["mer", "ile", "tour"]) {
+        const markdown = readFileSync(resolve(demo, book + ".md"), "utf8");
+        const source = markdown.replace(
+          /\(images\/(im-?\d+\.jpg)\)/gu,
+          (_, name: string) => {
+            const image = readFileSync(resolve(demo, "images", name));
+            return "(data:image/jpeg;base64," + image.toString("base64") + ")";
+          },
+        );
+        this.emitFile({
+          type: "asset",
+          fileName: "demo/" + book + ".md",
+          source,
+        });
+      }
+      const manifest = readFileSync(
+        resolve(publicDirectory, "manifest.webmanifest"),
+        "utf8",
+      );
+      this.emitFile({
+        type: "asset",
+        fileName: "demo.webmanifest",
+        source: manifest.replaceAll('"Blacture"', '"Blacture Démo"'),
+      });
+    },
+    writeBundle({ dir }) {
+      if (!dir) return;
+      const headers = readFileSync(resolve(publicDirectory, "_headers"), "utf8")
+        .replace(
+          "frame-src https://accounts.google.com/gsi/",
+          "frame-src 'none'",
+        )
+        .replace(
+          / https:\/\/(?:accounts\.google\.com|www\.googleapis\.com)[^ ;\r\n]*/gu,
+          "",
+        );
+      writeFileSync(resolve(dir, "_headers"), headers);
+    },
+  };
+}
 
 function bindPrecache(): Plugin {
   return {
@@ -111,6 +170,7 @@ export default defineConfig({
     conditions: ["module", "worker", "browser", "development|production"],
   },
   plugins: [
+    demoSite(),
     requireDriveForRelease,
     applicationVersion,
     securityDocument,

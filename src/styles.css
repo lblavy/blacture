@@ -2343,7 +2343,7 @@ html:has(#reader:not([hidden])) {
     column-gap: 0.2rem;
   }
 
-  .site-header:has(#drive-sync-indicator:not([hidden])) .reader-toolbar {
+  .reader-toolbar {
     column-gap: 0.125rem;
   }
 }

@@ -14,7 +14,10 @@ export interface IndexedFragment {
   passages: IndexedPassage[];
 }
 
-const databaseName = "blacture-semantic-index";
+const databaseName =
+  import.meta.env.MODE === "demo"
+    ? "blacture-demo-semantic-index"
+    : "blacture-semantic-index";
 const storeName = "fragments";
 let pending: Promise<unknown> = Promise.resolve();
 

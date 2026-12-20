@@ -7,7 +7,7 @@ Ne pas committer les ouvrages réels, les PDF de référence, leurs images ou de
 - `simple.md` : texte avant titre, hiérarchie simple, titre répété, section sans contenu propre.
 - `enriched.md` : ancres explicites, HTML intégré, notes, tableau, image data URI et Unicode. La syntaxe est un exemple, pas une définition du dialecte des ouvrages réels.
 
-Ajouter après B00 des fixtures reproduisant les conventions réellement observées (notamment cas limites, HTML hostile, deux éditions avec changements), puis les golden tests attendus. Aucun résultat de conversion n'est présupposé.
+Les cas limites, le contenu hostile et les remplacements d’édition sont couverts dans [les tests](../tests/). Les [extraits publics de la démo](../demo/README.md) sont rangés à part.
 
 ## Corpus réel (local, non versionné)
 

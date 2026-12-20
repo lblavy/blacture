@@ -1,12 +1,16 @@
 # Sécurité, confidentialité et limites de Blacture
 
-Document de référence pour la version 0.8.23. Revue effectuée les 19 et 20 décembre 2026 sur la version 0.8.22, les correctifs de la 0.8.23 et leur distribution. Le projet est un lecteur personnel open source maintenu par [lblavy](https://github.com/lblavy).
+Document de référence pour la version 1.0. La revue des 19 et 20 décembre 2026 couvrait la version 0.8.22, les correctifs de la 0.8.23 et leur distribution. La démo a fait l’objet d’un contrôle d’isolation distinct. Le projet est un lecteur personnel open source maintenu par [lblavy](https://github.com/lblavy).
 
 ## Votre bibliothèque et vos données locales
 
 Blacture fonctionne dans le navigateur ou comme application web installable (PWA). Les ouvrages importés, les images, la progression, les signets, les notes, les dossiers, les onglets, les préférences et les index de recherche sont conservés dans le stockage de votre profil de navigateur. Ils restent disponibles hors ligne tant que le navigateur conserve ces données. La persistance est demandée lorsque le navigateur la propose. Un effacement des données du site, un changement de profil ou une réinstallation peut faire disparaître les copies locales.
 
 Les données sont isolées par origine et profil de navigateur. Utilisez [blacture.blavy.eu](https://blacture.blavy.eu/) comme adresse habituelle. Les autres adresses du projet peuvent avoir leur propre stockage. Blacture ne chiffre pas lui-même les ouvrages, les annotations ni les index. Toute personne ou extension disposant d'un accès au profil ou à l'appareil peut potentiellement accéder à ces informations. Protégez votre session et votre appareil.
+
+## Démonstration
+
+La [démo](https://demo.blacture.blavy.eu/) dispose de son propre site et de ses propres bases locales. Elle charge uniquement les extraits publics fournis. L’import personnel et la synchronisation Google Drive y sont désactivés. Les annotations que vous y ajoutez restent dans ce profil de navigateur. Sur un appareil partagé, utilisez **Paramètres → Réinitialiser la démo** avant de partir. Cette opération rétablit les exemples et efface les notes de démonstration. Elle conserve les préférences d’affichage.
 
 ## Google Drive, une synchronisation facultative
 

@@ -90,6 +90,24 @@ it.each([
   },
 );
 
+it("refuse la page de secours HTML pour un chapitre de la démo", async () => {
+  const { cache, offline } = setup(["demo/ile.md"]);
+  await expect(offline.install()).rejects.toThrow("Type de contenu invalide");
+  expect(cache.put).not.toHaveBeenCalled();
+});
+
+it.each(["text/plain", "text/markdown", "application/octet-stream"])(
+  "accepte un chapitre servi en %s",
+  async (type) => {
+    const { cache, network, offline } = setup(["demo/ile.md"]);
+    network.mockResolvedValue(
+      new Response("# Chapitre", { headers: { "content-type": type } }),
+    );
+    await offline.install();
+    expect(cache.put).toHaveBeenCalledOnce();
+  },
+);
+
 it.each(["application/manifest+json", "application/json"])(
   "précache un manifest servi en %s",
   async (type) => {

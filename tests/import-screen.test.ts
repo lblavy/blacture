@@ -1214,3 +1214,18 @@ it("keeps the last consultation available when all reading is complete", async (
     expect.objectContaining({ key: entry.key }),
   );
 });
+
+it("disables personal import in the demo without disabling book actions", async () => {
+  const { controls, services, actions, submit } = fixture();
+  services.listBooks.mockResolvedValue([entry]);
+  startImportScreen(controls, { ...actions, allowImport: false }, services);
+  await vi.waitFor(() =>
+    expect(controls.catalog.querySelector("button")).toBeTruthy(),
+  );
+  expect(controls.form.hidden).toBe(true);
+  expect(controls.file.disabled).toBe(true);
+  expect(controls.submit.disabled).toBe(true);
+  submit();
+  expect(services.runImport).not.toHaveBeenCalled();
+  expect(controls.catalog.querySelector("button")?.disabled).toBe(false);
+});

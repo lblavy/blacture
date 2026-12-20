@@ -8,7 +8,7 @@ Au premier `npm run dev` ou `npm run build`, le script `prepare-semantic-model.m
 |---|---|
 | `npm run quality` | Typage, lint, complexités, formatage, couverture et duplication TypeScript/HTML/CSS. |
 | `npm test` | Tests Vitest sans seuil de couverture. |
-| `npm run test:e2e` | Build puis parcours Playwright Chrome pour l’import, le lecteur et la réouverture hors ligne, sur des origines loopback isolées. Sous Windows, inclut l’installation et la relance en mode autonome dans un profil temporaire. |
+| `npm run test:e2e` | Compile le lecteur et la démo, puis lance les parcours Playwright Chrome sur des origines loopback isolées, deux fichiers de tests en parallèle. Sous Windows, inclut l’installation et la relance en mode autonome dans un profil temporaire. |
 | `npm run quality:audit` | Audit des dépendances npm. |
 | `pwsh -NoProfile -File scripts/scan-secrets.ps1` | Gitleaks sur l’historique accessible, l’index, le diff suivi et les fichiers non suivis non ignorés. |
 
@@ -23,6 +23,22 @@ Les sondes historiques dans `work/` et les lancements hors Playwright versionné
 Pour un essai contrôlé, exécuter `scripts/check-chrome-auth.ps1` depuis un PowerShell administrateur et conserver uniquement `RecordId`. Lancer le test Chrome gardé dans une session normale. Reprendre ensuite la même commande de lecture avec `-AfterRecordId <nombre>`. Elle affiche seulement les compteurs d’échecs Chrome `4625`, de mauvais mot de passe parmi ceux-ci et de verrouillages `4740` sur la fenêtre. Un refus de lecture invalide la mesure. [Journal Windows Sécurité](https://learn.microsoft.com/windows-server/identity/ad-ds/plan/appendix-l--events-to-monitor)
 
 ## Distribution PWA
+
+| Usage | Compilation | Aperçu | Projet Pages |
+|---|---|---|---|
+| Lecteur personnel local | `npm run build` | `npm run preview` | Aucun |
+| Lecteur personnel avec Drive | `npm run build:release` | `npm run preview` | `blacture` avec `dist/` |
+| [Démo Jules Verne](../demo/README.md) | `npm run build:demo` | `npm run preview:demo` | `blacture-demo` avec `dist-demo/` |
+
+Lancer les tests avant la compilation de publication. Les tests de bout en bout reconstruisent les deux dossiers. Pour chaque projet, compresser le contenu de son dossier de sortie avec `index.html` à la racine du ZIP.
+
+### Démo
+
+Créer un projet Cloudflare Pages séparé, en [Direct Upload](https://developers.cloudflare.com/pages/get-started/direct-upload/). Déployer uniquement la sortie de démo sur `blacture-demo.pages.dev` et rattacher le [domaine personnalisé](https://developers.cloudflare.com/pages/configuration/custom-domains/) `demo.blacture.blavy.eu`. Vérifier les trois titres et l’absence d’import et de connexion Google. Ne jamais déposer cette archive sur le projet du lecteur personnel.
+
+La démo démarre uniquement sur ces deux adresses HTTPS ou en HTTP local sur `localhost`, `127.0.0.1` ou `[::1]`. En cas de changement d’hôte, adapter [la liste autorisée](../src/demo-origin.ts) et [ses tests](../tests/demo-origin.test.ts) avant compilation. Les URL temporaires de prévisualisation Pages ne figurent pas dans cette liste.
+
+### Application personnelle
 
 Le propriétaire publie le contenu de `dist/` dans le projet Cloudflare Pages existant. `index.html`, `manifest.webmanifest`, `service-worker.js` et `_headers` doivent se trouver à la racine du déploiement. Utiliser [blacture.blavy.eu](https://blacture.blavy.eu/) pour l’installation et les mises à jour afin de conserver le stockage associé à cette origine.
 

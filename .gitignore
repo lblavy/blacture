@@ -1,6 +1,7 @@
 # Dépendances / builds
 node_modules/
 dist/
+/dist-demo/
 build/
 coverage/
 .nyc_output/

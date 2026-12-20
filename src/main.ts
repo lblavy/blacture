@@ -91,30 +91,34 @@ notifications.watchErrors([
   [element("library-backup-status"), "Sauvegarde de la bibliothèque"],
 ]);
 
-const persistence = import.meta.env.PROD
-  ? startStoragePersistence(element("persistence-status"), (notice) => {
-      notifications.set(
-        "storage-persistence",
-        notice
-          ? {
-              title: "Stockage local",
-              message: notice.message,
-              action: {
-                id: "retry-persistence",
-                label: notice.busy ? "Demande en cours…" : "Réessayer",
-                run: notice.retry,
-                disabled: notice.busy === true,
-              },
-            }
-          : undefined,
-      );
-    })
-  : undefined;
+const isDemo = import.meta.env.MODE === "demo";
+const persistence =
+  import.meta.env.PROD && !isDemo
+    ? startStoragePersistence(element("persistence-status"), (notice) => {
+        notifications.set(
+          "storage-persistence",
+          notice
+            ? {
+                title: "Stockage local",
+                message: notice.message,
+                action: {
+                  id: "retry-persistence",
+                  label: notice.busy ? "Demande en cours…" : "Réessayer",
+                  run: notice.retry,
+                  disabled: notice.busy === true,
+                },
+              }
+            : undefined,
+        );
+      })
+    : undefined;
 
 let drive: ReturnType<typeof startDriveController> | undefined;
 const libraryUpdates =
   typeof BroadcastChannel === "function"
-    ? new BroadcastChannel("blacture-library-updates")
+    ? new BroadcastChannel(
+        isDemo ? "blacture-demo-updates" : "blacture-library-updates",
+      )
     : undefined;
 const backup = mountBackupPanel(
   {
@@ -154,9 +158,10 @@ const catalog = startImportScreen(
     },
   },
   {
+    allowImport: !isDemo,
     open: (entry) => tabs?.open(entry) ?? reader.open(entry),
     setBookMode: (entry, mode) => reader.setBookMode(entry, mode),
-    backup,
+    ...(isDemo ? {} : { backup }),
     busyChanged: backup.setImportBusy,
     imported: announceLibraryChange,
     organized: () => {
@@ -547,8 +552,9 @@ libraryUpdates?.addEventListener("message", ({ data }) => {
 });
 
 if (import.meta.env.PROD) {
-  const driveClient = import.meta.env.VITE_DRIVE_CLIENT_ID as
-    string | undefined;
+  const driveClient = isDemo
+    ? undefined
+    : (import.meta.env.VITE_DRIVE_CLIENT_ID as string | undefined);
   if (driveClient) {
     const clientId = driveClient;
     const panel = element<HTMLDetailsElement>("drive-panel");

@@ -539,3 +539,23 @@ it("fails explicitly when the built page is missing required controls", async ()
   document.body.replaceChildren();
   await expect(import("../src/main")).rejects.toThrow("Élément absent");
 });
+
+it("avoids Drive, persistence, personal files and backups in a demo build with a configured client", async () => {
+  document.body.innerHTML = new DOMParser().parseFromString(
+    html,
+    "text/html",
+  ).body.innerHTML;
+  vi.stubEnv("PROD", true);
+  vi.stubEnv("VITE_DRIVE_CLIENT_ID", "synthetic");
+  vi.stubEnv("MODE", "demo");
+  start.mockReturnValue({ refresh: refreshCatalog });
+  startReader.mockReturnValue({ open: openBook, refreshAfterSync });
+  await import("../src/main");
+  expect(start.mock.calls[0]?.[1].allowImport).toBe(false);
+  expect(start.mock.calls[0]?.[1].backup).toBeUndefined();
+  expect(startDrive).not.toHaveBeenCalled();
+  expect(startPersistence).not.toHaveBeenCalled();
+  expect(document.querySelector<HTMLElement>("#drive-panel")?.hidden).toBe(
+    true,
+  );
+});
