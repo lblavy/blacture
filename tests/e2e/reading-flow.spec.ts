@@ -142,10 +142,17 @@ test("Chrome groups consecutive titles with their text offline and returns to th
   );
   const backToPassage = page.getByRole("button", { name: "Retour au passage" });
   const toolbar = page.locator("#reader-toolbar");
-  assert.ok((await toolbar.boundingBox())!.height <= 48);
+  // The navigation history and comparison controls added in B44 allow two compact rows.
+  assert.ok((await toolbar.boundingBox())!.height <= 96);
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+    ),
+    true,
+  );
 
   await page.setViewportSize({ width: 320, height: 844 });
-  // The seven touch targets can use two rows at 320 pixels.
+  // Keep the full set of reader controls within two rows at 320 pixels as well.
   assert.ok((await toolbar.boundingBox())!.height <= 96);
   const readingMenus = toolbar.locator(":scope > details > summary");
   assert.deepEqual(
@@ -160,6 +167,7 @@ test("Chrome groups consecutive titles with their text offline and returns to th
     ),
     [
       ["Sommaire", "☰"],
+      ["Disposition de comparaison", "svg"],
       ["Réglages", "Aa"],
       ["Signets", "polygon"],
       ["Rechercher dans l’ouvrage", "svg"],
@@ -168,6 +176,8 @@ test("Chrome groups consecutive titles with their text offline and returns to th
   for (const control of [
     page.locator("#reading-library-tab"),
     backToPassage,
+    toolbar.getByRole("button", { name: "Revenir dans l’historique" }),
+    toolbar.getByRole("button", { name: "Avancer dans l’historique" }),
     toolbar.getByRole("button", { name: "Feuilleter" }),
     ...(await readingMenus.all()),
   ]) {

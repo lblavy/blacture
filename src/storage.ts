@@ -2670,8 +2670,40 @@ export async function writeDriveTicket(
     if (previous && previous.id !== ticket.id)
       throw new Error("Transfert Google Drive déjà réservé.");
     if (previous?.finished) return previous;
-    const { id, finished, location } = ticket;
-    return { id, finished, ...(!finished && location ? { location } : {}) };
+    const { id, finished, location, parent } = ticket;
+    return {
+      id,
+      finished,
+      ...(!finished && location
+        ? { location, ...(parent ? { parent } : {}) }
+        : {}),
+    };
+  });
+}
+
+export function clearDisconnectedDriveSessions(
+  generation: number,
+): Promise<void> {
+  return transact<void>(["preferences", driveTickets], "readwrite", (tx) => {
+    const preferences = tx.objectStore("preferences");
+    const binding = preferences.get(driveBindingPreference);
+    const enablement = preferences.get(driveEnabledPreference);
+    enablement.onsuccess = () => {
+      const state: DriveEnablement = enablement.result ?? notEnabled;
+      if (!binding.result || state.enabled || state.generation !== generation)
+        return;
+      const request = tx
+        .objectStore(driveTickets)
+        .openCursor(editionRange(binding.result as string));
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        const ticket: TransferTicket = cursor.value;
+        if (!ticket.finished && ticket.location)
+          cursor.update({ id: ticket.id, finished: false });
+        cursor.continue();
+      };
+    };
   });
 }
 

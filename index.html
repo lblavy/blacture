@@ -440,6 +440,8 @@
                   aria-label="Texte à rechercher"
                   placeholder="Rechercher"
                   autocomplete="off"
+                  autocorrect="off"
+                  spellcheck="false"
                 />
                 <span
                   id="reader-search-count"
@@ -629,6 +631,8 @@
             type="search"
             placeholder="Rechercher dans tous les ouvrages"
             autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
           />
           <button type="submit">Rechercher</button>
           <button type="button" id="library-search-cancel" hidden>
@@ -652,7 +656,14 @@
       <dialog id="folder-dialog" aria-labelledby="folder-title">
         <form method="dialog">
           <h2 id="folder-title"></h2>
-          <label>Nom du dossier <input type="text" /></label>
+          <label
+            >Nom du dossier
+            <input
+              type="text"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+          /></label>
           <label
             >Dossier de destination
             <select></select
@@ -859,6 +870,11 @@
         </div>
         <p id="persistence-status" role="status"></p>
         <p id="app-version">Version __BLACTURE_VERSION__</p>
+        <p>
+          <a href="./security/" target="_blank" rel="noopener noreferrer"
+            >Sécurité et confidentialité</a
+          >
+        </p>
       </dialog>
       <section id="reader" class="reader" aria-labelledby="reader-title" hidden>
         <div id="reader-layout" class="reader-layout">
@@ -977,7 +993,13 @@
                   <label for="reader-note-input" class="visually-hidden"
                     >Note</label
                   >
-                  <textarea id="reader-note-input" rows="3"></textarea>
+                  <textarea
+                    id="reader-note-input"
+                    rows="3"
+                    autocomplete="off"
+                    autocorrect="off"
+                    spellcheck="false"
+                  ></textarea>
                   <div class="bookmark-note-actions">
                     <button
                       type="button"

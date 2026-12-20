@@ -10,6 +10,7 @@ import {
 export interface TransferTicket {
   id: string;
   location?: string;
+  parent?: string;
   finished: boolean;
 }
 
@@ -125,8 +126,19 @@ export async function uploadDriveObject(
   }
   if (!previous) await tickets.write(key, { id, finished: false });
 
-  await transferFile(auth, file, bytes, drive, previous?.location, (location) =>
-    tickets.write(key, { id, location, finished: false }),
+  await transferFile(
+    auth,
+    file,
+    bytes,
+    drive,
+    previous,
+    ({ location, parent }) =>
+      tickets.write(key, {
+        id,
+        location,
+        ...(parent ? { parent } : {}),
+        finished: false,
+      }),
   );
   await tickets.write(key, { id, finished: true });
   return file;
@@ -137,15 +149,21 @@ async function transferFile(
   file: DriveFile,
   bytes: Uint8Array<ArrayBuffer>,
   drive: DriveWriter,
-  location: string | undefined,
-  rememberLocation: (location: string) => Promise<void>,
+  previous: TransferTicket | undefined,
+  rememberLocation: (transfer: DriveUpload) => Promise<void>,
 ) {
-  let transfer = location ? { file, location } : undefined;
+  let transfer = previous?.location
+    ? {
+        file,
+        location: previous.location,
+        ...(previous.parent ? { parent: previous.parent } : {}),
+      }
+    : undefined;
   const status = transfer && (await resumeUpload(auth, transfer, drive));
   if (!status) {
     transfer = await startOrConfirm(auth, file, drive);
     if (transfer) {
-      await rememberLocation(transfer.location);
+      await rememberLocation(transfer);
       await send(auth, transfer, bytes, drive, 0);
     }
   } else if (transfer && "nextOffset" in status) {

@@ -588,3 +588,63 @@ it("reprend à la position confirmée et refuse une destination ou un accusé in
     drive.probeUpload(authorization, transfer),
   ).rejects.toMatchObject({ status: 401 });
 });
+
+it.each(["library", "progress"] as const)(
+  "refuse de reprendre un transfert si le dossier %s est devenu partagé",
+  async (sharedRole) => {
+    let shared = false;
+    const http = vi.fn<typeof fetch>(async (input, init) => {
+      const query = new URL(String(input)).searchParams.get("q");
+      if (query?.includes("key='blactureFolder'")) {
+        const role = query.includes("value='progress'")
+          ? "progress"
+          : "library";
+        return Response.json({
+          files: [{ ...folder(role), shared: shared && role === sharedRole }],
+        });
+      }
+      if (init?.method === "POST")
+        return new Response(null, { headers: { Location: path } });
+      return new Response(null, { status: 308 });
+    });
+    const drive = createDriveTransport(http);
+    const transfer = await drive.startUpload(authorization, {
+      id: edition.id,
+      kind: "progress",
+      digest,
+      size: bytes.length,
+    });
+    shared = true;
+    await expect(drive.probeUpload(authorization, transfer)).rejects.toThrow(
+      /partagé/u,
+    );
+    expect(http.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(
+      false,
+    );
+  },
+);
+
+it("abandonne une session dont le parent est ancien ou inconnu", async () => {
+  let parent = "folder_old";
+  const http = vi.fn<typeof fetch>(async (input, init) => {
+    const query = new URL(String(input)).searchParams.get("q");
+    if (query?.includes("key='blactureFolder'"))
+      return Response.json({ files: [folder("library", parent)] });
+    if (init?.method === "POST")
+      return new Response(null, { headers: { Location: path } });
+    return new Response(null, { status: 308 });
+  });
+  const drive = createDriveTransport(http);
+  const transfer = await drive.startUpload(authorization, edition);
+  parent = "folder_new";
+  expect(await drive.probeUpload(authorization, transfer)).toBeUndefined();
+  expect(
+    await drive.probeUpload(authorization, {
+      file: transfer.file,
+      location: transfer.location,
+    }),
+  ).toBeUndefined();
+  expect(http.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(
+    false,
+  );
+});

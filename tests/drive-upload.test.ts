@@ -18,6 +18,7 @@ const file: DriveFile = {
 const source = { kind: file.kind, bytes };
 const location =
   "https://www.googleapis.com/upload/drive/v3/files?upload_id=fixture";
+const parent = "folder_progress";
 
 function fixture(initial?: TransferTicket) {
   let ticket = initial;
@@ -29,7 +30,7 @@ function fixture(initial?: TransferTicket) {
   };
   const drive = {
     reserveId: vi.fn().mockResolvedValue(file.id),
-    startUpload: vi.fn().mockResolvedValue({ file, location }),
+    startUpload: vi.fn().mockResolvedValue({ file, location, parent }),
     probeUpload: vi.fn().mockResolvedValue({ nextOffset: 4 }),
     sendChunk: vi.fn().mockResolvedValue({ finished: true }),
     metadata: vi.fn().mockResolvedValue(file),
@@ -46,14 +47,14 @@ it("conserve l’identifiant après expiration et reprend depuis les octets conf
   ).rejects.toMatchObject({ status: 401 });
   expect(store.write.mock.calls.map(([, ticket]) => ticket)).toEqual([
     { id: file.id, finished: false },
-    { id: file.id, location, finished: false },
+    { id: file.id, location, parent, finished: false },
   ]);
   expect(await uploadDriveObject(auth, source, store, drive)).toEqual(file);
   expect(drive.reserveId).toHaveBeenCalledOnce();
   expect(drive.startUpload).toHaveBeenCalledOnce();
   expect(drive.sendChunk).toHaveBeenLastCalledWith(
     auth,
-    { file, location },
+    { file, location, parent },
     bytes,
     4,
   );
@@ -72,6 +73,26 @@ it("réutilise l’identifiant après expiration d’une session et vérifie un 
   expect(drive.metadata).toHaveBeenCalledWith(auth, file.id);
   expect(drive.download).toHaveBeenCalledWith(auth, file);
   expect(drive.sendChunk).not.toHaveBeenCalled();
+});
+
+it("reprend la réservation dans le nouveau parent sans dupliquer un fichier confirmé", async () => {
+  const { drive, store } = fixture({
+    id: file.id,
+    location,
+    parent: "old_folder",
+    finished: false,
+  });
+  drive.probeUpload.mockResolvedValueOnce(undefined);
+  drive.startUpload.mockRejectedValueOnce(new DriveHttpError(409));
+  expect(await uploadDriveObject(auth, source, store, drive)).toEqual(file);
+  expect(drive.probeUpload).toHaveBeenCalledWith(auth, {
+    file,
+    location,
+    parent: "old_folder",
+  });
+  expect(drive.startUpload).toHaveBeenCalledWith(auth, file);
+  expect(drive.reserveId).not.toHaveBeenCalled();
+  expect(drive.download).toHaveBeenCalledWith(auth, file);
 });
 
 it("refuse une collision d’identifiant dont les métadonnées ne concordent pas", async () => {

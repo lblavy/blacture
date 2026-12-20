@@ -93,6 +93,7 @@ Thumbs.db
 
 
 /work/
+/.codex-attachments/
 /public/semantic-model/
 
 # Prototype Tauri historique conservé en local

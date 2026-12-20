@@ -24,6 +24,7 @@ Les trois ouvrages du Dao De Jing sont un corpus de validation, pas un modèle i
 | [SPECIFICATIONS.md](SPECIFICATIONS.md) | Comportements attendus, décisions et questions ouvertes |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Contraintes, pistes techniques et arbitrages |
 | [QUALITY.md](QUALITY.md) | TDD, seuils, stratégie de test et Definition of Done |
+| [SECURITY.md](SECURITY.md) | Sécurité, confidentialité et limites d'utilisation |
 | [BACKLOG.md](BACKLOG.md) | Étapes, critères d'acceptation et suivi |
 | [samples/README.md](samples/README.md) | Corpus de test local et confidentialité |
 | [scripts/README.md](scripts/README.md) | Prérequis et commandes de validation locale |

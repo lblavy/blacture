@@ -3,6 +3,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { unified } from "unified";
+import remarkParse from "remark-parse";
+import remarkRehype from "remark-rehype";
+import { toHtml } from "hast-util-to-html";
 import { modelDirectory } from "./src/reader/semantic-model-manifest.ts";
 
 const project = import.meta.dirname;
@@ -70,6 +74,18 @@ const applicationVersion: Plugin = {
     html.replace("__BLACTURE_VERSION__", version.replace(/\.0$/u, "")),
 };
 
+const securityDocument: Plugin = {
+  name: "blacture-security-document",
+  transformIndexHtml(html) {
+    if (!html.includes("__BLACTURE_SECURITY_CONTENT__")) return html;
+    const markdown = readFileSync(resolve(project, "SECURITY.md"), "utf8");
+    const processor = unified().use(remarkParse).use(remarkRehype);
+    return html.replace("__BLACTURE_SECURITY_CONTENT__", () =>
+      toHtml(processor.runSync(processor.parse(markdown))),
+    );
+  },
+};
+
 const requireDriveForRelease: Plugin = {
   name: "blacture-require-drive-for-release",
   apply: "build",
@@ -94,12 +110,18 @@ export default defineConfig({
   resolve: {
     conditions: ["module", "worker", "browser", "development|production"],
   },
-  plugins: [requireDriveForRelease, applicationVersion, bindPrecache()],
+  plugins: [
+    requireDriveForRelease,
+    applicationVersion,
+    securityDocument,
+    bindPrecache(),
+  ],
   worker: { format: "es" },
   build: {
     rolldownOptions: {
       input: {
         app: resolve(project, "index.html"),
+        security: resolve(project, "security/index.html"),
         "service-worker": resolve(project, "src/service-worker.ts"),
       },
       output: {

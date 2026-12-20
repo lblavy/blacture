@@ -6,6 +6,8 @@ import {
   bindDriveAccount,
   readDriveBinding,
   readDriveEnablement,
+  readDriveTicket,
+  writeDriveTicket,
   setDriveAutomaticReconnect,
   setDriveEnabled,
 } from "../src/storage";
@@ -73,6 +75,52 @@ it("offers an explicit and unchecked automatic reconnection preference", async (
   );
   expect(help?.textContent).toContain("Reprendre Google Drive");
 });
+
+it.each([false, true])(
+  "retries interrupted disconnect cleanup at startup (re-enabled: %s)",
+  async (reEnabled) => {
+    document.body.innerHTML = new DOMParser().parseFromString(
+      page,
+      "text/html",
+    ).body.innerHTML;
+    const panel = document.querySelector<HTMLDetailsElement>("#drive-panel")!;
+    const ticket = {
+      id: "pending-id",
+      location: "https://example.test/reprise",
+      parent: "folder-id",
+      finished: false,
+    };
+    await bindDriveAccount("test-account");
+    await setDriveEnabled(false);
+    await writeDriveTicket("test-account", "pending", ticket);
+    let releaseLock!: () => void;
+    const request = vi.fn(
+      (
+        _name: string,
+        _options: unknown,
+        callback: (lock: object) => Promise<void>,
+      ) =>
+        new Promise<void>((resolve, reject) => {
+          releaseLock = () => {
+            void callback({}).then(resolve, reject);
+          };
+        }),
+    );
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request },
+    });
+    const controller = startDriveController(panel, "synthetic-client", vi.fn());
+    await vi.waitFor(() => expect(request).toHaveBeenCalledOnce());
+    if (reEnabled) await setDriveEnabled(true);
+    releaseLock();
+    await request.mock.results[0]!.value;
+    expect(await readDriveTicket("test-account", "pending")).toEqual(
+      reEnabled ? ticket : { id: ticket.id, finished: false },
+    );
+    await controller.settleForUpdate();
+  },
+);
 
 it("remembers explicit permission, tries only once on relaunch, and preserves manual recovery", async () => {
   document.body.innerHTML = new DOMParser().parseFromString(
@@ -463,7 +511,19 @@ it("keeps confirmed local progress visible while disconnected and clears the ale
     expect(currentNotice()).toMatchObject({ progressPending: true }),
   );
   expect(currentNotice()).toHaveProperty("resume");
+  await writeDriveTicket("test-account", "pending", {
+    id: "pending-id",
+    location: "https://example.test/reprise",
+    parent: "folder-id",
+    finished: false,
+  });
   panel.querySelector<HTMLButtonElement>("#drive-disconnect")!.click();
+  await vi.waitFor(async () =>
+    expect(await readDriveTicket("test-account", "pending")).toEqual({
+      id: "pending-id",
+      finished: false,
+    }),
+  );
   await vi.waitFor(() => expect(notify).toHaveBeenLastCalledWith());
   online = true;
   window.dispatchEvent(new Event("online"));

@@ -150,11 +150,28 @@ export function createSemanticEmbedder(load = loadModel) {
         loading = undefined;
         throw error;
       });
-      const encode = await loading;
+      const encode = await waitForModel(loading, signal);
       signal.throwIfAborted();
       return encode(text);
     },
   };
+}
+
+async function waitForModel(
+  loading: ReturnType<typeof loadModel>,
+  signal: AbortSignal,
+) {
+  let onAbort: () => void = () => {};
+  try {
+    return await new Promise<Awaited<typeof loading>>((resolve, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      void loading.then(resolve, reject);
+      if (signal.aborted) onAbort();
+    });
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 export const localSemanticEmbedder = createSemanticEmbedder();

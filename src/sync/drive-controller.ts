@@ -1,5 +1,6 @@
 import {
   bindDriveAccount,
+  clearDisconnectedDriveSessions,
   hasPendingDriveProgress,
   readDriveEnablement,
   readDriveBinding,
@@ -151,8 +152,16 @@ export function startDriveController(
 
   async function disconnect() {
     disableSync();
-    preferenceGeneration = (await setDriveEnabled(false)).generation;
+    const disabled = await setDriveEnabled(false);
+    preferenceGeneration = disabled.generation;
     preferences?.postMessage("disabled");
+    await purgeDisconnectedSessions(disabled.generation);
+  }
+
+  async function purgeDisconnectedSessions(generation: number) {
+    await navigator.locks.request(lockName, {}, () =>
+      clearDisconnectedDriveSessions(generation),
+    );
   }
 
   function reconnect(message = needsAuthorization): DrivePanelResult {
@@ -676,6 +685,9 @@ export function startDriveController(
   void startup
     .then(() => {
       if (!syncEnabled) {
+        // A previous tab may have closed before its disconnect cleanup took the lock.
+        if (everBound && navigator.locks)
+          void purgeDisconnectedSessions(preferenceGeneration).catch(() => {});
         if (everBound && preferenceGeneration === 0)
           panel.report({
             state: "disconnected",

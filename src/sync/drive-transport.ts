@@ -46,6 +46,7 @@ type FolderRole = keyof typeof folderNames;
 export interface DriveUpload {
   file: DriveFile;
   location: string;
+  parent?: string;
 }
 
 type UploadState = { nextOffset: number } | { finished: true };
@@ -552,7 +553,11 @@ export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
         },
       }),
     });
-    return { file, location: uploadAddress(response.headers.get("Location")) };
+    return {
+      file,
+      location: uploadAddress(response.headers.get("Location")),
+      parent,
+    };
   }
 
   return {
@@ -645,6 +650,10 @@ export function createDriveTransport(http: typeof fetch = globalThis.fetch) {
       }
     },
     async probeUpload(auth: DriveAuthorization, transfer: DriveUpload) {
+      // A resumable session may have been created before its parent was shared.
+      requestedFolders.delete(auth);
+      const parent = await parentFor(auth, transfer.file.kind);
+      if (transfer.parent !== parent) return undefined;
       const response = await request(
         auth,
         uploadAddress(transfer.location),

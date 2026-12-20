@@ -103,6 +103,7 @@ function mountTitleFilter(container: HTMLElement) {
   field.placeholder = "Filtrer les titres";
   field.setAttribute("aria-label", field.placeholder);
   field.autocomplete = "off";
+  field.setAttribute("autocorrect", "off");
   field.spellcheck = false;
   const clear = document.createElement("button");
   clear.type = "button";

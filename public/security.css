@@ -1,0 +1,53 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, sans-serif;
+  line-height: 1.65;
+  background: #f6f1e6;
+  color: #242a24;
+}
+
+body {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2rem);
+}
+
+header {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid #d5c9b5;
+}
+
+header a,
+a {
+  color: #8e3b2b;
+}
+
+h1,
+h2 {
+  font-family: Georgia, serif;
+  line-height: 1.25;
+}
+
+h2 {
+  margin-top: 2rem;
+}
+
+code {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    background: #27251e;
+    color: #f3ead7;
+  }
+
+  header {
+    border-color: #645541;
+  }
+
+  header a,
+  a {
+    color: #a9d8c6;
+  }
+}

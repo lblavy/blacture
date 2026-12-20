@@ -17,6 +17,8 @@ import {
   applyVerifiedDriveProgress,
   backfillCatalogReadingTime,
   bindDriveAccount,
+  clearDisconnectedDriveSessions,
+  setDriveEnabled,
   ensureProgressJournal,
   exportBookBackup,
   exportEdition,
@@ -1489,6 +1491,7 @@ describe("association et reprise des transferts Drive", () => {
       id: "drive-id",
       finished: false,
       location: "https://example.test/reprise",
+      parent: "parent-id",
     };
     await expect(readDriveTicket("compte-a", key)).rejects.toThrow(
       "Compte Google Drive différent",
@@ -1508,6 +1511,46 @@ describe("association et reprise des transferts Drive", () => {
     expect(await readDriveTicket("compte-a", key)).toEqual({
       id: ticket.id,
       finished: true,
+    });
+  });
+
+  it("supprime les adresses de reprise lorsque la génération reste déconnectée", async () => {
+    await bindDriveAccount("compte-a");
+    await setDriveEnabled(true);
+    const ticket = {
+      id: "pending-id",
+      finished: false,
+      location: "https://example.test/reprise",
+      parent: "parent-id",
+    };
+    await writeDriveTicket("compte-a", "pending", ticket);
+    await writeDriveTicket("compte-a", "finished", {
+      id: "finished-id",
+      finished: true,
+    });
+    await writeDriveProgressCursor("compte-a", "progress", {
+      sentThrough: 0,
+      pendingThrough: 2,
+    });
+    const disconnected = await setDriveEnabled(false);
+    await setDriveEnabled(true);
+    await clearDisconnectedDriveSessions(disconnected.generation);
+    expect(await readDriveTicket("compte-a", "pending")).toEqual(ticket);
+    const next = await setDriveEnabled(false);
+    await clearDisconnectedDriveSessions(disconnected.generation);
+    expect(await readDriveTicket("compte-a", "pending")).toEqual(ticket);
+    await clearDisconnectedDriveSessions(next.generation);
+    expect(await readDriveTicket("compte-a", "pending")).toEqual({
+      id: ticket.id,
+      finished: false,
+    });
+    expect(await readDriveTicket("compte-a", "finished")).toEqual({
+      id: "finished-id",
+      finished: true,
+    });
+    expect(await readDriveProgressCursor("compte-a", "progress")).toEqual({
+      sentThrough: 0,
+      pendingThrough: 2,
     });
   });
 

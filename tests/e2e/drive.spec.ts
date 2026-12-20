@@ -1177,7 +1177,7 @@ test(
       const previousProgress = await recentBook(b, bookTitle)
         .locator(".recent-reading-progress")
         .textContent();
-      assert.match(previousProgress ?? "", /^En cours · \d+ %$/u);
+      assert.match(previousProgress ?? "", /^En cours · \d+ % · <1min$/u);
       const actions = bookActions(b, bookTitle);
       await actions.click();
       const markComplete = actions
