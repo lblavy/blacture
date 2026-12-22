@@ -2,11 +2,11 @@
 
 **An offline reader for Windows and Android.** Compare passages, take notes and pick up where you left off on either device.
 
-[Try the demo](https://demo.blacture.blavy.eu/) · [Open Blacture](https://blacture.blavy.eu/) · [Français](README.fr.md) · [What's in 1.0](CHANGELOG.md)
+[Try the demo](https://demo.blacture.blavy.eu/) · [Open Blacture](https://blacture.blavy.eu/) · [Français](README.fr.md) · [What's in 1.1](CHANGELOG.md)
 
 I started Blacture while reading an anthology of the *Dao De Jing*. I kept jumping between translations and commentaries. If I looked up chapter 42, I still wanted to resume at chapter 3. So Blacture keeps track of two places, the last passage I opened and the next one I have left to read.
 
-> **Personal project · Version 1.0 live**
+> **Personal project · Version 1.1**
 >
 > **My role** — Product design, prioritization, coordinating development with Codex and testing on Windows and Android.
 >
@@ -74,11 +74,11 @@ I kept responsibility for trade-offs, device testing, account access and deploym
 
 ## 6. Quality and security
 
-| Version 1.0 check | Result |
+| Version 1.1 check | Result |
 |---|---|
-| Unit and integration tests | 1,096 passed. Coverage reached 92.99% of lines and 85.30% of branches. |
-| Chrome workflows | 114 of 115 passed in the last full run. The offline restore test opened the contents panel too early. It now waits for the text to appear and passes at 360 and 1,120 px. |
-| Dependencies and secrets | No findings from the npm audit or Gitleaks scan for this release. |
+| Unit and integration tests | 1,122 passed. Coverage reached 93.04% of lines and 85.39% of branches. |
+| Chrome workflows | 19 targeted scenarios passed across the reader and demo builds, including offline search, highlighting and demo isolation. |
+| Dependencies and secrets | No findings from npm audit or the Gitleaks scan of staged changes. |
 
 The demo has its own domain and databases. It disables personal imports and Google sign-in. An [isolation test](tests/e2e/demo.spec.ts) opens both sites in one browser profile, resets the demo offline and checks that the personal library still contains the test book.
 

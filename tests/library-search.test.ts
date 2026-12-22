@@ -97,6 +97,11 @@ describe("recherche textuelle de bibliothèque", () => {
       },
     ]);
     expect(hits[0]?.excerpt).toContain("Écho du port");
+    expect(
+      hits.map(({ excerpt, highlight }) =>
+        excerpt.slice(highlight?.start, highlight?.end),
+      ),
+    ).toEqual(["Écho du port", "écho du port", "Écho du port"]);
     const view = document.createElement("div");
     view.innerHTML = html;
     expect(

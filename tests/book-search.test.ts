@@ -3,10 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportedBook } from "../src/import";
 import {
   findBookSearchRange,
+  matchingExcerptsWithHighlights,
+  normalizedText,
   searchBook,
   type BookSearchResults,
 } from "../src/reader/book-search";
 import { readFragmentBatch, readResources, saveEdition } from "../src/storage";
+import { revealSearchMatch } from "../src/reader/search-highlight";
 
 vi.mock("../src/storage", { spy: true });
 
@@ -143,6 +146,82 @@ describe("recherche dans les fragments de l’ouvrage", () => {
 });
 
 describe("localisation dans le DOM de lecture", () => {
+  it("affiche la recherche au-dessus des signets et ne peint pas une ancre de secours", () => {
+    const highlights = new Map<string, Highlight>();
+    vi.stubGlobal("CSS", { highlights });
+    vi.stubGlobal(
+      "Highlight",
+      class {
+        priority = 0;
+      },
+    );
+    const createRange = document.createRange.bind(document);
+    const ranges = vi.spyOn(document, "createRange").mockImplementation(() => {
+      const range = createRange();
+      Object.defineProperty(range, "getClientRects", { value: () => [] });
+      return range;
+    });
+    try {
+      const fragment = view("<p>Début. Du vent.</p>");
+      const match = {
+        fragmentId: "a",
+        occurrence: 0,
+        focus: { offset: 7, text: "Du vent." },
+      };
+      expect(revealSearchMatch(fragment, "Début.", match, fragment)).toBe(true);
+      expect(highlights.get("reader-search-match")?.priority).toBeGreaterThan(
+        1,
+      );
+      match.focus.text = "Une autre phrase.";
+      expect(revealSearchMatch(fragment, "Début.", match, fragment)).toBe(true);
+      expect(highlights.size).toBe(0);
+    } finally {
+      ranges.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("distingue les répétitions après réduction des espaces dans les extraits", () => {
+    const text =
+      "\0   🌊  Écho\u00a0 du PORT puis E\u0301cho du port ! \0suite";
+    const matches = [...matchingExcerptsWithHighlights(text, "echo du port")];
+    expect(matches.map(({ excerpt }) => excerpt)).toEqual([
+      "🌊 Écho du PORT puis E\u0301cho du port !",
+      "🌊 Écho du PORT puis E\u0301cho du port !",
+    ]);
+    expect(
+      matches.map(({ excerpt, highlight }) =>
+        excerpt.slice(highlight.start, highlight.end),
+      ),
+    ).toEqual(["Écho du PORT", "E\u0301cho du port"]);
+  });
+
+  it("inclut les points de suspension dans le décalage d’un extrait tronqué", () => {
+    const [match] = [
+      ...matchingExcerptsWithHighlights(
+        "山".repeat(90) + "茶" + "水".repeat(90),
+        "茶",
+      ),
+    ];
+    expect(match).toEqual({
+      excerpt: "…" + "山".repeat(70) + "茶" + "水".repeat(70) + "…",
+      highlight: { start: 71, end: 72 },
+    });
+  });
+
+  it("retrouve la bonne phrase dans un passage répété malgré les frontières de blocs", () => {
+    const fragment = view(
+      "<p>Début. Du vent.</p><h2>De\u0301but.</h2>\n   <p>Du vent. Du <em>vent</em>   à l’ouest.</p>",
+    );
+    const focus = {
+      offset: normalizedText("Début.\nDu vent. ").length,
+      text: "Du vent à l’ouest.",
+    };
+    const match = findBookSearchRange(fragment, "Début.", 1, focus);
+    expect(match?.toString()).toBe("Du vent   à l’ouest.");
+    expect(findBookSearchRange(fragment, "Début.", 0, focus)).toBeUndefined();
+  });
+
   it("retrouve un texte scindé entre nœuds, accents décomposés inclus", () => {
     const fragment = view(
       "<p>écho plus tôt.</p><p>éc<em>ho\u00a0du</em> porte\u0301.</p>",

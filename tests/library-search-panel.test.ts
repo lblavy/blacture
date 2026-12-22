@@ -84,6 +84,120 @@ function fixture() {
 
 afterEach(() => document.body.replaceChildren());
 
+it("marks just the matched occurrence without interpreting the excerpt as HTML", async () => {
+  const view = fixture();
+  const excerpt = "Mer <img src=x> MER";
+  view.search.mockImplementation(async (_entries, _query, _signal, batch) =>
+    batch([{ ...hit, excerpt, highlight: { start: 16, end: 19 } }]),
+  );
+  view.submit("mer");
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(1));
+  expect(view.results.querySelector("span")?.textContent).toBe(excerpt);
+  expect(view.results.querySelector("img")).toBeNull();
+  expect(view.results.querySelector("mark")?.textContent).toBe("MER");
+});
+
+it("refines only the requested page and reuses the sentence when returning", async () => {
+  const view = fixture();
+  const intro = "Une promenade. ";
+  const focus = "La rivière déborde.";
+  const passage = intro.repeat(30) + focus;
+  const matches = Array.from({ length: 51 }, (_, occurrence) => ({
+    ...hit,
+    occurrence,
+    matchText: "Une",
+    pendingFocus: {
+      text: occurrence === 50 ? passage : "Une phrase.",
+      queryVector: Float32Array.of(1, 0),
+    },
+  }));
+  view.semantic.mockResolvedValue(matches);
+  view.embedder.embed.mockImplementation(async (text: string) =>
+    text.includes("rivière") ? Float32Array.of(1, 0) : Float32Array.of(0, 1),
+  );
+  view.panel.start("crue", { mode: "semantic" });
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(50));
+  expect(view.embedder.embed).not.toHaveBeenCalled();
+  expect(view.results.querySelector("mark")?.textContent).toBe("Une phrase.");
+  view.next.click();
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(1));
+  const highlight = view.results.querySelector("mark")!.textContent!;
+  expect(highlight).toContain(focus);
+  expect(view.results.querySelector("span")!.textContent!.length).toBeLessThan(
+    355,
+  );
+  view.results.querySelector("button")!.click();
+  expect(view.open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      focus: { text: highlight, offset: passage.indexOf(highlight) },
+    }),
+    "crue",
+  );
+  view.embedder.embed.mockClear();
+  view.previous.click();
+  view.next.click();
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(1));
+  expect(view.embedder.embed).not.toHaveBeenCalled();
+});
+
+it("keeps the previous page available after a failed or cancelled refinement", async () => {
+  const view = fixture();
+  const last = {
+    ...hit,
+    pendingFocus: {
+      text: "La forêt est calme. Les pins se dressent autour du lac.",
+      queryVector: Float32Array.of(1),
+    },
+  };
+  view.semantic.mockResolvedValue([
+    ...Array<LibrarySearchHit>(50).fill(hit),
+    last,
+  ]);
+  view.panel.start("arbres", { mode: "semantic" });
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(50));
+  view.embedder.embed.mockRejectedValueOnce(new Error("unavailable"));
+  view.next.click();
+  await vi.waitFor(() =>
+    expect(view.status.textContent).toContain("Impossible"),
+  );
+  expect(view.next.disabled).toBe(false);
+  view.next.click();
+  view.cancel.click();
+  expect(view.results.children).toHaveLength(50);
+  expect(view.next.disabled).toBe(false);
+  view.next.click();
+  await vi.waitFor(() => expect(view.results.children).toHaveLength(1));
+  expect(view.status.textContent).toContain("51 résultats");
+  expect(view.status.textContent).not.toContain("interrompue");
+});
+
+it("discards a sentence calculation when a new query replaces it", async () => {
+  const view = fixture();
+  let release!: (vector: Float32Array) => void;
+  view.embedder.embed.mockReturnValue(
+    new Promise<Float32Array>((resolve) => {
+      release = resolve;
+    }),
+  );
+  view.semantic.mockResolvedValueOnce([
+    {
+      ...hit,
+      pendingFocus: {
+        text: "Le bateau glisse sur l’eau. Les arbres bourgeonnent au printemps.",
+        queryVector: Float32Array.of(1, 0),
+      },
+    },
+  ]);
+  view.panel.start("navigation", { mode: "semantic" });
+  await vi.waitFor(() => expect(view.embedder.embed).toHaveBeenCalled());
+  view.panel.start("jardin", { mode: "text" });
+  release(Float32Array.of(1, 0));
+  await vi.waitFor(() =>
+    expect(view.status.textContent).toContain("Aucun résultat"),
+  );
+  expect(view.results.children).toHaveLength(0);
+});
+
 it("preserves results and the query through tab switches and opens the exact hit", async () => {
   const view = fixture();
   view.search.mockImplementation(async (_entries, _query, _signal, batch) =>

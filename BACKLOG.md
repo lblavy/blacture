@@ -17,6 +17,9 @@ Afficher dans l’ordre les tickets **En validation**, **En cours**, **À faire*
 
 | Item | Sujet | Statut | Effort | Complexité | Risque | Repère |
 |---|---|---|---|---|---|---|
+| B55 | Surligner les correspondances dans les résultats et le livre | Terminé | M | Moyenne | Moyen | 1.1 · les trois parcours sont vérifiés dans Chrome |
+| B54 | Écarter les résultats sémantiques sans rapport | Terminé | M | Moyenne | Moyen | 1.1 · les trois recherches passent de 100 à 0 résultat dans la démo |
+| B53 | Ouvrir Apparence par défaut dans les paramètres | Terminé | XS | Faible | Faible | 1.1 · ouverture et repli vérifiés dans Chrome |
 | B52 | Présentation du dépôt pour le portfolio et finalisation V1 | Terminé | M | Moyenne | Moyen | Lecteur et démo 1.0 en ligne, présentation bilingue validée le 20 décembre 2026 |
 | B49 | Revue de sécurité et de confidentialité pour la diffusion publique | Terminé | L | Élevée | Élevé | 0.8.23 finale vérifiée le 20 décembre 2026, maintenance courante |
 | B34 | Repères de passages à traiter | Fusionné | — | — | — | Périmètre repris dans B25 |
@@ -1233,6 +1236,46 @@ La recherche étendue (B36, B37, B39) et la revue de sécurité et de confidenti
 **Réalisation** L’action Passages similaires de la barre d’annotation ouvre l’onglet Recherche avec l’extrait sélectionné, le mode Sémantique et l’exclusion de la plage de fragments source. Le classement repose sur la proximité de sens seule. Modifier la requête ramène au classement hybride habituel. Réutilisation de B37 pour les rapprochements dans le catalogue. Le lecteur garde ses onglets et ouvre chaque résultat à sa source.
 
 **Validation** Sélection et rapprochements inter-ouvrages sur Chrome Windows à largeur mobile, hors ligne après chargement du modèle ; exclusion source et onglet unique vérifiés. Passages similaires validé à l’usage par le propriétaire en 0.8.22 ; plateforme de l’essai manuel non précisée.
+
+## Version 1.1
+
+### B53 — Ouvrir Apparence par défaut dans les paramètres
+
+**Statut** Terminé le 22 décembre 2026. Effort XS, complexité et risque faibles.
+
+**Acceptation** Apparence est déplié à la première ouverture des paramètres, dans le lecteur et la démo. Le volet reste repliable. Les préférences et les autres volets restent accessibles sur écran étroit.
+
+**Vérification** Le scénario Chrome échoue sur la 1.0 puis passe sur la 1.1. Le volet est ouvert par défaut. Si l’utilisateur le replie et rouvre les paramètres sans recharger la page, le volet reste fermé. La démo à 360 px conserve l’accès à la réinitialisation.
+
+### B54 — Écarter les résultats sémantiques sans rapport
+
+**Statut** Terminé le 22 décembre 2026. Effort M, complexité moyenne, risque moyen.
+
+**Constat** Dans la démo 1.0, les recherches « taoïste », « quantique » et « batman » renvoient chacune 100 passages sans rapport évident.
+
+**Acceptation** La recherche sémantique en bibliothèque peut ne rien trouver. Vérifier les trois requêtes sur la démo, des termes présents et des formulations proches sans mots communs. Les 100 résultats restent un maximum. Préserver la recherche textuelle, la navigation, le fonctionnement hors ligne et la réutilisation de l’index. Aucun traitement spécifique aux romans ou aux mots signalés.
+
+**Réalisation** La 1.0 conservait tout score positif. La 1.1 exige un rapprochement fort ou tous les mots de la requête avant d’afficher des résultats. Les phrases longues peuvent alors retrouver des reformulations plus éloignées. Le classement hybride, l’index, la recherche textuelle et l’action Passages similaires sont conservés.
+
+**Mesures** Sur les 419 passages de la démo, les trois requêtes donnent chacune zéro résultat, y compris hors ligne. Même constat pour « les aventures de Batman dans les rues de Gotham ». « Énergie électrique » retrouve deux passages, dont une description sans ces deux mots. « Le capitaine Nemo » en retrouve 77 dans deux romans. Les seuils restent empiriques. « Mécanique quantique » propose encore un passage contenant « mécanique » dans un autre sens.
+
+### B55 — Surligner les correspondances dans les résultats et le livre
+
+**Statut** Terminé le 22 décembre 2026. Effort M, complexité moyenne, risque moyen.
+
+**Acceptation** La recherche textuelle indique l’occurrence exacte dans l’extrait et à l’ouverture du livre. En recherche sémantique et dans Passages similaires, mettre en évidence une phrase ou un groupe de phrases proche de la requête, puis retrouver cette même zone dans le livre. Surlignage temporaire, distinct des annotations, sans modifier la progression. Préserver le classement, la navigation et le mode hors ligne. Limiter le calcul aux résultats consultés, sans réindexation.
+
+**Réalisation** La liste et le lecteur utilisent un surlignage bleu. Les occurrences textuelles conservent leurs bornes dans l’extrait. Le moteur sémantique compare les phrases de la page demandée avec le modèle local. Pour une requête saisie, il privilégie les phrases contenant tous les mots recherchés. Passages similaires reste fondé sur la proximité de sens seule. Le choix reste en mémoire pendant la recherche.
+
+**Vérifications** Les tests Chrome couvrent les trois types de recherche, dont une seconde occurrence avec mise en forme et un passage en anglais. Sur la démo à 390 px, douze allers-retours entre résultats et livre ont retrouvé le même texte, y compris hors ligne. La revue a identifié et fait corriger un cas où une phrase voisine était surlignée à la place du nom recherché.
+
+### Validation commune de la 1.1
+
+Typage, lint, formatage et duplication conformes. Les 1 122 tests Vitest passent avec 93,04 % des lignes et 85,39 % des branches couvertes.
+
+Les deux archives ont été extraites et comparées aux distributions par SHA-256 (40 fichiers pour le lecteur et 47 pour la démo). Les 19 scénarios Chrome ciblés passent sur ces fichiers, dont l’isolation de la démo et la recherche hors ligne. Revues indépendantes effectuées. Audit npm sans alerte.
+
+Le propriétaire a validé ensemble B53, B54 et B55 le 22 décembre 2026.
 
 ## B52 — Présentation du dépôt pour le portfolio et finalisation V1
 

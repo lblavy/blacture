@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, Locator, Page } from "playwright-core";
 import { preview, type PreviewServer } from "vite";
 import { launchChrome } from "./chrome-launch.ts";
 import { bookOpener, chooseImport } from "./library-actions.ts";
@@ -12,7 +12,7 @@ const relatedText =
   "L’humilité permet d’apprendre des autres ; celui qui prétend tout connaître ne peut plus recevoir leur enseignement.";
 const relatedEnglish =
   "A wise person knows that admitting ignorance is the beginning of genuine learning.";
-const exactText = "Écho du port, puis ÉCHO DU PORT.";
+const exactText = "Écho du port, puis **ÉCHO** DU *PORT*.";
 const books = [
   {
     title: firstTitle,
@@ -90,6 +90,27 @@ async function query(page: Page, text: string, mode = "text") {
   await page.locator("#library-search-cancel").waitFor({ state: "hidden" });
 }
 
+async function openMarkedResult(page: Page, row: Locator, expected: string) {
+  const marks = await row.locator("span mark").allTextContents();
+  assert.equal(marks.length, 1, "One highlighted passage per result");
+  const highlighted = marks[0]!.replace(/\s+/gu, " ").trim();
+  assert.ok(highlighted.includes(expected), highlighted);
+  await row.getByRole("button").click();
+  await page.waitForFunction((text) => {
+    const [range] = CSS.highlights.get("reader-search-match") ?? [];
+    if (!(range instanceof Range)) return false;
+    const bounds = range.getBoundingClientRect();
+    return (
+      document
+        .querySelector("#fragment-preview")
+        ?.contains(range.startContainer) &&
+      range.toString().replace(/\s+/gu, " ").trim() === text &&
+      bounds.bottom > 0 &&
+      bounds.top < window.innerHeight
+    );
+  }, highlighted);
+}
+
 test("Chrome desktop: text search opens exact occurrences without advancing reading and retains its tab", async (t) => {
   const context = await browser.newContext({
     viewport: { width: 1200, height: 800 },
@@ -118,12 +139,11 @@ test("Chrome desktop: text search opens exact occurrences without advancing read
   const firstResults = resultRows(page).filter({ hasText: firstTitle });
   assert.equal(await firstResults.count(), 2);
   assert.ok((await firstResults.first().innerText()).includes("Sur la rive"));
-  await firstResults.nth(1).getByRole("button").click();
-  await page.waitForFunction(() =>
-    [...(CSS.highlights.get("reader-search-match") ?? [])].some(
-      (range) => range.toString() === "ÉCHO DU PORT",
-    ),
-  );
+  assert.deepEqual(await firstResults.locator("span mark").allTextContents(), [
+    "Écho du port",
+    "ÉCHO DU PORT",
+  ]);
+  await openMarkedResult(page, firstResults.nth(1), "ÉCHO DU PORT");
   assert.equal(
     await page.locator("#reader-skim").getAttribute("aria-pressed"),
     "true",
@@ -193,10 +213,11 @@ test("Chrome mobile viewport: semantic search and selected-passage retrieval wor
     (await resultRows(page).allTextContents()).slice(0, 3).join(" "),
     /enseignement|ignorance/i,
   );
-  await resultRows(page)
-    .filter({ hasText: relatedText })
-    .getByRole("button")
-    .click();
+  await openMarkedResult(
+    page,
+    resultRows(page).filter({ hasText: relatedText }),
+    relatedText,
+  );
   const passage = page
     .locator("#fragment-preview p")
     .filter({ hasText: relatedText });
@@ -225,4 +246,9 @@ test("Chrome mobile viewport: semantic search and selected-passage retrieval wor
   );
   assert.ok(!results.some((row) => row.includes(relatedText)));
   assert.equal(await tab(page, "Recherche").count(), 1);
+  await openMarkedResult(
+    page,
+    resultRows(page).filter({ hasText: relatedEnglish }),
+    relatedEnglish,
+  );
 });

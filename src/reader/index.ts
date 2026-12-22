@@ -106,7 +106,7 @@ export interface ReaderTabView {
   skimming?: boolean;
   search?: BookSearchSnapshot;
   history?: PassageHistorySnapshot;
-  librarySearch?: { query: string; occurrence: number };
+  librarySearch?: Omit<BookSearchMatch, "fragmentId"> & { query: string };
 }
 
 interface BookNavigation {
@@ -808,12 +808,7 @@ export function startReader(
     const view = flow.get(fragmentId);
     if (
       view &&
-      revealSearchMatch(
-        view,
-        match.query,
-        { fragmentId, occurrence: match.occurrence },
-        header,
-      )
+      revealSearchMatch(view, match.query, { fragmentId, ...match }, header)
     )
       flow.recordPosition(fragmentId);
   }

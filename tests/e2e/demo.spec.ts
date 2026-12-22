@@ -105,6 +105,7 @@ async function checkNavigation(page: Page) {
 
 async function reset(page: Page, confirm: boolean) {
   const settings = await openSettings(page);
+  assert.ok(await settings.locator("#appearance-mode").isVisible());
   assert.equal(await settings.locator("#drive-panel").isVisible(), false);
   assert.equal(
     await settings.locator("#demo-open-app").getAttribute("href"),
@@ -169,6 +170,72 @@ test("La démo reste isolée, disponible et réinitialisable hors ligne à 360 p
   await bookOpener(account, privateTitle).waitFor();
   assert.equal(await demoBooks(account).count(), 1);
   assert.equal(await account.locator("#demo-reset").isVisible(), false);
+  assert.deepEqual([...external], []);
+});
+
+test("La recherche sémantique de la démo écarte les sujets absents hors ligne", async (t) => {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 720 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  t.after(() => context.close());
+  const external = await guard(context);
+  const page = await context.newPage();
+  await page.goto(demo);
+  await assertCatalog(page);
+  await page.locator("#library-search-open").click();
+  await page.locator("#library-search-mode").selectOption("semantic");
+  const results = page.locator("#library-search-results");
+  async function search(query: string) {
+    await page.locator("#library-search-query").fill(query);
+    await page.locator("#library-search-form button[type=submit]").click();
+    await page.locator("#library-search-cancel").waitFor({
+      state: "hidden",
+      timeout: 60_000,
+    });
+    return page.locator("#library-search-status").innerText();
+  }
+
+  await search("le capitaine Nemo");
+  const matches = await results.innerText();
+  assert.match(matches, /Vingt mille lieues/i);
+  assert.match(matches, /Île mystérieuse/i);
+  await context.setOffline(true);
+  const statuses: Record<string, string> = {};
+  for (const query of [
+    "taoïste",
+    "quantique",
+    "batman",
+    "les aventures de batman dans les rues de gotham",
+  ]) {
+    statuses[query] = await search(query);
+  }
+  assert.deepEqual(statuses, {
+    taoïste: "Aucun résultat.",
+    quantique: "Aucun résultat.",
+    batman: "Aucun résultat.",
+    "les aventures de batman dans les rues de gotham": "Aucun résultat.",
+  });
+  assert.equal(await results.locator("li").count(), 0);
+
+  await search("énergie électrique");
+  const firstResult = results.locator("li").first();
+  const firstExcerpt = await firstResult.locator("span").innerText();
+  assert.match(firstExcerpt, /Il est un agent puissant/i);
+  assert.doesNotMatch(firstExcerpt, /énergie|électrique/i);
+  const marks = await firstResult.locator("span mark").allTextContents();
+  assert.equal(marks.length, 1);
+  const highlighted = marks[0]!.replace(/\s+/gu, " ").trim();
+  assert.match(highlighted, /électricité/i);
+  await firstResult.getByRole("button").click();
+  await page.waitForFunction(
+    (text) =>
+      [...(CSS.highlights.get("reader-search-match") ?? [])].some(
+        (range) => range.toString().replace(/\s+/gu, " ").trim() === text,
+      ),
+    highlighted,
+  );
   assert.deepEqual([...external], []);
 });
 

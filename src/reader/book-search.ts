@@ -4,9 +4,16 @@ import {
 } from "../fragment-preview";
 import { readFragmentBatch } from "../storage";
 
+export interface SearchFocus {
+  /** UTF-16 offset in the normalized passage from its indexed anchor. */
+  offset: number;
+  text: string;
+}
+
 export interface BookSearchMatch {
   fragmentId: string;
   occurrence: number;
+  focus?: SearchFocus;
 }
 
 export interface BookSearchResults {
@@ -260,12 +267,15 @@ function contextualExcerpt(text: string, start: number, end: number) {
   );
   const prefix = `${before.length > 70 ? "…" : ""}${before.slice(-70).join("")}`;
   const suffix = `${after.slice(0, 70).join("")}${after.length > 70 ? "…" : ""}`;
-  return (prefix + text.slice(start, end) + suffix)
-    .replace(/\s+/gu, " ")
-    .trim();
+  const left = prefix.replace(/\s+/gu, " ").trimStart();
+  const match = text.slice(start, end).replace(/\s+/gu, " ");
+  return {
+    excerpt: left + match + suffix.replace(/\s+/gu, " ").trimEnd(),
+    highlight: { start: left.length, end: left.length + match.length },
+  };
 }
 
-export function* matchingExcerpts(text: string, term: string) {
+export function* matchingExcerptsWithHighlights(text: string, term: string) {
   if (!term) return;
   const normalized = normalizedText(text);
   const spans = originalSpans(text);
@@ -296,17 +306,36 @@ function expandDetails(view: HTMLElement, range: Range) {
   }
 }
 
+function focusOffsets(text: string, anchor: number, focus: SearchFocus) {
+  // Semantic passages join adjacent blocks with one line break. Preserve raw
+  // offsets by replacing each block marker before collapsing whitespace.
+  const tail = text.slice(anchor).replaceAll(blockBoundary, " ");
+  const term = normalizedQuery(focus.text);
+  if (!term || !normalizedText(tail).startsWith(term, focus.offset)) return;
+  const offsets = originalOffsets(
+    tail,
+    focus.offset,
+    focus.offset + term.length,
+  );
+  if (offsets)
+    return { start: anchor + offsets.start, end: anchor + offsets.end };
+  return;
+}
+
 export function findBookSearchRange(
   view: HTMLElement,
   query: string,
   occurrence: number,
+  focus?: SearchFocus,
 ): Range | undefined {
   const term = normalizedQuery(query);
   if (!term) return;
   const { text, nodes } = textSource(view);
   const start = findOffset(normalizedText(text), term, occurrence);
   if (start === undefined) return;
-  const offsets = originalOffsets(text, start, start + term.length);
+  const anchor = originalOffsets(text, start, start + term.length);
+  if (!anchor) return;
+  const offsets = focus ? focusOffsets(text, anchor.start, focus) : anchor;
   if (!offsets) return;
   const first = nodes.find(
     ({ start, end }) => start <= offsets.start && offsets.start < end,

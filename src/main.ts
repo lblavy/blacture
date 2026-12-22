@@ -413,7 +413,11 @@ const librarySearch = mountLibrarySearchPanel({
         offsetPx: 0,
         blockHeight: 0,
       },
-      { query: hit.matchText ?? query, occurrence: hit.occurrence },
+      {
+        query: hit.matchText ?? query,
+        occurrence: hit.occurrence,
+        ...(hit.focus ? { focus: hit.focus } : {}),
+      },
     ),
 });
 element("library-search-open").addEventListener("click", () => {

@@ -5,6 +5,7 @@ import { findBookSearchRange } from "../src/reader/book-search";
 import { saveEdition } from "../src/storage";
 import { searchSemanticLibrary } from "../src/reader/semantic-search";
 import { pruneSemanticIndex } from "../src/reader/semantic-index";
+import { prepareSearchPage } from "../src/reader/search-excerpt";
 
 async function store(title: string, passages: string[]) {
   const book: ImportedBook = {
@@ -48,6 +49,170 @@ function model() {
 const signal = () => new AbortController().signal;
 
 describe("index et recherche sémantique locale", () => {
+  it("montre le nom qui a justifié le résultat, même en fin de passage", async () => {
+    const target = "Enfin, voilà NÉMO.";
+    const source = await store("Journal", [
+      `<p>${"Le vent soufflait sur les voiles du navire. ".repeat(10)}${target}</p>`,
+    ]);
+    const embedder = model();
+    embedder.embed.mockImplementation(async (text) =>
+      text === "nemo" || !text.includes("NÉMO")
+        ? Float32Array.of(1, 0)
+        : Float32Array.of(0.1, 1),
+    );
+    const search = async (hybrid: boolean) => {
+      const hits = await searchSemanticLibrary(
+        [source],
+        "nemo",
+        embedder,
+        signal(),
+        undefined,
+        { hybrid },
+      );
+      await prepareSearchPage(hits, embedder, signal());
+      return hits[0]!;
+    };
+    const hit = await search(true);
+    expect(hit.focus?.text).toBe(target);
+    expect(hit.excerpt).toContain(target);
+    expect((await search(false)).focus?.text).toContain("Le vent");
+  });
+
+  it("n'affiche pas de voisins faibles seuls pour une phrase longue", async () => {
+    const source = await store("Source", [
+      "<p>Les promenades du dimanche.</p>",
+    ]);
+    const embedder = model();
+    embedder.embed.mockResolvedValueOnce(Float32Array.of(1, 0));
+    embedder.embed.mockResolvedValue(Float32Array.of(0.31, 1));
+    const hits = await searchSemanticLibrary(
+      [source],
+      "les aventures des héros dans la ville",
+      embedder,
+      signal(),
+      undefined,
+      { hybrid: true },
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("admet une reformulation plus éloignée si cinq mots distincts sont assez longs", async () => {
+    const source = await store("Source", [
+      "<p>Midi.</p>",
+      "<p>La nuit.</p>",
+      "<p>Le matin.</p>",
+    ]);
+    const embedder = model();
+    embedder.embed.mockImplementation(async (text) => {
+      if (text.startsWith("voir")) return Float32Array.of(1, 0);
+      if (text.startsWith("Le matin")) return Float32Array.of(0.38, 1);
+      return text.startsWith("Midi")
+        ? Float32Array.of(0.27, 1)
+        : Float32Array.of(0.25, 1);
+    });
+    const search = async (query: string) => {
+      const hits = await searchSemanticLibrary(
+        [source],
+        query,
+        embedder,
+        signal(),
+        undefined,
+        { hybrid: true },
+      );
+      return hits.map((hit) => hit.fragmentId);
+    };
+    expect(await search("voir les premiers rayons")).toEqual(["2"]);
+    expect(await search("voir les premiers rayons de 日 日 voir")).toEqual([
+      "2",
+    ]);
+    expect(await search("voir les premiers rayons du soleil")).toEqual([
+      "2",
+      "0",
+    ]);
+  });
+
+  it("écarte les similitudes faibles même si un mot banal est commun, sans filtrer Passages similaires", async () => {
+    const source = await store("Source", ["<p>Les pommiers du pré.</p>"]);
+    const embedder = model();
+    embedder.embed.mockResolvedValue(Float32Array.of(0.2, 1));
+    const search = (hybrid: boolean) => {
+      embedder.embed.mockResolvedValueOnce(Float32Array.of(1, 0));
+      return searchSemanticLibrary(
+        [source],
+        "les volcans",
+        embedder,
+        signal(),
+        undefined,
+        { hybrid },
+      );
+    };
+    expect(await search(true)).toEqual([]);
+    expect(await search(false)).toHaveLength(1);
+    expect(embedder.embed).toHaveBeenCalledTimes(3);
+  });
+
+  it("garde les mots entiers normalisés et les passages proches sans mots communs", async () => {
+    const source = await store("Source", [
+      "<p>Les oiseaux chantent.</p>",
+      "<p>Éruption volcanique.</p>",
+      "<p>VOLCÁNS, les plus hauts.</p>",
+      "<p>Les crustacés.</p>",
+    ]);
+    const embedder = model();
+    embedder.embed.mockImplementation(async (text) =>
+      text === "les volcans" || text.includes("Éruption")
+        ? Float32Array.of(1, 0)
+        : Float32Array.of(0.1, 1),
+    );
+    const hits = await searchSemanticLibrary(
+      [source],
+      "les volcans",
+      embedder,
+      signal(),
+      undefined,
+      { hybrid: true },
+    );
+    expect(hits.map((hit) => hit.fragmentId)).toEqual(["1", "2"]);
+  });
+
+  it("garde un mot court isolé malgré un score nul, pas une sous-chaîne", async () => {
+    const source = await store("Source", ["<p>Encore.</p>", "<p>De l’or.</p>"]);
+    const embedder = model();
+    embedder.embed.mockResolvedValueOnce(Float32Array.of(1, 0));
+    const hits = await searchSemanticLibrary(
+      [source],
+      "OR",
+      embedder,
+      signal(),
+      undefined,
+      { hybrid: true },
+    );
+    expect(hits.map((hit) => hit.fragmentId)).toEqual(["1"]);
+  });
+
+  it("filtre avant la limite pour conserver un passage exact derrière 100 voisins faibles", async () => {
+    const source = await store("Source", [
+      ...Array.from({ length: 100 }, () => "<p>Les grandes montagnes.</p>"),
+      "<p>Les volcans.</p>",
+    ]);
+    const embedder = model();
+    embedder.embed.mockImplementation(async (text) => {
+      if (text === "les volcans") return Float32Array.of(1, 0);
+      return text.includes("montagnes")
+        ? Float32Array.of(0.3, 1)
+        : Float32Array.of(0, 1);
+    });
+    const hits = await searchSemanticLibrary(
+      [source],
+      "les volcans",
+      embedder,
+      signal(),
+      undefined,
+      { hybrid: true },
+    );
+    expect(hits.map((hit) => hit.fragmentId)).toEqual(["100"]);
+  });
+
   it("excludes every fragment crossed by a source selection", async () => {
     const source = await store("Source", [
       "<p>jardin A</p>",

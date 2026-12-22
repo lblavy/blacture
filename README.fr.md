@@ -2,11 +2,11 @@
 
 **Une liseuse hors ligne pour Windows et Android.** Je peux comparer deux passages, prendre des notes et reprendre ma lecture sur l’autre appareil.
 
-[Essayer la démo](https://demo.blacture.blavy.eu/) · [Ouvrir Blacture](https://blacture.blavy.eu/) · [English](README.md) · [Version 1.0](CHANGELOG.md)
+[Essayer la démo](https://demo.blacture.blavy.eu/) · [Ouvrir Blacture](https://blacture.blavy.eu/) · [English](README.md) · [Version 1.1](CHANGELOG.md)
 
 Je lisais une anthologie du *Dao De Jing*. Je passais mon temps à naviguer entre les traductions et les commentaires. Si je vais voir ce qui se dit au chapitre 42, j’ai quand même envie de reprendre ma lecture au chapitre 3. Blacture garde donc deux repères, le dernier passage consulté et le premier qu’il me reste à lire.
 
-> **Projet personnel · V1 en ligne**
+> **Projet personnel · Version 1.1**
 >
 > **Mon rôle** — Conception, priorisation, pilotage du développement avec Codex et validation sur Windows et Android.
 >
@@ -74,11 +74,11 @@ J’ai gardé les arbitrages, les essais sur appareils réels, la gestion des co
 
 ## 6. Qualité et sécurité
 
-| Contrôle de la V1 | Résultat |
+| Contrôle de la 1.1 | Résultat |
 |---|---|
-| Tests unitaires et d’intégration | 1 096 réussis. Couverture de 92,99 % des lignes et 85,30 % des branches. |
-| Parcours Chrome | 114 sur 115 lors du dernier passage complet. Le test de restauration hors ligne ouvrait le sommaire trop tôt. Il attend désormais l’affichage du texte et passe à 360 et 1 120 px. |
-| Dépendances et secrets | Aucune alerte lors de l’audit npm et du contrôle Gitleaks de la V1. |
+| Tests unitaires et d’intégration | 1 122 réussis. Couverture de 93,04 % des lignes et 85,39 % des branches. |
+| Parcours Chrome | 19 scénarios ciblés réussis sur le lecteur et la démo, dont la recherche hors ligne, le surlignage et l’isolation de la démo. |
+| Dépendances et secrets | Aucune alerte lors de l’audit npm et du contrôle Gitleaks des modifications à publier. |
 
 La démo a son propre domaine et ses propres bases. Elle fonctionne sans import personnel ni connexion Google. Un [test d’isolation](tests/e2e/demo.spec.ts) ouvre les deux sites dans le même profil, réinitialise la démo hors ligne et vérifie que le livre témoin est toujours présent dans la bibliothèque personnelle.
 

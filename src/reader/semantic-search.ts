@@ -39,6 +39,8 @@ type Passage = Omit<IndexedPassage, "vector">;
 const maxWords = 150;
 const maxCharacters = 900;
 const resultLimit = 100;
+const strongSimilarity = 0.35;
+const supportingSimilarity = 0.25;
 const readBatch = 24;
 const timeBudget = 12;
 const wordPattern =
@@ -216,21 +218,40 @@ function cosine(a: Float32Array, b: Float32Array) {
   return score;
 }
 
-function terms(text: string) {
+export function semanticTerms(text: string) {
   return new Set(
     normalizedQuery(text).match(
-      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]{3,}/gu,
+      /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[\p{L}\p{N}]+/gu,
     ) ?? [],
   );
 }
 
-function lexicalScore(queryTerms: Set<string>, text: string) {
-  if (!queryTerms.size) return 0;
-  const available = terms(text);
-  return (
-    [...queryTerms].filter((term) => available.has(term)).length /
-    queryTerms.size
+function queryTerms(query: string) {
+  const all = [...semanticTerms(query)];
+  // Short words count for a complete match, but keep their previous zero
+  // weight in the hybrid ranking. CJK characters still rank individually.
+  const ranked = all.filter((word) =>
+    /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|.{3,}/u.test(word),
   );
+  // Calibrated with the demo corpus and the B37 paraphrase test.
+  const longWords = ranked.filter((word) => /.{3,}/u.test(word)).length;
+  return { all, ranked, allowSupporting: longWords >= 5 };
+}
+
+function rankPassage(similarity: number, context: SearchContext, text: string) {
+  if (!context.options.hybrid) return similarity > 0 ? similarity : undefined;
+  const { all, ranked, allowSupporting } = context.lexical;
+  const available = semanticTerms(text);
+  const strong =
+    similarity >= strongSimilarity ||
+    (all.length > 0 && all.every((term) => available.has(term)));
+  if (strong) context.hasStrongMatch = true;
+  else if (!allowSupporting || similarity < supportingSimilarity)
+    return undefined;
+  const overlap = ranked.length
+    ? ranked.filter((term) => available.has(term)).length / ranked.length
+    : 0;
+  return similarity * 0.7 + overlap * 0.3;
 }
 
 interface RankedHit {
@@ -256,7 +277,8 @@ interface SearchContext {
   version: string;
   query: string;
   vector: Float32Array;
-  lexical: Set<string>;
+  lexical: ReturnType<typeof queryTerms>;
+  hasStrongMatch: boolean;
   options: SemanticSearchOptions;
   results: RankedHit[];
   signal: AbortSignal;
@@ -268,14 +290,12 @@ function scorePassages(
   source: Omit<LibrarySearchHit, "occurrence" | "excerpt">,
   context: SearchContext,
 ) {
-  const { vector, lexical, options, results, query } = context;
+  const { vector, results, query } = context;
   for (const passage of passages) {
     const similarity = cosine(vector, passage.vector);
-    const score = options.hybrid
-      ? similarity * 0.7 + lexicalScore(lexical, passage.text) * 0.3
-      : similarity;
+    const score = rankPassage(similarity, context, passage.text);
     if (
-      score <= 0 ||
+      score === undefined ||
       (results.length >= resultLimit && score <= results.at(-1)!.score)
     )
       continue;
@@ -286,6 +306,13 @@ function scorePassages(
         occurrence: passage.occurrence,
         matchText: passage.matchText,
         excerpt: shortExcerpt(passage.text, query),
+        pendingFocus: {
+          text: passage.text,
+          queryVector: vector,
+          ...(context.options.hybrid
+            ? { preferredTerms: context.lexical.all }
+            : {}),
+        },
       },
     });
   }
@@ -375,7 +402,8 @@ export async function searchSemanticLibrary(
       version: embedder.version,
       query,
       vector,
-      lexical: terms(query),
+      lexical: queryTerms(query),
+      hasStrongMatch: false,
       options,
       results,
       signal,
@@ -401,6 +429,9 @@ export async function searchSemanticLibrary(
         options.onBookError(entry);
       }
     }
+    // A strong match may arrive in the last book. Keep weaker paraphrases
+    // in the bounded ranking until we know whether the query has support.
+    if (options.hybrid && !context.hasStrongMatch) return [];
     return results.map((item) => item.hit);
   });
 }

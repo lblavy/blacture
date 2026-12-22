@@ -1,4 +1,5 @@
 import { searchLibrary, type LibrarySearchHit } from "./reader/library-search";
+import { prepareSearchPage } from "./reader/search-excerpt";
 import {
   searchSemanticLibrary,
   type SemanticEmbedder,
@@ -31,7 +32,12 @@ function resultItem(hit: LibrarySearchHit, open: () => void) {
   const path = document.createElement("small");
   path.textContent = hit.path.join(" › ");
   const excerpt = document.createElement("span");
-  excerpt.textContent = hit.excerpt;
+  if (hit.highlight) {
+    const { start, end } = hit.highlight;
+    const mark = document.createElement("mark");
+    mark.textContent = hit.excerpt.slice(start, end);
+    excerpt.append(hit.excerpt.slice(0, start), mark, hit.excerpt.slice(end));
+  } else excerpt.textContent = hit.excerpt;
   button.append(title, path, excerpt);
   button.addEventListener("click", open);
   item.append(button);
@@ -74,6 +80,7 @@ export function mountLibrarySearchPanel(
   let page = 0;
   let query = "";
   let revision = 0;
+  let resultSummary = "";
   let excluded: SearchOptions["exclude"];
   let searchedEditions: string[] = [];
 
@@ -97,7 +104,29 @@ export function mountLibrarySearchPanel(
     range.textContent = `${start + 1}–${Math.min(start + pageSize, hits.length)} sur ${hits.length}`;
   }
 
-  function showPage(offset: number) {
+  async function showPage(offset: number) {
+    const start = (page + offset) * pageSize;
+    const batch = hits.slice(start, start + pageSize);
+    if (actions.embedder && batch.some((hit) => hit.pendingFocus)) {
+      const operation = new AbortController();
+      request = operation;
+      previous.disabled = next.disabled = true;
+      cancel.hidden = false;
+      status.textContent = "Préparation des extraits…";
+      try {
+        await prepareSearchPage(batch, actions.embedder, operation.signal);
+        if (operation.signal.aborted) return;
+        status.textContent = resultSummary;
+      } catch {
+        if (!operation.signal.aborted) {
+          status.textContent = "Impossible de préparer ces extraits.";
+          showResults();
+        }
+        return;
+      } finally {
+        if (request === operation) stop();
+      }
+    }
     page += offset;
     results.replaceChildren();
     showResults();
@@ -159,6 +188,11 @@ export function mountLibrarySearchPanel(
         onBookError,
       },
     );
+    await prepareSearchPage(
+      matches.slice(0, pageSize),
+      actions.embedder,
+      signal,
+    );
     receive(matches, signal);
   }
 
@@ -215,9 +249,8 @@ export function mountLibrarySearchPanel(
       failed === 1
         ? " 1 ouvrage n’a pas pu être parcouru."
         : ` ${failed} ouvrages n’ont pas pu être parcourus.`;
-    status.textContent = failed
-      ? `${total.replace(/\.$/u, "")}.${warning}`
-      : total;
+    resultSummary = failed ? `${total.replace(/\.$/u, "")}.${warning}` : total;
+    status.textContent = resultSummary;
   }
 
   function currentMode(): SearchMode {
@@ -292,12 +325,13 @@ export function mountLibrarySearchPanel(
     "click",
     () => {
       stop();
+      showResults();
       status.textContent = `Recherche interrompue. ${count()}.`;
     },
     { signal },
   );
-  previous.addEventListener("click", () => showPage(-1), { signal });
-  next.addEventListener("click", () => showPage(1), { signal });
+  previous.addEventListener("click", () => void showPage(-1), { signal });
+  next.addEventListener("click", () => void showPage(1), { signal });
 
   return {
     focus() {

@@ -37,6 +37,19 @@ after(async () => {
   await server?.close();
 });
 
+test("Apparence s’ouvre par défaut et respecte le repli manuel à la réouverture", async (t) => {
+  const page = await browser.newPage({ viewport, hasTouch: true });
+  t.after(() => page.close());
+  await page.goto(origin);
+  const dialog = await openSettings(page);
+  const mode = dialog.locator("#appearance-mode");
+  assert.ok(await mode.isVisible(), "Apparence doit être déplié à l’ouverture");
+  await dialog.locator("#appearance-panel > summary").click();
+  await closeSettings(page);
+  await openSettings(page);
+  assert.ok(await mode.isHidden());
+});
+
 async function appearanceSettings(page: Page) {
   const dialog = await openSettings(page);
   const mode = dialog.locator("#appearance-mode");

@@ -18,8 +18,8 @@
   --menu-text: #fff9ee;
   --library-scene: url("/appearance/garden-day.webp");
   --library-crop: 55% 40%;
-  --search-mark: #ffd26b;
-  --search-mark-text: #242219;
+  --search-mark: #b7defb;
+  --search-mark-text: #10283a;
   --bookmark-mark: #f8e09b;
   --bookmark-mark-text: #302619;
   --review-mark: #cfe7d8;
@@ -50,8 +50,8 @@
   --menu-text: #f1e8d6;
   --library-scene: url("/appearance/garden-night.webp");
   --library-crop: 55% 11%;
-  --search-mark: #846226;
-  --search-mark-text: #fff8df;
+  --search-mark: #285578;
+  --search-mark-text: #f2f9ff;
   --bookmark-mark: #654d20;
   --bookmark-mark-text: #fff4d6;
   --review-mark: #345747;
@@ -1647,6 +1647,7 @@ body:has(#reader:not([hidden])) .site-context {
   margin: 0;
 }
 
+.library-search-result mark,
 ::highlight(reader-search-match) {
   color: var(--search-mark-text);
   background-color: var(--search-mark);

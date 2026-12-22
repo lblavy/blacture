@@ -1,4 +1,5 @@
 import { findBookSearchRange, type BookSearchMatch } from "./book-search";
+import { paintHighlight } from "./bookmark-marks";
 import { readingViewport, scrollReadingBy } from "./viewport";
 
 const highlightName = "reader-search-match";
@@ -35,10 +36,17 @@ export function revealSearchMatch(
   match: BookSearchMatch,
   header: HTMLElement,
 ) {
-  const range = findBookSearchRange(view, query, match.occurrence);
+  const range = findBookSearchRange(view, query, match.occurrence, match.focus);
+  if (!range && match.focus) {
+    clearSearchHighlight();
+    const anchor = findBookSearchRange(view, query, match.occurrence);
+    if (!anchor) return false;
+    scrollSearchRange(anchor, view, header);
+    return true;
+  }
   if (!range) return false;
-  if (typeof Highlight !== "undefined")
-    globalThis.CSS?.highlights?.set(highlightName, new Highlight(range));
+  // Above passive bookmark marks (0–1), below active annotation editing (3).
+  paintHighlight(highlightName, [range], 2);
   scrollSearchRange(range, view, header);
   return true;
 }

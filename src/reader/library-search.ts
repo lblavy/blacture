@@ -1,6 +1,11 @@
 import type { ImportedSection } from "../import";
 import { readManifest, type CatalogEntry } from "../storage";
-import { matchingExcerpts, normalizedQuery, scanBookText } from "./book-search";
+import {
+  matchingExcerptsWithHighlights,
+  normalizedQuery,
+  scanBookText,
+  type SearchFocus,
+} from "./book-search";
 
 export interface LibrarySearchHit {
   editionKey: string;
@@ -10,6 +15,13 @@ export interface LibrarySearchHit {
   matchText?: string;
   path: string[];
   excerpt: string;
+  highlight?: { start: number; end: number };
+  focus?: SearchFocus;
+  pendingFocus?: {
+    text: string;
+    queryVector: Float32Array;
+    preferredTerms?: readonly string[];
+  };
 }
 
 export function sectionPath(
@@ -48,14 +60,14 @@ async function searchEntry(
     const path = sectionPath(sectionId, sections);
     let occurrence = 0;
     let batch: LibrarySearchHit[] = [];
-    for (const excerpt of matchingExcerpts(text, term)) {
+    for (const match of matchingExcerptsWithHighlights(text, term)) {
       batch.push({
         editionKey: entry.key,
         title: entry.title,
         fragmentId,
         occurrence: occurrence++,
         path,
-        excerpt,
+        ...match,
       });
       if (batch.length < 48) continue;
       onBatch(batch);
